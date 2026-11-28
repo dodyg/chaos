@@ -137,6 +137,52 @@ public sealed class SyncTextMergeTests
         }
     }
 
+    /// <summary>
+    /// The service's <c>write_page</c> pushes only the <c>title</c> and <c>text</c> groups of an existing page (no other group); this
+    /// takes device A's newest page change and keeps just those two, as a member's device receives an agent's write.
+    /// </summary>
+    private static async Task<string> AgentStyleWriteAsync(DataHost source, string pageId)
+    {
+        var payloads = new List<string>();
+        await source.Store.QueryAsync((session, _) =>
+        {
+            using var command = session.Connection().CreateCommand();
+            command.CommandText = $"SELECT PayloadJson FROM SyncOutbox WHERE Kind='page' AND EntityKey='{pageId}' ORDER BY Seq DESC LIMIT 1;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) payloads.Add(reader.GetString(0));
+            return Task.FromResult(0);
+        }, CancellationToken.None);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(payloads.Single())!.AsObject();
+        var groups = node["groups"]!.AsObject();
+        foreach (var name in groups.Select(group => group.Key).Where(name => name is not ("title" or "text")).ToList())
+        {
+            groups.Remove(name);
+        }
+
+        return node.ToJsonString();
+    }
+
+    [Test]
+    public async Task An_agents_page_write_merges_with_a_concurrent_member_edit()
+    {
+        var (a, b, id) = await SharedPageAsync("one\n\ntwo\n\nthree\n\nfour\n");
+        using (a)
+        using (b)
+        {
+            // The agent (device A stands in for it) rewrites the first paragraph while the member edits the last on device B.
+            await SaveAsync(a, id, "ONE\n\ntwo\n\nthree\n\nfour\n", TimeSpan.FromMinutes(1));
+            await SaveAsync(b, id, "one\n\ntwo\n\nthree\n\nFOUR\n", TimeSpan.FromMinutes(2));
+            var agentWrite = await AgentStyleWriteAsync(a, id);
+
+            var outcome = await new SyncApplier(b.Store, b.Clock, b.Ids).ApplyAsync([agentWrite], CancellationToken.None);
+            await Assert.That(outcome.Changed).IsTrue();
+            await Assert.That(await PageTextAsync(b, id)).IsEqualTo("ONE\n\ntwo\n\nthree\n\nFOUR\n");
+            // The merged text goes back out, so the agent's copy converges with the member's.
+            await ExchangeAsync(a, b);
+            await Assert.That(await PageTextAsync(a, id)).IsEqualTo("ONE\n\ntwo\n\nthree\n\nFOUR\n");
+        }
+    }
+
     [Test]
     public async Task A_remote_edit_with_no_local_edit_applies_without_a_merge()
     {

@@ -2194,6 +2194,11 @@ Service: `AgentPadPageTools` (reachable spaces with a list; the pad is read only
 page tools do not yet have the concurrent-edit test (the client merge is exercised in the text-merge tests only), and a proposal that arrives on a desktop with no `state` group relies on the column default; no
 two-device test covers it.
 
+**Progress note 2026-11-28 (Q20, concurrent page write).** Infrastructure `SyncTextMergeTests.An_agents_page_write_merges_with_a_concurrent_member_edit` (8 text-merge tests, passing) feeds a member's
+desktop a change carrying only the `title` and `text` groups, as the service's `write_page` pushes them, while the member has an unsent edit elsewhere in the page: the paragraphs merge, and the merged text goes
+back out so the agent's copy converges. That closes the concurrent page-edit item. Still open: the per-agent GitHub switch, the two-device check of a proposal without a `state` value, suggestions of shared
+spaces' pads, and the end-to-end demonstration.
+
 **Depends on:** Q19 and Q13. **Migration:** none expected. **Read:** 12.6, 12.8.
 
 1. Delegate to an agent (with the 12.8 mapping), pad proposals (Accept or Dismiss on the pad), and pages read and
