@@ -569,13 +569,13 @@ function ValueEditor({
       );
     case "tags":
       return (
-        <div className="flex flex-col gap-2" role="group" aria-label="Tags">
+        <div className="flex w-full flex-col gap-2" role="group" aria-label="Tags">
           <label className="flex items-center gap-1.5 text-sm">
             <input type="checkbox" checked={condition.descendants} onChange={(event) => set({ descendants: event.target.checked })} />
             Include nested tags
           </label>
           {tags.length === 0 && <span className="text-sm text-muted-foreground">No tags yet.</span>}
-          <div className="columns-[12rem] gap-x-4">
+          <div className="w-full columns-[12rem] gap-x-4">
             {[...tags]
               .sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }))
               .map((tag) => (
