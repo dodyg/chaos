@@ -427,6 +427,7 @@ export const groupOptions = [
   { value: "container", label: "List" },
   { value: "status", label: "Status" },
   { value: "priority", label: "Priority" },
+  { value: "tag", label: "Tag" },
   { value: "due", label: "Due date" },
 ] as const;
 export const sortOptions = [

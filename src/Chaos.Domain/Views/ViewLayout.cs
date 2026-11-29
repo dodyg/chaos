@@ -62,10 +62,6 @@ public sealed record ViewLayout(
         }
 
         var groupTag = Text(root, "groupTagId");
-        if (group == "tag" && groupTag is null)
-        {
-            throw new DomainValidationException("Choose the tag whose children the list groups by.");
-        }
 
         var field = "due";
         var descending = false;

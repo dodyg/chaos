@@ -250,13 +250,14 @@ export function QueryView({
 
   const today = useToday();
   // A list layout's grouping orders the rows already loaded; the saved sort still decides which come first.
-  const shown = React.useMemo(
-    () =>
-      isCustom && layout.kind === "list" && layout.group !== "none"
-        ? [...rows].sort((a, b) => listGroup(a, layout.group, today).order - listGroup(b, layout.group, today).order)
-        : rows,
-    [rows, isCustom, layout.kind, layout.group, today],
-  );
+  // Grouping by tag lists a task under each of its tags, so one task can appear more than once.
+  const shown = React.useMemo(() => {
+    const plain = (row: QueryRowResponse) => ({ row, group: listGroup(row, layout.group, today) });
+    if (!isCustom || layout.kind !== "list" || layout.group === "none")
+      return rows.map((row) => ({ row, group: listGroup(row, "none", today) }));
+    const placed = layout.group === "tag" ? rows.flatMap((row) => tagGroups(row, tags)) : rows.map(plain);
+    return placed.sort((a, b) => a.group.order - b.group.order);
+  }, [rows, tags, isCustom, layout.kind, layout.group, today]);
   const byId = new Map(tags.map((tag) => [tag.id, tag]));
   const change = (patch: Partial<Filters>) => setFilters((current) => ({ ...current, ...patch }));
   const grouped = query.view === "Upcoming" || query.view === "Overdue";
@@ -396,17 +397,15 @@ export function QueryView({
       )}
       {!(isCustom && (layout.kind === "table" || layout.kind === "board" || layout.kind === "calendar")) && rows.length > 0 && (
         <ol className="grid gap-1" aria-label="Results">
-          {shown.map((row, index) => {
-            const heading = grouped && row.groupDate && row.groupDate !== shown[index - 1]?.groupDate;
+          {shown.map(({ row, group }, index) => {
+            const heading = grouped && row.groupDate && row.groupDate !== shown[index - 1]?.row.groupDate;
             const personOf = (item: QueryRowResponse) => (query.view === "Waiting" ? item.waitingPerson : item.delegatedTo);
             const byPerson = query.view === "Waiting" || query.view === "DelegatedByMe";
-            const personHeading = byPerson && (index === 0 || personOf(row) !== personOf(shown[index - 1]));
-            const group = listGroup(row, layout.group, today);
-            const customHeading =
-              isCustom && layout.group !== "none" && (index === 0 || group.key !== listGroup(shown[index - 1], layout.group, today).key);
+            const personHeading = byPerson && (index === 0 || personOf(row) !== personOf(shown[index - 1].row));
+            const customHeading = isCustom && layout.group !== "none" && (index === 0 || group.key !== shown[index - 1].group.key);
             const task = row.task;
             return (
-              <React.Fragment key={task.id}>
+              <React.Fragment key={`${group.key}:${task.id}`}>
                 {heading && (
                   <li
                     aria-hidden="true"
@@ -550,6 +549,19 @@ export function QueryView({
       )}
     </>
   );
+}
+
+/** A row's placements under "group by tag": one per tag (A to Z), or "No tag" last when it has none. */
+function tagGroups(row: QueryRowResponse, tags: readonly TagResponse[]) {
+  const byId = new Map(tags.map((tag) => [tag.id, tag]));
+  const own = row.tagIds
+    .map((id) => byId.get(id))
+    .filter((tag): tag is TagResponse => tag !== undefined)
+    .sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }));
+  if (own.length === 0) return [{ row, group: { key: "no-tag", label: "No tag", order: Number.MAX_SAFE_INTEGER } }];
+  const rank = (tag: TagResponse) =>
+    [...tags].filter((other) => other.path.localeCompare(tag.path, undefined, { sensitivity: "base" }) < 0).length;
+  return own.map((tag) => ({ row, group: { key: tag.id, label: `#${tag.path}`, order: rank(tag) } }));
 }
 
 /** Where a row sits under a custom list's "group by": a stable key, the heading and the heading's order. */
