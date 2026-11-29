@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
-export const statuses = ["NotStarted", "InProgress", "WaitingOnSomeone", "NeedsReview", "Done", "Cancelled"];
+export const statuses = ["NotStarted", "InProgress", "Waiting", "NeedsReview", "Done", "Cancelled"];
 export const priorities = ["None", "Low", "Normal", "High", "Urgent"];
 export const label = (value: string) => value.replace(/([a-z])([A-Z])/g, "$1 $2");
 export const isFinished = (status: string) => status === "Done" || status === "Cancelled";
@@ -39,7 +39,7 @@ export function FieldGroup({ legend, className, children }: { legend: string; cl
 
 const statusTone: Record<string, string> = {
   InProgress: "bg-blue-500/15 text-blue-700 dark:text-blue-300",
-  WaitingOnSomeone: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  Waiting: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
   NeedsReview: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
   Done: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   Cancelled: "bg-muted text-muted-foreground line-through",

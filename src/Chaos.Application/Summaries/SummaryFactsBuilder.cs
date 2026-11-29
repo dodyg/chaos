@@ -301,7 +301,7 @@ internal sealed class SummaryFactsBuilder
             var completed = await part.ActivityAsync(period, space.Id, (row, _) => part.IsCompletion(row), null, people);
             var added = await part.ActivityAsync(period, space.Id, (row, _) => row.EventKind == "task.created", null, people);
             var blocked = (await part.ActivityAsync(period, space.Id,
-                    (row, task) => row.EventKind == "task.status-changed" && task.Status == TaskItemStatus.WaitingOnSomeone, SpaceBlockReason.Waiting, people))
+                    (row, task) => row.EventKind == "task.status-changed" && task.Status == TaskItemStatus.Waiting, SpaceBlockReason.Waiting, people))
                 .Concat(await part.ActivityAsync(period, space.Id, (row, _) => row.EventKind == "task.delegation-decline", SpaceBlockReason.Declined, people))
                 .OrderBy(item => item.AtUtc).ThenBy(item => item.Task.TaskId, StringComparer.Ordinal).ToList();
             var deadlines = await part.SpaceDeadlinesAsync(space.Id, period.End.AddDays(1), period.End.AddDays(7), people);
@@ -403,7 +403,7 @@ internal sealed class SummaryFactsBuilder
         var blocked = new List<string>();
         foreach (var row in await RowsAsync(new TaskQuerySpec { View = TaskView.AssignedToMe, FilterSpaceId = spaceId }))
         {
-            if (row.Task.Status == TaskItemStatus.WaitingOnSomeone)
+            if (row.Task.Status == TaskItemStatus.Waiting)
             {
                 var person = (await _session.Waiting.FindActiveAsync(row.Task.Id, token))?.Person;
                 blocked.Add(Item(row.Task.Title, person is null ? null : $"waiting on {person}"));

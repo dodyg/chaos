@@ -126,7 +126,7 @@ public sealed class BoardQueries(IApplicationStore store)
                 {
                     new(nameof(TaskItemStatus.NotStarted), "Not started", IsNone: false),
                     new(nameof(TaskItemStatus.InProgress), "In progress", IsNone: false),
-                    new(nameof(TaskItemStatus.WaitingOnSomeone), "Waiting on someone", IsNone: false),
+                    new(nameof(TaskItemStatus.Waiting), "Waiting", IsNone: false),
                     new(nameof(TaskItemStatus.NeedsReview), "Needs review", IsNone: false),
                     new(nameof(TaskItemStatus.Done), "Done", IsNone: false),
                 };

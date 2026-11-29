@@ -184,7 +184,7 @@ public sealed class TaskQueries(IApplicationStore store, TimeProvider clock)
             ContainerId = string.IsNullOrWhiteSpace(spec.ContainerId) ? null : spec.ContainerId,
             TagId = string.IsNullOrWhiteSpace(spec.TagId) ? null : spec.TagId,
             Text = string.IsNullOrWhiteSpace(spec.Text) ? null : spec.Text.Trim(),
-            Statuses = spec.View == TaskView.Waiting ? [TaskItemStatus.WaitingOnSomeone] : [.. spec.Statuses.Distinct()],
+            Statuses = spec.View == TaskView.Waiting ? [TaskItemStatus.Waiting] : [.. spec.Statuses.Distinct()],
             Priorities = [.. spec.Priorities.Distinct()],
             Category = spec.Category,
             OpenOnly = openOnly,

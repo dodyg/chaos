@@ -288,7 +288,7 @@ public static class CsvImport
             case "in progress" or "inprogress" or "started" or "doing" or "active":
                 return TaskItemStatus.InProgress;
             case "waiting" or "waiting on someone" or "waitingonsomeone" or "blocked" or "on hold":
-                return TaskItemStatus.WaitingOnSomeone;
+                return TaskItemStatus.Waiting;
             case "needs review" or "needsreview" or "review" or "in review":
                 return TaskItemStatus.NeedsReview;
             case "done" or "completed" or "complete" or "finished" or "closed" or "x" or "true" or "1" or "yes":

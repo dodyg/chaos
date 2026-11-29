@@ -75,7 +75,7 @@ public sealed class LifecycleTests
     [Test]
     [Arguments(TaskItemStatus.NotStarted)]
     [Arguments(TaskItemStatus.InProgress)]
-    [Arguments(TaskItemStatus.WaitingOnSomeone)]
+    [Arguments(TaskItemStatus.Waiting)]
     [Arguments(TaskItemStatus.NeedsReview)]
     [Arguments(TaskItemStatus.Done)]
     [Arguments(TaskItemStatus.Cancelled)]

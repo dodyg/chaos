@@ -1058,7 +1058,7 @@ function SpaceStateSettings({ spaceId }: { spaceId: string }) {
           <NativeSelect value={baseStatus} onChange={(event) => setBaseStatus(event.target.value)}>
             <NativeSelectOption value="NotStarted">Not started</NativeSelectOption>
             <NativeSelectOption value="InProgress">In progress</NativeSelectOption>
-            <NativeSelectOption value="WaitingOnSomeone">Waiting on someone</NativeSelectOption>
+            <NativeSelectOption value="Waiting">Waiting</NativeSelectOption>
             <NativeSelectOption value="NeedsReview">Needs review</NativeSelectOption>
           </NativeSelect>
         </Field>

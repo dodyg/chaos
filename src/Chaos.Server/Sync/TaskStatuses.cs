@@ -8,7 +8,7 @@ internal static class TaskStatuses
 {
     public const long NotStarted = 0;
     public const long InProgress = 1;
-    public const long WaitingOnSomeone = 2;
+    public const long Waiting = 2;
     public const long NeedsReview = 3;
     public const long Done = 4;
     public const long Cancelled = 5;
@@ -19,7 +19,7 @@ internal static class TaskStatuses
     {
         NotStarted => nameof(NotStarted),
         InProgress => nameof(InProgress),
-        WaitingOnSomeone => nameof(WaitingOnSomeone),
+        Waiting => nameof(Waiting),
         NeedsReview => nameof(NeedsReview),
         Done => nameof(Done),
         _ => nameof(Cancelled),

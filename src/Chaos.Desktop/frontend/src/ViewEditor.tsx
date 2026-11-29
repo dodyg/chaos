@@ -569,17 +569,22 @@ function ValueEditor({
       );
     case "tags":
       return (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1" role="group" aria-label="Tags">
-          {tags.length === 0 && <span className="text-sm text-muted-foreground">No tags yet.</span>}
-          {tags.map((tag) => (
-            <label key={tag.id} className="flex items-center gap-1.5 text-sm">
-              <input type="checkbox" checked={condition.values.includes(tag.id)} onChange={() => toggle(tag.id)} />#{tag.path}
-            </label>
-          ))}
+        <div className="flex flex-col gap-2" role="group" aria-label="Tags">
           <label className="flex items-center gap-1.5 text-sm">
             <input type="checkbox" checked={condition.descendants} onChange={(event) => set({ descendants: event.target.checked })} />
             Include nested tags
           </label>
+          {tags.length === 0 && <span className="text-sm text-muted-foreground">No tags yet.</span>}
+          <div className="columns-[12rem] gap-x-4">
+            {[...tags]
+              .sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }))
+              .map((tag) => (
+                <label key={tag.id} className="mb-1 flex break-inside-avoid items-center gap-1.5 text-sm" title={`#${tag.path}`}>
+                  <input type="checkbox" checked={condition.values.includes(tag.id)} onChange={() => toggle(tag.id)} />
+                  <span className="truncate">#{tag.path}</span>
+                </label>
+              ))}
+          </div>
         </div>
       );
     case "category":

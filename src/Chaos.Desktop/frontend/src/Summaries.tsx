@@ -537,7 +537,7 @@ function SummaryDetail({
             </Section>
           )}
           {facts.waiting.length > 0 && (
-            <Section title="Waiting on someone" count={facts.waiting.length}>
+            <Section title="Waiting" count={facts.waiting.length}>
               <ul className="grid gap-1">
                 {facts.waiting.map((item) => (
                   <TaskItem key={item.task.taskId} task={item.task} onOpen={onOpenTask}>

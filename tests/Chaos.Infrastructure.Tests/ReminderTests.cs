@@ -432,7 +432,7 @@ public sealed class ReminderTests
         host.Clock.Now = followAt;
         var delivered = (await host.Reminders.DeliverDueAsync()).Single();
 
-        await Assert.That(set.View.Task.Status).IsEqualTo(TaskItemStatus.WaitingOnSomeone);
+        await Assert.That(set.View.Task.Status).IsEqualTo(TaskItemStatus.Waiting);
         await Assert.That(set.View.Waiting!.Person).IsEqualTo("Omar");
         await Assert.That(set.View.FollowUpDueAtUtc).IsEqualTo(followAt);
         await Assert.That(dueToday.Single().Person).IsEqualTo("Omar");
@@ -525,7 +525,7 @@ public sealed class ReminderTests
         await Assert.That(completedView.FollowUp).IsNull();
         await Assert.That(resolvedRows).IsEqualTo(2L);
         await Assert.That(host.Scalar("SELECT COUNT(*) FROM NotificationJobs WHERE State = 0;")).IsEqualTo(1L);
-        await Assert.That(restored.Task.Status).IsEqualTo(TaskItemStatus.WaitingOnSomeone);
+        await Assert.That(restored.Task.Status).IsEqualTo(TaskItemStatus.Waiting);
         await Assert.That(restored.Waiting!.Person).IsEqualTo("City office");
         await Assert.That(restored.FollowUp).IsNotNull();
     }
@@ -541,7 +541,7 @@ public sealed class ReminderTests
         }
 
         var unnamed = await host.TaskAsync("Unnamed wait");
-        await host.Tasks.SetStatusAsync(new SetTaskStatusCommand(Op(), unnamed.Id, unnamed.Version, TaskItemStatus.WaitingOnSomeone, null));
+        await host.Tasks.SetStatusAsync(new SetTaskStatusCommand(Op(), unnamed.Id, unnamed.Version, TaskItemStatus.Waiting, null));
 
         var waiting = await host.Queries.RunAsync(new TaskQuerySpec { View = TaskView.Waiting });
         var search = await host.Queries.RunAsync(new TaskQuerySpec { View = TaskView.Search, Text = "zain" });

@@ -209,7 +209,7 @@ public sealed class CaptureTests
 
         var (preview, contract) = await host.AddAsync("Contract waiting on Omar follow up Friday");
         var task = contract.Tasks.Single();
-        await Assert.That(task.Status).IsEqualTo(TaskItemStatus.WaitingOnSomeone);
+        await Assert.That(task.Status).IsEqualTo(TaskItemStatus.Waiting);
         await Assert.That(task.Title).IsEqualTo("Contract");
         await Assert.That(task.Notes).IsEqualTo(string.Empty);
         await Assert.That(preview.Items.Single().Parse.Warnings.Select(warning => warning.Code)).Contains("waitingPrivate");

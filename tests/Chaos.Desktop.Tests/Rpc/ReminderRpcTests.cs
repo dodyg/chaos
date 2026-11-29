@@ -129,7 +129,7 @@ public sealed class ReminderRpcTests
         var invalid = await rpc.SetAsync(new(Op(), task.Id, set.Task!.Version, "Someone", new FollowUpDto("AfterWaiting", null, 2, "Fortnights")), CancellationToken.None);
 
         await Assert.That(set.Ok).IsTrue();
-        await Assert.That(set.Task.Status).IsEqualTo("WaitingOnSomeone");
+        await Assert.That(set.Task.Status).IsEqualTo("Waiting");
         await Assert.That(set.Person).IsEqualTo("مريم");
         await Assert.That(set.FollowUpDueAtUtc).IsEqualTo("2026-11-10T16:00:00.0000000Z");
         await Assert.That(due.Items.Single().Person).IsEqualTo("مريم");

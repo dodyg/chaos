@@ -49,7 +49,7 @@ public sealed partial class LocalAgentTools
         {
             ["not-started"] = TaskItemStatus.NotStarted,
             ["in-progress"] = TaskItemStatus.InProgress,
-            ["waiting"] = TaskItemStatus.WaitingOnSomeone,
+            ["waiting"] = TaskItemStatus.Waiting,
             ["needs-review"] = TaskItemStatus.NeedsReview,
             ["done"] = TaskItemStatus.Done,
             ["cancelled"] = TaskItemStatus.Cancelled,
@@ -388,7 +388,7 @@ public sealed partial class LocalAgentTools
             {
                 _ = await Diary.AddAsync(new AddDiaryEntryCommand(operationId, task.Id, question ?? string.Empty, null, PostToGitHub: await LinkedToGitHubAsync(task.Id, cancellationToken)), cancellationToken);
                 var current = await Tasks.GetAsync(task.Id, cancellationToken) ?? task;
-                _ = await Tasks.SetStatusAsync(new SetTaskStatusCommand(operationId + ":status", current.Id, current.Version, TaskItemStatus.WaitingOnSomeone, OpenSubtaskChoice.KeepOpen), cancellationToken);
+                _ = await Tasks.SetStatusAsync(new SetTaskStatusCommand(operationId + ":status", current.Id, current.Version, TaskItemStatus.Waiting, OpenSubtaskChoice.KeepOpen), cancellationToken);
                 _ = await HeartbeatAsync(taskId, cancellationToken);
                 return new TaskToolResult(AgentToolStatus.Ok, taskId);
             }

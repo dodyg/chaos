@@ -197,7 +197,7 @@ public sealed class CalendarQueries(IApplicationStore store, TaskQueries queries
             Cursor = cursor,
             Limit = Math.Clamp(limit, 1, MaxUnscheduledPage),
             // A custom view does not hide finished tasks by itself.
-            Statuses = custom is null ? [] : [TaskItemStatus.NotStarted, TaskItemStatus.InProgress, TaskItemStatus.WaitingOnSomeone, TaskItemStatus.NeedsReview],
+            Statuses = custom is null ? [] : [TaskItemStatus.NotStarted, TaskItemStatus.InProgress, TaskItemStatus.Waiting, TaskItemStatus.NeedsReview],
         };
         return await queries.RunAsync(spec, ct);
     }

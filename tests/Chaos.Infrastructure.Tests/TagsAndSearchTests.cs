@@ -728,7 +728,7 @@ public sealed class TagsAndSearchTests
             task = await host.DatesAsync(task, index % 4 == 0 ? today : today.AddDays(index % 7), index % 5 == 0 ? today.AddDays(-(index % 3) - 1) : null, priority: (TaskPriority)(index % 5));
             if (index % 2 == 0) await host.LinkAsync(task, tag.Id);
             if (index % 6 == 0) await host.Tasks.SetStatusAsync(new(Op(), task.Id, task.Version, TaskItemStatus.Done, null));
-            if (index % 10 == 1) await host.Tasks.SetStatusAsync(new(Op(), task.Id, task.Version, TaskItemStatus.WaitingOnSomeone, null));
+            if (index % 10 == 1) await host.Tasks.SetStatusAsync(new(Op(), task.Id, task.Version, TaskItemStatus.Waiting, null));
         }
 
         TaskQuerySpec[] specs =

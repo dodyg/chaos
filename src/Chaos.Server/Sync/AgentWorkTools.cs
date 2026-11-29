@@ -45,7 +45,7 @@ public sealed partial class AgentWorkTools
     {
         ["not-started"] = TaskStatuses.NotStarted,
         ["in-progress"] = TaskStatuses.InProgress,
-        ["waiting"] = TaskStatuses.WaitingOnSomeone,
+        ["waiting"] = TaskStatuses.Waiting,
         ["needs-review"] = TaskStatuses.NeedsReview,
         ["done"] = TaskStatuses.Done,
         ["cancelled"] = TaskStatuses.Cancelled,
@@ -688,7 +688,7 @@ public sealed partial class AgentWorkTools
                 return new TaskToolResult(gate.Refusal!, taskId);
             }
 
-            var refused = await DiaryAsync(task, question, cancellationToken) ?? await SetStatusAsync(task, TaskStatuses.WaitingOnSomeone, cancellationToken);
+            var refused = await DiaryAsync(task, question, cancellationToken) ?? await SetStatusAsync(task, TaskStatuses.Waiting, cancellationToken);
             if (refused is not null)
             {
                 return refused;

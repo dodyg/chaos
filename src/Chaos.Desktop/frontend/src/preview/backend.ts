@@ -121,7 +121,7 @@ function task(id: string, title: string, patch: Partial<TaskResponse> = {}): Tas
 }
 const tasks: TaskResponse[] = [
   task("task-1", "Business Chat GPT implementation", {
-    status: "WaitingOnSomeone",
+    status: "Waiting",
     priority: "High",
     category: "Work",
     plannedDate: addDays(today, -1),
@@ -397,7 +397,7 @@ function matches(t: TaskResponse, request: TaskQueryRequest) {
     case "Overdue":
       return !isFinished(t) && !!t.dueDate && t.dueDate < today;
     case "Waiting":
-      return t.status === "WaitingOnSomeone";
+      return t.status === "Waiting";
     case "RecentlyCompleted":
       return t.status === "Done";
     case "MyDay":
@@ -554,11 +554,11 @@ function boardColumns(s: PreviewBoardSettings, containerId: string, showCancelle
     const children = s.columnTagId ? tags.filter((t) => t.parentId === s.columnTagId) : [];
     return [...children.map((t) => ({ key: t.id, title: t.name, isNone: false })), { key: "", title: "None", isNone: true }];
   }
-  const status = ["NotStarted", "InProgress", "WaitingOnSomeone", "NeedsReview", "Done"];
+  const status = ["NotStarted", "InProgress", "Waiting", "NeedsReview", "Done"];
   const statusTitles: Record<string, string> = {
     NotStarted: "Not started",
     InProgress: "In progress",
-    WaitingOnSomeone: "Waiting on someone",
+    Waiting: "Waiting",
     NeedsReview: "Needs review",
     Done: "Done",
   };

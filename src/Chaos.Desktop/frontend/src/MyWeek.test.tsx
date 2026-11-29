@@ -275,7 +275,7 @@ test("a confirmed week shows capacity warnings and lets the person choose a day 
 
 test("a long task title stays available on the weekly board", async () => {
   const title = "Investigate " + "VeryLongUnbrokenTaskTitle".repeat(8);
-  const item = task("long", title, { status: "WaitingOnSomeone", priority: "High" });
+  const item = task("long", title, { status: "Waiting", priority: "High" });
   const { api } = fakes(
     overview({
       state: "Confirmed",
@@ -301,7 +301,7 @@ test("a long task title stays available on the weekly board", async () => {
   const list = await screen.findByRole("list", { name: "Tasks for Tue 10" });
   await user.click(within(list).getByRole("button", { name: title }));
   assert.deepEqual(opened, ["long"]);
-  assert.ok(within(list).getByText("Waiting On Someone"));
+  assert.ok(within(list).getByText("Waiting"));
 });
 
 test("week tabs separate the plan, updates and availability", async () => {

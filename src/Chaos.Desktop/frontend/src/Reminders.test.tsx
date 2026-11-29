@@ -234,7 +234,7 @@ test("waiting on someone saves the person and an inactivity follow-up, and says 
       sets.push(request);
       return {
         ok: true,
-        task: task({ status: "WaitingOnSomeone", version: "4" }),
+        task: task({ status: "Waiting", version: "4" }),
         person: request.person,
         startedAtUtc: "2026-11-10T09:00:00Z",
         followUp: request.followUp,
@@ -261,7 +261,7 @@ test("waiting on someone saves the person and an inactivity follow-up, and says 
     { person: sets[0].person, version: sets[0].expectedVersion, followUp: sets[0].followUp },
     { person: "Omar", version: "3", followUp: { kind: "AfterInactivity", fixedAtUtc: null, amount: 3, unit: "Days" } },
   );
-  assert.equal(saved[0]?.status, "WaitingOnSomeone");
+  assert.equal(saved[0]?.status, "Waiting");
   assert.ok(await screen.findByText(/After 3 days without activity/));
   cleanup();
 });
@@ -270,7 +270,7 @@ test("My Day follow-ups can be logged privately and snoozed", async () => {
   const calls: string[] = [];
   let items = [
     {
-      task: task({ status: "WaitingOnSomeone" }),
+      task: task({ status: "Waiting" }),
       containerName: "Inbox",
       person: "Lina",
       dueAtUtc: "2026-11-10T08:00:00Z",

@@ -22,7 +22,7 @@ public static class IssueStateMapping
     {
         TaskItemStatus.Done => new(false, "completed"),
         TaskItemStatus.Cancelled => new(false, !previous.IsOpen && previous.Reason == "duplicate" ? "duplicate" : "not_planned"),
-        TaskItemStatus.NotStarted or TaskItemStatus.InProgress or TaskItemStatus.WaitingOnSomeone or TaskItemStatus.NeedsReview =>
+        TaskItemStatus.NotStarted or TaskItemStatus.InProgress or TaskItemStatus.Waiting or TaskItemStatus.NeedsReview =>
             new(true, previous.IsOpen ? previous.Reason : "reopened"),
         _ => throw new ArgumentOutOfRangeException(nameof(status)),
     };

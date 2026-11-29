@@ -44,7 +44,7 @@ public static class ReminderSync
         foreach (var taskId in taskIds.ToArray())
         {
             var task = await session.Tasks.GetIncludingDeletedAsync(taskId, ct);
-            if (task is null || task.DeletedAtUtc is not null || task.Status == TaskItemStatus.WaitingOnSomeone)
+            if (task is null || task.DeletedAtUtc is not null || task.Status == TaskItemStatus.Waiting)
             {
                 continue;
             }

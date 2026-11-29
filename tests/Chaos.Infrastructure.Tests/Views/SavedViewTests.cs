@@ -205,13 +205,13 @@ public sealed class SavedViewTests
         using var host = await DataHost.StartAsync();
         var w = new World(host);
         var waiting = await w.TaskAsync("Waiting on Sam");
-        await w.StatusAsync(waiting, TaskItemStatus.WaitingOnSomeone);
+        await w.StatusAsync(waiting, TaskItemStatus.Waiting);
         var done = await w.TaskAsync("Finished");
         await w.StatusAsync(done, TaskItemStatus.Done);
         await w.TaskAsync("Open");
 
         var builtInWaiting = await w.BuiltInAsync(new TaskQuerySpec { View = TaskView.Waiting });
-        var customWaiting = await w.IdsAsync(Def("{\"field\":\"status\",\"op\":\"in\",\"value\":[\"WaitingOnSomeone\"]}"));
+        var customWaiting = await w.IdsAsync(Def("{\"field\":\"status\",\"op\":\"in\",\"value\":[\"Waiting\"]}"));
         var builtInDone = await w.BuiltInAsync(new TaskQuerySpec { View = TaskView.RecentlyCompleted, RecentDays = 30 });
         var customDone = await w.IdsAsync(Def(
             "{\"field\":\"status\",\"op\":\"in\",\"value\":[\"Done\"]},{\"field\":\"completed\",\"op\":\"inRange\",\"value\":{\"relative\":\"last\",\"days\":30}}"));

@@ -88,9 +88,9 @@ public sealed class WaitingCommands(IApplicationStore store, IIdGenerator ids, T
                 throw AppException.Validation("followUp", "This task has no due date. Add one first, or choose another kind of follow-up.");
             }
 
-            if (task.Status != TaskItemStatus.WaitingOnSomeone)
+            if (task.Status != TaskItemStatus.Waiting)
             {
-                _ = await session.Tasks.UpdateAsync(task with { Status = TaskItemStatus.WaitingOnSomeone, CustomStateId = null, Version = task.Version + 1, UpdatedAtUtc = now }, task.Version, token)
+                _ = await session.Tasks.UpdateAsync(task with { Status = TaskItemStatus.Waiting, CustomStateId = null, Version = task.Version + 1, UpdatedAtUtc = now }, task.Version, token)
                     ?? throw AppException.VersionConflict("This task changed elsewhere. Refresh and try again.");
             }
 
@@ -161,7 +161,7 @@ public sealed class WaitingCommands(IApplicationStore store, IIdGenerator ids, T
     {
         ReminderCommands.RequireOperation(command.OperationId);
         var next = command.NextStatus ?? TaskItemStatus.InProgress;
-        if (next is TaskItemStatus.WaitingOnSomeone || TaskItemStatusRules.IsTerminal(next) || !Enum.IsDefined(next))
+        if (next is TaskItemStatus.Waiting || TaskItemStatusRules.IsTerminal(next) || !Enum.IsDefined(next))
         {
             throw AppException.Validation("nextStatus", "Choose Not started, In progress or Needs review. Use Done or Cancel on the task itself.");
         }
@@ -176,7 +176,7 @@ public sealed class WaitingCommands(IApplicationStore store, IIdGenerator ids, T
                 throw AppException.VersionConflict("This task changed elsewhere. Refresh and try again.");
             }
 
-            if (task.Status == TaskItemStatus.WaitingOnSomeone)
+            if (task.Status == TaskItemStatus.Waiting)
             {
                 _ = await session.Tasks.UpdateAsync(task with { Status = next, CustomStateId = null, Version = task.Version + 1, UpdatedAtUtc = now }, task.Version, token)
                     ?? throw AppException.VersionConflict("This task changed elsewhere. Refresh and try again.");

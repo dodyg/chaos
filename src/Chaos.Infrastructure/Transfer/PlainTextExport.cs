@@ -13,7 +13,7 @@ namespace Chaos.Infrastructure.Transfer;
 /// </summary>
 public static class PlainTextExport
 {
-    public static readonly string[] StatusNames = ["NotStarted", "InProgress", "WaitingOnSomeone", "NeedsReview", "Done", "Cancelled"];
+    public static readonly string[] StatusNames = ["NotStarted", "InProgress", "Waiting", "NeedsReview", "Done", "Cancelled"];
     public static readonly string[] PriorityNames = ["None", "Low", "Normal", "High", "Urgent"];
 
     // ---------------------------------------------------------------- Markdown

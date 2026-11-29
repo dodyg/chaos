@@ -31,8 +31,8 @@ public sealed class MergeAndStateTests
     [Test]
     public async Task ToTask_ReopenedTerminal_UsesPreviousNonterminal()
     {
-        var result = IssueStateMapping.ToTask(new(true, "reopened"), TaskItemStatus.Done, TaskItemStatus.WaitingOnSomeone);
-        await Assert.That(result).IsEqualTo(TaskItemStatus.WaitingOnSomeone);
+        var result = IssueStateMapping.ToTask(new(true, "reopened"), TaskItemStatus.Done, TaskItemStatus.Waiting);
+        await Assert.That(result).IsEqualTo(TaskItemStatus.Waiting);
     }
 
     [Test]

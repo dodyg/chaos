@@ -29,7 +29,7 @@ test("the preview board serves the sprint container with status columns and card
   assert.equal(board.ok, true);
   assert.deepEqual(
     board.columns.map((c: Any) => c.title),
-    ["Not started", "In progress", "Waiting on someone", "Needs review", "Done"],
+    ["Not started", "In progress", "Waiting", "Needs review", "Done"],
   );
   const blocklist = board.cards.find((c: Any) => c.task.id === "task-2");
   assert.equal(blocklist.columnKey, "NotStarted");

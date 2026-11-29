@@ -5,7 +5,7 @@ public enum TaskItemStatus
 {
     NotStarted = 0,
     InProgress = 1,
-    WaitingOnSomeone = 2,
+    Waiting = 2,
     NeedsReview = 3,
     Done = 4,
     Cancelled = 5,

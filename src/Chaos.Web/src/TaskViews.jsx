@@ -28,7 +28,7 @@ export const canChangeIn = (spaces, spaceId) => spaceOf(spaces, spaceId)?.canCha
 /** Assignee names as one line; the signed-in person is "You". */
 export const namesOf = (people) => (people ?? []).map((person) => (person.isMe ? "You" : person.name)).join(", ");
 
-const statuses = ["Not started", "In progress", "Waiting on someone", "Needs review", "Done", "Cancelled"];
+const statuses = ["Not started", "In progress", "Waiting", "Needs review", "Done", "Cancelled"];
 const readDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 

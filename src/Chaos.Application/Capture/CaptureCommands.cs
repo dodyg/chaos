@@ -275,7 +275,7 @@ public sealed class CaptureCommands(IApplicationStore store, IIdGenerator ids, T
             ContainerId = container.Id,
             Title = draft.Title,
             Notes = draft.Notes ?? string.Empty,
-            Status = draft.WaitingOn is null ? TaskItemStatus.NotStarted : TaskItemStatus.WaitingOnSomeone,
+            Status = draft.WaitingOn is null ? TaskItemStatus.NotStarted : TaskItemStatus.Waiting,
             Priority = draft.Priority,
             EstimateMinutes = draft.EstimateMinutes,
             CapacityCategory = draft.Category ?? container.DefaultCategory ?? CapacityCategory.Personal,

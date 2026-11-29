@@ -60,7 +60,7 @@ public sealed class SpaceSummaryTests
         await host.SetStatusAsync(plan.Id, TaskItemStatus.Done);
         await host.SetStatusAsync(mine.Id, TaskItemStatus.Done);
         host.Clock.Now = SummaryTests.At(Today, 11);
-        await host.SetStatusAsync(hall.Id, TaskItemStatus.WaitingOnSomeone);
+        await host.SetStatusAsync(hall.Id, TaskItemStatus.Waiting);
 
         host.Run($"""
             UPDATE TaskHistory SET Actor = 'person:{Omar}'
