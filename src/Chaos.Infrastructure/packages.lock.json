@@ -11,6 +11,12 @@
           "NodaTime": "3.2.2"
         }
       },
+      "LeanCorpus": {
+        "type": "Direct",
+        "requested": "[4.0.2, )",
+        "resolved": "4.0.2",
+        "contentHash": "3a3Jf2NNcjKgCIL4nd95dyLORCd/15/T5GNFpnOrT950/NYUL33tv2Fudhd/I7k0rBTm1NZ4bGN3C757aCAetg=="
+      },
       "Microsoft.Data.Sqlite": {
         "type": "Direct",
         "requested": "[11.0.0, )",

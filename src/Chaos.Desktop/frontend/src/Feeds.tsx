@@ -2,7 +2,7 @@ import React from "react";
 import { feedsRpc, type FeedDto, type FeedItemDto } from "#neoastra";
 import { ExternalLink, ListChecks, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Input } from "@/components/ui/input";
 import { EmptyState, InlineError, PageHeader } from "@/components/common";
 import { FeedManager } from "./FeedManager";
 import type { FeedsApi } from "./feedsApi";
@@ -93,14 +93,17 @@ export function Feeds({
   api = feedsRpc,
   openExternal,
   pollMs = 30000,
+  debounceMs = 300,
 }: {
   api?: FeedsApi;
   openExternal: (url: string) => void;
   pollMs?: number;
+  debounceMs?: number;
 }) {
   const [feeds, setFeeds] = React.useState<FeedDto[]>([]);
   const [items, setItems] = React.useState<FeedItemDto[]>([]);
-  const [feedId, setFeedId] = React.useState("");
+  const [text, setText] = React.useState("");
+  const [query, setQuery] = React.useState("");
   const [limit, setLimit] = React.useState(pageSize);
   const [busy, setBusy] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
@@ -110,7 +113,7 @@ export function Feeds({
 
   const load = React.useCallback(async () => {
     try {
-      const [list, river] = await Promise.all([api.list({}), api.items({ feedId: feedId || null, limit })]);
+      const [list, river] = await Promise.all([api.list({}), api.items({ query: query || null, limit })]);
       if (!list.ok) setError(list.error?.message ?? "Could not load your feeds.");
       else if (!river.ok) setError(river.error?.message ?? "Could not load your articles.");
       else {
@@ -122,7 +125,18 @@ export function Feeds({
     } finally {
       setLoaded(true);
     }
-  }, [api, feedId, limit]);
+  }, [api, query, limit]);
+
+  // What is typed becomes the search a moment after the typing stops.
+  React.useEffect(() => {
+    const trimmed = text.trim();
+    if (trimmed === query) return;
+    const timer = setTimeout(() => {
+      setQuery(trimmed);
+      setLimit(pageSize);
+    }, debounceMs);
+    return () => clearTimeout(timer);
+  }, [text, query, debounceMs]);
 
   React.useEffect(() => {
     void load();
@@ -150,7 +164,7 @@ export function Feeds({
   }
 
   async function refreshNow() {
-    const result = await act(() => api.refresh({ feedId: feedId || null, onlyDue: false }));
+    const result = await act(() => api.refresh({ feedId: null, onlyDue: false }));
     if (!result) return;
     setNotice(
       `${result.newItems} new article${result.newItems === 1 ? "" : "s"}${result.failed ? `, ${result.failed} feed${result.failed === 1 ? "" : "s"} failed` : ""}.`,
@@ -173,7 +187,6 @@ export function Feeds({
         openExternal={openExternal}
         onBack={() => {
           setPage("river");
-          setFeedId("");
           void load();
         }}
       />
@@ -206,29 +219,37 @@ export function Feeds({
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <NativeSelect
-          size="sm"
-          aria-label="Feed"
-          value={feedId}
-          onChange={(event) => {
-            setFeedId(event.target.value);
-            setLimit(pageSize);
-          }}
-        >
-          <NativeSelectOption value="">All feeds</NativeSelectOption>
-          {feeds.map((feed) => (
-            <NativeSelectOption key={feed.id} value={feed.id}>
-              {feed.title}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
+      <Input
+        type="search"
+        aria-label="Search articles"
+        placeholder="Search articles"
+        className="max-w-xl"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
 
       {loaded && feeds.length === 0 ? (
         <EmptyState title="No feeds yet">Open Manage feeds to follow a feed address or import an OPML file from another reader.</EmptyState>
       ) : loaded && items.length === 0 ? (
-        <EmptyState title="No articles yet">Articles appear after the first fetch.</EmptyState>
+        query ? (
+          <EmptyState title="No articles match">Try other words, or clear the search.</EmptyState>
+        ) : (
+          <EmptyState title="No articles yet">Articles appear after the first fetch.</EmptyState>
+        )
+      ) : query ? (
+        <div className="grid gap-3">
+          <p role="status" className="text-sm text-muted-foreground">
+            {items.length} article{items.length === 1 ? "" : "s"}, best match first.
+          </p>
+          {items.map((item) => (
+            <Article key={`${item.feedId}|${item.externalId}`} item={item} onOpen={openExternal} />
+          ))}
+          {items.length >= limit && (
+            <Button type="button" variant="outline" onClick={() => setLimit((current) => current + pageSize)}>
+              Show more
+            </Button>
+          )}
+        </div>
       ) : (
         <div className="grid gap-6">
           {days.map((day) => (

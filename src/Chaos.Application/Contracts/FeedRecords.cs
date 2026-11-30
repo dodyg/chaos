@@ -28,3 +28,5 @@ public sealed record FeedItemRecord(
     DateTimeOffset FirstSeenUtc);
 
 public sealed record FeedItemWithFeed(FeedItemRecord Item, string FeedTitle);
+
+public sealed record FeedItemKey(string FeedId, string ExternalId);

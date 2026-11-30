@@ -20,6 +20,9 @@ public interface IFeedStore
     /// <summary>Keeps the newest <paramref name="keep"/> items of the feed and drops older ones.</summary>
     Task PruneAsync(string feedId, int keep, CancellationToken ct);
     Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, int limit, CancellationToken ct);
+    /// <summary>The articles with these keys, in the order of <paramref name="keys"/>; keys that no longer exist are skipped.</summary>
+    Task<IReadOnlyList<FeedItemWithFeed>> GetItemsAsync(IReadOnlyList<FeedItemKey> keys, CancellationToken ct);
+    Task<int> CountItemsAsync(CancellationToken ct);
     Task<int> GetRefreshMinutesAsync(CancellationToken ct);
     Task SetRefreshMinutesAsync(int minutes, CancellationToken ct);
 }
@@ -55,4 +58,20 @@ public interface IOpmlReader
 {
     /// <summary>Every feed outline in the document, in document order; throws <see cref="FeedReaderException"/> for a document that is not OPML.</summary>
     Task<IReadOnlyList<OpmlFeed>> ReadAsync(string xml, CancellationToken ct);
+}
+
+/// <summary>What the search index keeps of one article; the markup is stripped by the index.</summary>
+public sealed record FeedSearchDocument(string FeedId, string ExternalId, string Title, string FeedTitle, string? Author, string? Html);
+
+/// <summary>Full-text search over the stored articles. Derived data: it can always be rebuilt from the database.</summary>
+public interface IFeedSearch
+{
+    /// <summary>Makes the index hold exactly <paramref name="documents"/> for this feed.</summary>
+    Task ReplaceFeedAsync(string feedId, IReadOnlyList<FeedSearchDocument> documents, CancellationToken ct);
+    Task RemoveFeedsAsync(IReadOnlyList<string> feedIds, CancellationToken ct);
+    /// <summary>The best matches for what the person typed, most relevant first. Blank or unusable text matches nothing.</summary>
+    Task<IReadOnlyList<FeedItemKey>> SearchAsync(string text, int limit, CancellationToken ct);
+    Task<int> CountAsync(CancellationToken ct);
+    /// <summary>Drops everything and indexes <paramref name="documents"/>.</summary>
+    Task RebuildAsync(IReadOnlyList<FeedSearchDocument> documents, CancellationToken ct);
 }

@@ -84,13 +84,29 @@ public sealed class FeedReaderTests
         }
     }
 
-    private sealed class Host(ChaosStorageHandle storage, Fetcher fetcher, TimeProvider clock) : IDisposable
+    private sealed class Host : IDisposable
     {
-        public FeedCommands Commands { get; } = new(storage.Store, new RocketOpmlReader(), new SequentialIdGenerator(), clock);
-        public FeedRefresher Refresher { get; } = new(storage.Store, fetcher, new RocketFeedParser(), clock);
-        public ChaosStorageHandle Storage => storage;
+        private readonly ChaosStorageHandle _storage;
+        private readonly FeedSearchIndex _search;
 
-        public void Dispose() => storage.Dispose();
+        public Host(ChaosStorageHandle storage, Fetcher fetcher, TimeProvider clock)
+        {
+            _storage = storage;
+            _search = new FeedSearchIndex(Path.Combine(storage.Options.DataRoot, "feed-index"));
+            Commands = new FeedCommands(storage.Store, new RocketOpmlReader(), _search, new SequentialIdGenerator(), clock);
+            Refresher = new FeedRefresher(storage.Store, fetcher, new RocketFeedParser(), _search, clock);
+        }
+
+        public FeedCommands Commands { get; }
+        public FeedRefresher Refresher { get; }
+        public IFeedSearch Search => _search;
+        public ChaosStorageHandle Storage => _storage;
+
+        public void Dispose()
+        {
+            _search.Dispose();
+            _storage.Dispose();
+        }
     }
 
     private static async Task<Host> StartAsync(params (string Url, string Body)[] feeds)
@@ -248,6 +264,56 @@ public sealed class FeedReaderTests
 
         await Assert.That(removed).IsEqualTo(2);
         await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Title).IsEqualTo("B");
+    }
+
+    [Test]
+    public async Task Search_finds_articles_by_title_and_text_with_every_word_required()
+    {
+        using var host = await StartAsync(("https://example.com/feed", Rss));
+        await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
+        await host.Refresher.RefreshAsync();
+
+        string[] Titles(IReadOnlyList<Chaos.Application.Contracts.FeedItemWithFeed> rows) => [.. rows.Select(r => r.Item.Title)];
+
+        await Assert.That(Titles(await host.Commands.ItemsAsync("episode", 50, CancellationToken.None))).IsEquivalentTo(new[] { "Episode one" });
+        await Assert.That(Titles(await host.Commands.ItemsAsync("plain text", 50, CancellationToken.None))).IsEquivalentTo(new[] { "Article two" });
+        await Assert.That(Titles(await host.Commands.ItemsAsync("plain episode", 50, CancellationToken.None)).Length).IsEqualTo(0);
+        await Assert.That(Titles(await host.Commands.ItemsAsync("Example Cast", 50, CancellationToken.None)).Length).IsEqualTo(2); // the feed name is searchable
+        await Assert.That(Titles(await host.Commands.ItemsAsync("notes", 50, CancellationToken.None))).IsEquivalentTo(new[] { "Episode one" }); // article text, markup stripped
+        await Assert.That(Titles(await host.Commands.ItemsAsync("\"plain text\" OR episode", 50, CancellationToken.None)).Length).IsEqualTo(2);
+        await Assert.That(Titles(await host.Commands.ItemsAsync("ep*", 50, CancellationToken.None))).IsEquivalentTo(new[] { "Episode one" });
+        await Assert.That(Titles(await host.Commands.ItemsAsync("\"unterminated", 50, CancellationToken.None)).Length).IsEqualTo(0); // bad syntax does not throw
+        await Assert.That((await host.Commands.ItemsAsync("   ", 50, CancellationToken.None)).Count).IsEqualTo(2); // blank means the river
+    }
+
+    [Test]
+    public async Task Unfollowing_removes_the_feeds_articles_from_search()
+    {
+        using var host = await StartAsync(("https://example.com/feed", Rss));
+        var feed = await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
+        await host.Refresher.RefreshAsync();
+        await Assert.That(await host.Search.CountAsync(CancellationToken.None)).IsEqualTo(2);
+
+        await host.Commands.UnsubscribeAsync(feed.Id, CancellationToken.None);
+
+        await Assert.That(await host.Search.CountAsync(CancellationToken.None)).IsEqualTo(0);
+        await Assert.That((await host.Search.SearchAsync("episode", 10, CancellationToken.None)).Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_missing_or_stale_index_is_rebuilt_from_the_database()
+    {
+        using var host = await StartAsync(("https://example.com/feed", Rss));
+        var feed = await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
+        await host.Refresher.RefreshAsync();
+        await host.Search.RemoveFeedsAsync([feed.Id], CancellationToken.None); // the index lost everything the database still has
+        await host.Search.RebuildAsync([new FeedSearchDocument("gone", "x", "Ghost", "Gone", null, null)], CancellationToken.None); // and holds something it should not
+
+        await host.Refresher.EnsureSearchIndexAsync();
+
+        await Assert.That(await host.Search.CountAsync(CancellationToken.None)).IsEqualTo(2);
+        await Assert.That((await host.Commands.ItemsAsync("ghost", 10, CancellationToken.None)).Count).IsEqualTo(0);
+        await Assert.That((await host.Commands.ItemsAsync("episode", 10, CancellationToken.None)).Count).IsEqualTo(1);
     }
 
     [Test]

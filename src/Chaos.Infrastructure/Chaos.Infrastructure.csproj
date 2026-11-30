@@ -10,6 +10,7 @@
     <PackageReference Include="Ical.Net" />
     <PackageReference Include="Rocket.Syndication" />
     <PackageReference Include="Rocket.OPML" />
+    <PackageReference Include="LeanCorpus" />
     <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 

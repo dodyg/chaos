@@ -298,6 +298,7 @@
           "Chaos.Domain": "[0.2.1, )",
           "Chaos.Sync": "[0.2.1, )",
           "Ical.Net": "[5.2.4, )",
+          "LeanCorpus": "[4.0.2, )",
           "Microsoft.Data.Sqlite": "[11.0.0, )",
           "Rocket.OPML": "[0.1.0-alpha, )",
           "Rocket.Syndication": "[0.1.0, )",
@@ -315,6 +316,12 @@
         "dependencies": {
           "NodaTime": "3.2.2"
         }
+      },
+      "LeanCorpus": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.2, )",
+        "resolved": "4.0.2",
+        "contentHash": "3a3Jf2NNcjKgCIL4nd95dyLORCd/15/T5GNFpnOrT950/NYUL33tv2Fudhd/I7k0rBTm1NZ4bGN3C757aCAetg=="
       },
       "Microsoft.Data.Sqlite": {
         "type": "CentralTransitive",

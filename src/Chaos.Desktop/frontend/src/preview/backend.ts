@@ -1062,8 +1062,14 @@ function calendarsHandlers(): Record<string, Handler> {
         feeds: previewFeeds,
         refreshMinutes: previewFeedMinutes,
       }),
-    "feeds.items": (r: { feedId: string | null; limit: number }) =>
-      ok({ items: previewFeedItems.filter((i) => !r.feedId || i.feedId === r.feedId).slice(0, r.limit) }),
+    "feeds.items": (r: { query: string | null; limit: number }) => {
+      const words = (r.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = previewFeedItems.filter((i) => {
+        const text = `${i.title} ${i.feedTitle} ${i.html ?? ""}`.toLowerCase();
+        return words.every((w) => text.includes(w));
+      });
+      return ok({ items: matches.slice(0, r.limit) });
+    },
     "feeds.subscribe": (r: { url: string }) => {
       const feed = {
         id: `feed-${previewFeeds.length + 1}`,

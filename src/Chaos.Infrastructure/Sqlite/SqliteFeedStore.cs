@@ -134,6 +134,32 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
         return rows;
     }
 
+    public async Task<IReadOnlyList<FeedItemWithFeed>> GetItemsAsync(IReadOnlyList<FeedItemKey> keys, CancellationToken ct)
+    {
+        var rows = new List<FeedItemWithFeed>();
+        foreach (var key in keys)
+        {
+            using var command = Command("""
+                SELECT i.*, f.Title AS FeedTitle FROM FeedItems i JOIN Feeds f ON f.Id = i.FeedId
+                WHERE i.FeedId = $feed AND i.ExternalId = $external;
+                """, ("$feed", key.FeedId), ("$external", key.ExternalId));
+            using var r = await command.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                rows.Add(new(new FeedItemRecord(r.S("FeedId"), r.S("ExternalId"), r.S("Title"), r.Sn("Link"), r.Sn("Author"), r.I("PublishedUtc"),
+                    r.Sn("Html"), r.Sn("ImageUrl"), r.Sn("EnclosureUrl"), r.Sn("EnclosureType"), r.I("FirstSeenUtc")), r.S("FeedTitle")));
+            }
+        }
+
+        return rows;
+    }
+
+    public async Task<int> CountItemsAsync(CancellationToken ct)
+    {
+        using var command = Command("SELECT count(*) FROM FeedItems;");
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+    }
+
     public async Task<int> GetRefreshMinutesAsync(CancellationToken ct)
     {
         using var command = Command("SELECT RefreshMinutes FROM FeedSettings WHERE Id = 1;");

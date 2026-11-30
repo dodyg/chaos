@@ -22,7 +22,7 @@ public sealed record FeedItemDto(
     string? EnclosureType);
 public sealed record FeedsListRequest();
 public sealed record FeedsListResponse(bool Ok, IReadOnlyList<FeedDto> Feeds, int RefreshMinutes, TaskErrorResponse? Error);
-public sealed record FeedItemsRequest(string? FeedId, int Limit);
+public sealed record FeedItemsRequest(string? Query, int Limit);
 public sealed record FeedItemsResponse(bool Ok, IReadOnlyList<FeedItemDto> Items, TaskErrorResponse? Error);
 public sealed record FeedSubscribeRequest(string Url);
 /// <summary>RefreshError is set when the feed was added but the first fetch failed; the feed still exists.</summary>
@@ -55,7 +55,7 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
     [NeoRpcMethod("items")]
     public ValueTask<FeedItemsResponse> ItemsAsync(FeedItemsRequest request, CancellationToken ct) =>
         Rpc.Run<FeedItemsResponse>("feeds.items", async () =>
-            new(true, [.. (await commands.ItemsAsync(request.FeedId, request.Limit, ct)).Select(Map)], null),
+            new(true, [.. (await commands.ItemsAsync(request.Query, request.Limit, ct)).Select(Map)], null),
             error => new(false, [], error));
 
     [NeoRpcMethod("subscribe")]

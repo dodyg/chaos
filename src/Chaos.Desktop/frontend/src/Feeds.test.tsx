@@ -162,6 +162,48 @@ test("importing lets the person choose which feeds to follow", async () => {
   cleanup();
 });
 
+test("a search box replaces the feed selector and asks for the typed text", async () => {
+  const asked: (string | null)[] = [];
+  const api = fakeApi([item()], {
+    items: async (request) => {
+      asked.push(request.query);
+      return {
+        ok: true,
+        error: null,
+        items: request.query ? [item({ title: "A match" })] : [item(), item({ externalId: "b", title: "Other" })],
+      };
+    },
+  });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} debounceMs={0} />);
+
+  await screen.findByRole("article", { name: "Episode one" });
+  assert.equal(screen.queryByLabelText("Feed"), null, "the feed selector is gone");
+  await user.type(screen.getByLabelText("Search articles"), "fox");
+
+  await screen.findByRole("article", { name: "A match" });
+  assert.equal(screen.queryByRole("article", { name: "Episode one" }), null);
+  assert.ok(screen.getByText(/1 article, best match first/));
+  assert.equal(asked.at(0), null);
+  assert.equal(asked.at(-1), "fox");
+
+  await user.clear(screen.getByLabelText("Search articles"));
+  await screen.findByRole("article", { name: "Episode one" });
+  assert.equal(asked.at(-1), null);
+  cleanup();
+});
+
+test("a search with no results says so", async () => {
+  const api = fakeApi([item()], { items: async (request) => ({ ok: true, error: null, items: request.query ? [] : [item()] }) });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} debounceMs={0} />);
+
+  await user.type(await screen.findByLabelText("Search articles"), "zzz");
+
+  assert.ok(await screen.findByText("No articles match"));
+  cleanup();
+});
+
 test("the refresh interval is chosen under Manage feeds", async () => {
   const saved: number[] = [];
   const api = fakeApi([item()], {

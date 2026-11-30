@@ -10,7 +10,7 @@ public sealed record FeedRefreshOutcome(string FeedId, bool Ok, int NewItems, st
 /// articles and fetch state are then saved in one. A failed fetch keeps what was stored and records the error. How often a
 /// feed is fetched is the person's setting (default 10 minutes); the timer only asks for the feeds that are due.
 /// </summary>
-public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher, IFeedParser parser, TimeProvider clock)
+public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher, IFeedParser parser, IFeedSearch search, TimeProvider clock)
 {
     public const int DefaultMinutes = 10;
     public const int MaxItemsPerFetch = 200;
@@ -108,12 +108,51 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
                 ETag = fetched.ETag,
                 LastModified = fetched.LastModified,
             }, items, ct);
+            if (added > 0)
+            {
+                await ReindexFeedAsync(feed.Id, ct);
+            }
+
             return new FeedRefreshOutcome(feed.Id, true, added, null);
         }
         catch (FeedReaderException error)
         {
             await SaveAsync(feed with { LastAttemptUtc = now, LastError = error.Message }, null, ct);
             return new FeedRefreshOutcome(feed.Id, false, 0, error.Message);
+        }
+    }
+
+    private static FeedSearchDocument ToDocument(FeedItemWithFeed row) =>
+        new(row.Item.FeedId, row.Item.ExternalId, row.Item.Title, row.FeedTitle, row.Item.Author, row.Item.Html);
+
+    /// <summary>Makes the index match what is stored for one feed (new articles in, pruned ones out).</summary>
+    private async Task ReindexFeedAsync(string feedId, CancellationToken ct)
+    {
+        var rows = await store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(feedId, ItemsKept, token), ct);
+        await search.ReplaceFeedAsync(feedId, [.. rows.Select(ToDocument)], ct);
+    }
+
+    /// <summary>
+    /// The index is derived data. When it holds a different number of articles than the database (first run, a restore, a reset,
+    /// a lost folder) it is rebuilt from the database.
+    /// </summary>
+    public async Task EnsureSearchIndexAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var stored = await store.QueryAsync(async (session, token) => await session.Feeds.CountItemsAsync(token), ct);
+            if (stored == await search.CountAsync(ct))
+            {
+                return;
+            }
+
+            var rows = await store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(null, int.MaxValue, token), ct);
+            await search.RebuildAsync([.. rows.Select(ToDocument)], ct);
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 

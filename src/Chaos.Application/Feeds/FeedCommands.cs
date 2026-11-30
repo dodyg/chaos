@@ -11,7 +11,7 @@ public sealed record ImportChoice(string FeedUrl, string? Title);
 public sealed record ImportResult(IReadOnlyList<FeedRecord> Added, int Skipped, int Invalid);
 
 /// <summary>Subscribing, unsubscribing, the refresh interval and OPML import (device-local).</summary>
-public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdGenerator ids, TimeProvider clock)
+public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IFeedSearch search, IIdGenerator ids, TimeProvider clock)
 {
     public const int MaxOpmlChars = 4 * 1024 * 1024;
 
@@ -35,8 +35,18 @@ public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdG
     public Task<IReadOnlyList<FeedRecord>> ListAsync(CancellationToken ct) =>
         store.QueryAsync(async (session, token) => await session.Feeds.ListFeedsAsync(token), ct);
 
-    public Task<IReadOnlyList<FeedItemWithFeed>> ItemsAsync(string? feedId, int limit, CancellationToken ct) =>
-        store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(string.IsNullOrWhiteSpace(feedId) ? null : feedId, Math.Clamp(limit, 1, 500), token), ct);
+    /// <summary>Newest first; with <paramref name="query"/> the best matches for that text, most relevant first.</summary>
+    public async Task<IReadOnlyList<FeedItemWithFeed>> ItemsAsync(string? query, int limit, CancellationToken ct)
+    {
+        limit = Math.Clamp(limit, 1, 500);
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return await store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(null, limit, token), ct);
+        }
+
+        var keys = await search.SearchAsync(query, limit, ct);
+        return await store.QueryAsync(async (session, token) => await session.Feeds.GetItemsAsync(keys, token), ct);
+    }
 
     public async Task<FeedRecord> SubscribeAsync(string url, CancellationToken ct)
     {
@@ -54,29 +64,36 @@ public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdG
         }, ct);
     }
 
-    public Task UnsubscribeAsync(string feedId, CancellationToken ct) =>
-        store.ExecuteAsync(async (session, token) =>
+    public async Task UnsubscribeAsync(string feedId, CancellationToken ct)
+    {
+        await store.ExecuteAsync(async (session, token) =>
         {
             await session.Feeds.DeleteFeedAsync(feedId, token);
             return 0;
         }, ct);
+        await search.RemoveFeedsAsync([feedId], ct);
+    }
 
     /// <summary>Unfollows several feeds in one transaction; ids that are not followed are ignored. Returns how many were removed.</summary>
-    public Task<int> UnsubscribeManyAsync(IReadOnlyList<string> feedIds, CancellationToken ct) =>
-        store.ExecuteAsync(async (session, token) =>
+    public async Task<int> UnsubscribeManyAsync(IReadOnlyList<string> feedIds, CancellationToken ct)
+    {
+        var removedIds = await store.ExecuteAsync<IReadOnlyList<string>>(async (session, token) =>
         {
-            var removed = 0;
+            var removed = new List<string>();
             foreach (var id in feedIds.Distinct(StringComparer.Ordinal).Take(5000))
             {
                 if (await session.Feeds.GetFeedAsync(id, token) is not null)
                 {
                     await session.Feeds.DeleteFeedAsync(id, token);
-                    removed++;
+                    removed.Add(id);
                 }
             }
 
             return removed;
         }, ct);
+        await search.RemoveFeedsAsync(removedIds, ct);
+        return removedIds.Count;
+    }
 
     public Task<int> GetRefreshMinutesAsync(CancellationToken ct) =>
         store.QueryAsync(async (session, token) => await session.Feeds.GetRefreshMinutesAsync(token), ct);
