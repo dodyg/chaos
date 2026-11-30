@@ -15,14 +15,11 @@ public interface IFeedStore
     /// <summary>Replaces the title, site and fetch state of an existing feed.</summary>
     Task SaveFeedAsync(FeedRecord feed, CancellationToken ct);
     Task DeleteFeedAsync(string id, CancellationToken ct);
-    Task<IReadOnlyDictionary<string, int>> UnreadCountsAsync(CancellationToken ct);
-    /// <summary>Inserts new items and refreshes the content of known ones; read state is kept. Returns how many were new.</summary>
+    /// <summary>Inserts new items and refreshes the content of known ones. Returns how many were new.</summary>
     Task<int> UpsertItemsAsync(string feedId, IReadOnlyList<FeedItemRecord> items, CancellationToken ct);
-    /// <summary>Keeps every unread item and the newest <paramref name="keep"/> items of the feed; drops older read ones.</summary>
+    /// <summary>Keeps the newest <paramref name="keep"/> items of the feed and drops older ones.</summary>
     Task PruneAsync(string feedId, int keep, CancellationToken ct);
-    Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, bool unreadOnly, int limit, CancellationToken ct);
-    Task SetReadAsync(IReadOnlyList<FeedItemKey> keys, DateTimeOffset? readAtUtc, CancellationToken ct);
-    Task MarkAllReadAsync(string? feedId, DateTimeOffset readAtUtc, CancellationToken ct);
+    Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, int limit, CancellationToken ct);
     Task<int> GetRefreshMinutesAsync(CancellationToken ct);
     Task SetRefreshMinutesAsync(int minutes, CancellationToken ct);
 }

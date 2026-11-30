@@ -25,11 +25,6 @@ public sealed record FeedItemRecord(
     string? ImageUrl,
     string? EnclosureUrl,
     string? EnclosureType,
-    DateTimeOffset FirstSeenUtc,
-    DateTimeOffset? ReadAtUtc);
-
-public sealed record FeedWithUnread(FeedRecord Feed, int Unread);
+    DateTimeOffset FirstSeenUtc);
 
 public sealed record FeedItemWithFeed(FeedItemRecord Item, string FeedTitle);
-
-public sealed record FeedItemKey(string FeedId, string ExternalId);

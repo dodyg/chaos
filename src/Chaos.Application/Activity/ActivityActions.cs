@@ -69,8 +69,6 @@ public static class ActivityActions
         "feeds.items",
         "feeds.subscribe",
         "feeds.unsubscribe",
-        "feeds.setRead",
-        "feeds.markAllRead",
         "feeds.refresh",
         "feeds.setSettings",
         "feeds.previewOpml",

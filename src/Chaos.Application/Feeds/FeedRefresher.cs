@@ -95,7 +95,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
                 .GroupBy(item => item.ExternalId, StringComparer.Ordinal)
                 .Select(group => group.First())
                 .Select(item => new FeedItemRecord(feed.Id, item.ExternalId, item.Title, item.Link, item.Author, item.PublishedUtc ?? now, item.Html,
-                    item.ImageUrl, item.EnclosureUrl, item.EnclosureType, now, null))
+                    item.ImageUrl, item.EnclosureUrl, item.EnclosureType, now))
                 .ToList();
             var title = string.IsNullOrWhiteSpace(parsed.Title) ? feed.Title : parsed.Title;
             var added = await SaveAsync(feed with

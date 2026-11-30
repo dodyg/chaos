@@ -115,6 +115,22 @@ public sealed class FeedReaderTests
     }
 
     [Test]
+    public async Task An_item_without_a_title_keeps_an_empty_title()
+    {
+        var parsed = new RocketFeedParser().Parse("""
+            <?xml version="1.0"?>
+            <rss version="2.0"><channel><title>Micro</title><link>https://m.example/</link><description>d</description>
+              <item><link>https://m.example/1#a</link><description>Just a note</description></item>
+            </channel></rss>
+            """);
+
+        var item = parsed.Items.Single();
+        await Assert.That(item.Title).IsEqualTo(string.Empty);
+        await Assert.That(item.ExternalId).IsEqualTo("https://m.example/1#a");
+        await Assert.That(item.Html).Contains("Just a note");
+    }
+
+    [Test]
     public async Task Atom_entries_are_read()
     {
         var parsed = new RocketFeedParser().Parse(Atom);
@@ -153,11 +169,11 @@ public sealed class FeedReaderTests
         await Assert.That(result.Added.Count).IsEqualTo(1);
         await Assert.That(result.Invalid).IsEqualTo(0 + 1);
         await Assert.That(result.Skipped).IsEqualTo(1);
-        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Feed.Title).IsEqualTo("Alpha");
+        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Title).IsEqualTo("Alpha");
     }
 
     [Test]
-    public async Task A_refresh_stores_articles_once_and_keeps_read_state()
+    public async Task A_refresh_stores_articles_once()
     {
         using var host = await StartAsync(("https://example.com/feed", Rss));
         var feed = await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
@@ -166,19 +182,14 @@ public sealed class FeedReaderTests
         await Assert.That(first.Single().Ok).IsTrue();
         await Assert.That(first.Single().NewItems).IsEqualTo(2);
 
-        var items = await host.Commands.ItemsAsync(null, false, 50, CancellationToken.None);
+        var items = await host.Commands.ItemsAsync(null, 50, CancellationToken.None);
         await Assert.That(items.Select(i => i.Item.ExternalId).ToArray()).IsEquivalentTo(new[] { "ep-1", "art-2" });
         await Assert.That(items[0].Item.ExternalId).IsEqualTo("ep-1");
-        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Feed.Title).IsEqualTo("Example Cast");
+        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Title).IsEqualTo("Example Cast");
 
-        await host.Commands.SetReadAsync([new Chaos.Application.Contracts.FeedItemKey(feed.Id, "ep-1")], true, CancellationToken.None);
         var second = await host.Refresher.RefreshAsync();
         await Assert.That(second.Single().NewItems).IsEqualTo(0);
-        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Unread).IsEqualTo(1);
-        await Assert.That((await host.Commands.ItemsAsync(null, true, 50, CancellationToken.None)).Single().Item.ExternalId).IsEqualTo("art-2");
-
-        await host.Commands.MarkAllReadAsync(null, CancellationToken.None);
-        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Unread).IsEqualTo(0);
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(2);
     }
 
     [Test]
@@ -192,9 +203,9 @@ public sealed class FeedReaderTests
         var outcomes = await host.Refresher.RefreshAsync();
 
         await Assert.That(outcomes.Count(o => !o.Ok)).IsEqualTo(1);
-        var gone = (await host.Commands.ListAsync(CancellationToken.None)).Single(f => f.Feed.Url.Contains("gone.example"));
-        await Assert.That(gone.Feed.LastError).IsEqualTo("The feed was not found at that address.");
-        await Assert.That((await host.Commands.ItemsAsync(null, false, 50, CancellationToken.None)).Count).IsEqualTo(2);
+        var gone = (await host.Commands.ListAsync(CancellationToken.None)).Single(f => f.Url.Contains("gone.example"));
+        await Assert.That(gone.LastError).IsEqualTo("The feed was not found at that address.");
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(2);
     }
 
     [Test]
@@ -223,7 +234,7 @@ public sealed class FeedReaderTests
         await host.Commands.UnsubscribeAsync(feed.Id, CancellationToken.None);
 
         await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Count).IsEqualTo(0);
-        await Assert.That((await host.Commands.ItemsAsync(null, false, 50, CancellationToken.None)).Count).IsEqualTo(0);
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(0);
     }
 
     [Test]

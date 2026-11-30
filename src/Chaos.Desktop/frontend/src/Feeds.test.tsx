@@ -25,7 +25,6 @@ function feed(patch: Partial<FeedDto> = {}): FeedDto {
     url: "https://example.com/feed",
     title: "Example Cast",
     siteUrl: null,
-    unread: 2,
     lastAttemptUtc: null,
     lastSuccessUtc: null,
     lastError: null,
@@ -46,7 +45,6 @@ function item(patch: Partial<FeedItemDto> = {}): FeedItemDto {
     imageUrl: null,
     enclosureUrl: null,
     enclosureType: null,
-    read: false,
     ...patch,
   };
 }
@@ -58,8 +56,6 @@ function fakeApi(items: FeedItemDto[], extra: Partial<Api> = {}): Api {
     items: async () => ({ ...ok, items }),
     subscribe: async () => ({ ...ok, feed: feed(), refreshError: null }),
     unsubscribe: async () => ok,
-    setRead: async () => ok,
-    markAllRead: async () => ok,
     refresh: async () => ({ ...ok, newItems: 0, failed: 0 }),
     setSettings: async () => ok,
     previewOpml: async () => ({ ...ok, feeds: [] }),
@@ -102,24 +98,30 @@ test("the river shows an article with its picture and a player for a podcast", a
   cleanup();
 });
 
-test("opening an article link goes through the host, and read state is saved", async () => {
+test("an article without a title shows no title, and Open original is an icon with a name", async () => {
   const opened: string[] = [];
-  const reads: boolean[] = [];
-  const api = fakeApi([item({ html: '<p><a href="https://example.com/more">more</a></p>' })], {
-    setRead: async (request) => {
-      reads.push(request.read);
-      return { ok: true, error: null };
-    },
-  });
+  render(<Feeds api={fakeApi([item({ title: "", html: "<p>Just a note</p>" })])} openExternal={(url) => opened.push(url)} pollMs={0} />);
+
+  const article = await screen.findByRole("article", { name: "Article from Example Cast" });
+  assert.equal(within(article).queryByRole("heading"), null);
+  const open = within(article).getByRole("button", { name: "Open original" });
+  assert.equal(open.textContent, "");
+  await userEvent.setup().click(open);
+  assert.deepEqual(opened, ["https://example.com/1"]);
+  cleanup();
+});
+
+test("opening an article link goes through the host", async () => {
+  const opened: string[] = [];
+  const api = fakeApi([item({ html: '<p><a href="https://example.com/more">more</a></p>' })]);
   const user = userEvent.setup();
   render(<Feeds api={api} openExternal={(url) => opened.push(url)} pollMs={0} />);
 
   const article = await screen.findByRole("article", { name: "Episode one" });
   await user.click(within(article).getByRole("link", { name: "more" }));
-  await user.click(within(article).getByRole("button", { name: "Mark read" }));
+  assert.equal(within(article).queryByRole("button", { name: /Mark/ }), null, "reading is not tracked");
 
   assert.deepEqual(opened, ["https://example.com/more"]);
-  assert.deepEqual(reads, [true]);
   cleanup();
 });
 

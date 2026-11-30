@@ -6,7 +6,7 @@ using NeoAstra.Rpc;
 namespace Chaos.Desktop.Services;
 
 /// <summary>A followed feed. Instants are ISO 8601 UTC.</summary>
-public sealed record FeedDto(string Id, string Url, string Title, string? SiteUrl, int Unread, string? LastAttemptUtc, string? LastSuccessUtc, string? LastError);
+public sealed record FeedDto(string Id, string Url, string Title, string? SiteUrl, string? LastAttemptUtc, string? LastSuccessUtc, string? LastError);
 /// <summary>One article of the river. <c>Html</c> is the publisher's markup; the page sanitizes it.</summary>
 public sealed record FeedItemDto(
     string FeedId,
@@ -19,20 +19,16 @@ public sealed record FeedItemDto(
     string? Html,
     string? ImageUrl,
     string? EnclosureUrl,
-    string? EnclosureType,
-    bool Read);
+    string? EnclosureType);
 public sealed record FeedsListRequest();
 public sealed record FeedsListResponse(bool Ok, IReadOnlyList<FeedDto> Feeds, int RefreshMinutes, TaskErrorResponse? Error);
-public sealed record FeedItemsRequest(string? FeedId, bool UnreadOnly, int Limit);
+public sealed record FeedItemsRequest(string? FeedId, int Limit);
 public sealed record FeedItemsResponse(bool Ok, IReadOnlyList<FeedItemDto> Items, TaskErrorResponse? Error);
 public sealed record FeedSubscribeRequest(string Url);
 /// <summary>RefreshError is set when the feed was added but the first fetch failed; the feed still exists.</summary>
 public sealed record FeedSubscribeResponse(bool Ok, FeedDto? Feed, string? RefreshError, TaskErrorResponse? Error);
 public sealed record FeedUnsubscribeRequest(string FeedId);
 public sealed record FeedOperationResponse(bool Ok, TaskErrorResponse? Error);
-public sealed record FeedItemKeyDto(string FeedId, string ExternalId);
-public sealed record FeedSetReadRequest(IReadOnlyList<FeedItemKeyDto> Items, bool Read);
-public sealed record FeedMarkAllReadRequest(string? FeedId);
 /// <summary>A null FeedId refreshes every feed. Without OnlyDue each feed is fetched now.</summary>
 public sealed record FeedRefreshRequest(string? FeedId = null, bool OnlyDue = false);
 public sealed record FeedRefreshResponse(bool Ok, int NewItems, int Failed, TaskErrorResponse? Error);
@@ -57,7 +53,7 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
     [NeoRpcMethod("items")]
     public ValueTask<FeedItemsResponse> ItemsAsync(FeedItemsRequest request, CancellationToken ct) =>
         Rpc.Run<FeedItemsResponse>("feeds.items", async () =>
-            new(true, [.. (await commands.ItemsAsync(request.FeedId, request.UnreadOnly, request.Limit, ct)).Select(Map)], null),
+            new(true, [.. (await commands.ItemsAsync(request.FeedId, request.Limit, ct)).Select(Map)], null),
             error => new(false, [], error));
 
     [NeoRpcMethod("subscribe")]
@@ -66,7 +62,7 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
         {
             var added = await commands.SubscribeAsync(request.Url, ct);
             var outcome = (await refresher.RefreshAsync(added.Id, ct)).FirstOrDefault();
-            var current = (await commands.ListAsync(ct)).FirstOrDefault(item => item.Feed.Id == added.Id) ?? new FeedWithUnread(added, 0);
+            var current = (await commands.ListAsync(ct)).FirstOrDefault(item => item.Id == added.Id) ?? added;
             return new(true, Map(current), outcome is { Ok: false } ? outcome.Error : null, null);
         },
             error => new(false, null, null, error));
@@ -76,24 +72,6 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
         Rpc.Run<FeedOperationResponse>("feeds.unsubscribe", async () =>
         {
             await commands.UnsubscribeAsync(request.FeedId, ct);
-            return new(true, null);
-        },
-            error => new(false, error));
-
-    [NeoRpcMethod("setRead")]
-    public ValueTask<FeedOperationResponse> SetReadAsync(FeedSetReadRequest request, CancellationToken ct) =>
-        Rpc.Run<FeedOperationResponse>("feeds.setRead", async () =>
-        {
-            await commands.SetReadAsync([.. request.Items.Take(500).Select(item => new FeedItemKey(item.FeedId, item.ExternalId))], request.Read, ct);
-            return new(true, null);
-        },
-            error => new(false, error));
-
-    [NeoRpcMethod("markAllRead")]
-    public ValueTask<FeedOperationResponse> MarkAllReadAsync(FeedMarkAllReadRequest request, CancellationToken ct) =>
-        Rpc.Run<FeedOperationResponse>("feeds.markAllRead", async () =>
-        {
-            await commands.MarkAllReadAsync(request.FeedId, ct);
             return new(true, null);
         },
             error => new(false, error));
@@ -147,10 +125,10 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
         },
             error => new(false, 0, 0, 0, error));
 
-    private static FeedDto Map(FeedWithUnread view) => new(view.Feed.Id, view.Feed.Url, view.Feed.Title, view.Feed.SiteUrl, view.Unread,
-        view.Feed.LastAttemptUtc is { } attempt ? StorageFormats.Instant(attempt) : null,
-        view.Feed.LastSuccessUtc is { } success ? StorageFormats.Instant(success) : null, view.Feed.LastError);
+    private static FeedDto Map(FeedRecord feed) => new(feed.Id, feed.Url, feed.Title, feed.SiteUrl,
+        feed.LastAttemptUtc is { } attempt ? StorageFormats.Instant(attempt) : null,
+        feed.LastSuccessUtc is { } success ? StorageFormats.Instant(success) : null, feed.LastError);
 
     private static FeedItemDto Map(FeedItemWithFeed row) => new(row.Item.FeedId, row.Item.ExternalId, row.FeedTitle, row.Item.Title, row.Item.Link, row.Item.Author,
-        StorageFormats.Instant(row.Item.PublishedUtc), row.Item.Html, row.Item.ImageUrl, row.Item.EnclosureUrl, row.Item.EnclosureType, row.Item.ReadAtUtc is not null);
+        StorageFormats.Instant(row.Item.PublishedUtc), row.Item.Html, row.Item.ImageUrl, row.Item.EnclosureUrl, row.Item.EnclosureType);
 }

@@ -24,8 +24,10 @@ public sealed class RocketFeedParser : Chaos.Application.Abstractions.IFeedParse
     private static ParsedFeedItem Map(FeedItem item)
     {
         var link = item.Link?.ToString();
-        var title = string.IsNullOrWhiteSpace(item.Title) ? (link ?? "Untitled") : item.Title.Trim();
-        var id = FirstText(item.Id, item.RssData?.Guid, link) ?? title;
+        // An article without a title stays without one: the reader shows no title rather than inventing one.
+        var title = item.Title?.Trim() ?? string.Empty;
+        var id = FirstText(item.Id, item.RssData?.Guid, link, title.Length > 0 ? title : null)
+            ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(item.Content?.Html ?? item.Content?.PlainText ?? string.Empty)));
         var audio = item.Enclosures.FirstOrDefault(IsAudio);
         return new ParsedFeedItem(
             id,

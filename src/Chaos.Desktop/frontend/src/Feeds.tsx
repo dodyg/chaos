@@ -1,16 +1,16 @@
 import React from "react";
 import { feedsRpc, type FeedDto, type FeedItemDto, type OpmlCandidateDto } from "#neoastra";
-import { CheckCheck, ExternalLink, FileUp, Rss, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, FileUp, Rss, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Count, EmptyState, Field, InlineError, PageHeader, SegmentedRadio } from "@/components/common";
+import { EmptyState, Field, InlineError, PageHeader } from "@/components/common";
 import { Modal } from "./Sharing";
 import { containsImage, safeWebUrl, sanitizeFeedHtml } from "./feedHtml";
 
 export type FeedsApi = Pick<
   typeof feedsRpc,
-  "list" | "items" | "subscribe" | "unsubscribe" | "setRead" | "markAllRead" | "refresh" | "setSettings" | "previewOpml" | "importOpml"
+  "list" | "items" | "subscribe" | "unsubscribe" | "refresh" | "setSettings" | "previewOpml" | "importOpml"
 >;
 
 const pageSize = 100;
@@ -31,47 +31,41 @@ function dayHeading(iso: string) {
 const dayKey = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
 
 /** One article inside the river: publisher markup is sanitized, a lead picture is shown when the body has none, a podcast gets a player. */
-function Article({
-  item,
-  onToggleRead,
-  onOpen,
-}: {
-  item: FeedItemDto;
-  onToggleRead: (item: FeedItemDto) => void;
-  onOpen: (url: string) => void;
-}) {
+function Article({ item, onOpen }: { item: FeedItemDto; onOpen: (url: string) => void }) {
   const html = React.useMemo(() => (item.html ? sanitizeFeedHtml(item.html, item.link) : ""), [item.html, item.link]);
   const lead = safeWebUrl(item.imageUrl, item.link);
   const audio = safeWebUrl(item.enclosureUrl, item.link);
   const link = safeWebUrl(item.link);
   return (
-    <article aria-label={item.title} className={`grid gap-2 rounded-xl border p-4 ${item.read ? "opacity-70" : "bg-card"}`}>
+    <article aria-label={item.title || `Article from ${item.feedTitle}`} className="grid gap-2 rounded-xl border bg-card p-4">
       <p className="text-xs text-muted-foreground">
         {item.feedTitle}
         {item.author ? ` · ${item.author}` : ""} ·{" "}
         {new Date(item.publishedUtc).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
       </p>
-      <h3 className="text-lg leading-snug font-semibold">
-        {link ? (
-          <a
-            href={link}
-            className="hover:underline"
-            onClick={(event) => {
-              event.preventDefault();
-              onOpen(link);
-            }}
-          >
-            {item.title}
-          </a>
-        ) : (
-          item.title
-        )}
-      </h3>
+      {item.title && (
+        <h3 className="text-lg leading-snug font-semibold">
+          {link ? (
+            <a
+              href={link}
+              className="hover:underline"
+              onClick={(event) => {
+                event.preventDefault();
+                onOpen(link);
+              }}
+            >
+              {item.title}
+            </a>
+          ) : (
+            item.title
+          )}
+        </h3>
+      )}
       {lead && !containsImage(item.html, lead) && (
         <img src={lead} alt="" loading="lazy" referrerPolicy="no-referrer" className="max-h-96 w-full rounded-lg object-cover" />
       )}
       {audio && (
-        <audio controls preload="none" src={audio} aria-label={`Play ${item.title}`} className="w-full">
+        <audio controls preload="none" src={audio} aria-label={item.title ? `Play ${item.title}` : "Play episode"} className="w-full">
           <a href={audio}>Download the episode</a>
         </audio>
       )}
@@ -90,12 +84,16 @@ function Article({
         />
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => onToggleRead(item)}>
-          {item.read ? "Mark unread" : "Mark read"}
-        </Button>
         {link && (
-          <Button type="button" size="sm" variant="ghost" onClick={() => onOpen(link)}>
-            <ExternalLink /> Open original
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Open original"
+            title="Open original"
+            onClick={() => onOpen(link)}
+          >
+            <ExternalLink />
           </Button>
         )}
       </div>
@@ -247,7 +245,6 @@ export function Feeds({
   const [items, setItems] = React.useState<FeedItemDto[]>([]);
   const [minutes, setMinutes] = React.useState(10);
   const [feedId, setFeedId] = React.useState("");
-  const [filter, setFilter] = React.useState<"unread" | "all">("unread");
   const [limit, setLimit] = React.useState(pageSize);
   const [address, setAddress] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -259,10 +256,7 @@ export function Feeds({
 
   const load = React.useCallback(async () => {
     try {
-      const [list, river] = await Promise.all([
-        api.list({}),
-        api.items({ feedId: feedId || null, unreadOnly: filter === "unread", limit }),
-      ]);
+      const [list, river] = await Promise.all([api.list({}), api.items({ feedId: feedId || null, limit })]);
       if (!list.ok) setError(list.error?.message ?? "Could not load your feeds.");
       else if (!river.ok) setError(river.error?.message ?? "Could not load your articles.");
       else {
@@ -275,7 +269,7 @@ export function Feeds({
     } finally {
       setLoaded(true);
     }
-  }, [api, feedId, filter, limit]);
+  }, [api, feedId, limit]);
 
   React.useEffect(() => {
     void load();
@@ -323,16 +317,6 @@ export function Feeds({
     await load();
   }
 
-  async function toggleRead(item: FeedItemDto) {
-    const result = await act(() => api.setRead({ items: [{ feedId: item.feedId, externalId: item.externalId }], read: !item.read }));
-    if (result) await load();
-  }
-
-  async function markAllRead() {
-    const result = await act(() => api.markAllRead({ feedId: feedId || null }));
-    if (result) await load();
-  }
-
   async function unsubscribe(feed: FeedDto) {
     const result = await act(() => api.unsubscribe({ feedId: feed.id }));
     if (!result) return;
@@ -345,7 +329,6 @@ export function Feeds({
     await act(() => api.setSettings({ refreshMinutes: value }));
   }
 
-  const unreadTotal = feeds.reduce((sum, feed) => sum + feed.unread, 0);
   const days: { key: string; heading: string; rows: FeedItemDto[] }[] = [];
   for (const item of items) {
     const key = dayKey(item.publishedUtc);
@@ -360,12 +343,7 @@ export function Feeds({
         eyebrow="Reading"
         title="Feeds"
         titleId="feeds-title"
-        subtitle={
-          <>
-            One river of news from every feed you follow.
-            <Count>{unreadTotal} unread</Count>
-          </>
-        }
+        subtitle="One river of news from every feed you follow."
         actions={
           <>
             <Button type="button" variant="outline" disabled={busy || feeds.length === 0} onClick={() => void refreshNow()}>
@@ -408,25 +386,9 @@ export function Feeds({
           {feeds.map((feed) => (
             <NativeSelectOption key={feed.id} value={feed.id}>
               {feed.title}
-              {feed.unread ? ` (${feed.unread})` : ""}
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        <SegmentedRadio
-          label="Show"
-          value={filter}
-          options={[
-            ["unread", "Unread"],
-            ["all", "All"],
-          ]}
-          onChange={(value) => {
-            setFilter(value);
-            setLimit(pageSize);
-          }}
-        />
-        <Button type="button" size="sm" variant="ghost" disabled={busy || unreadTotal === 0} onClick={() => void markAllRead()}>
-          <CheckCheck /> Mark all read
-        </Button>
         <Button type="button" size="sm" variant="ghost" aria-expanded={managing} onClick={() => setManaging((open) => !open)}>
           Manage feeds
         </Button>
@@ -472,21 +434,14 @@ export function Feeds({
       {loaded && feeds.length === 0 ? (
         <EmptyState title="No feeds yet">Paste a feed address above, or import an OPML file from another reader.</EmptyState>
       ) : loaded && items.length === 0 ? (
-        <EmptyState title={filter === "unread" ? "You are all caught up" : "No articles yet"}>
-          {filter === "unread" ? "Show All to read older articles." : "Articles appear after the first fetch."}
-        </EmptyState>
+        <EmptyState title="No articles yet">Articles appear after the first fetch.</EmptyState>
       ) : (
         <div className="grid gap-6">
           {days.map((day) => (
             <section key={day.key} aria-label={day.heading} className="grid gap-3">
               <h3 className="text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">{day.heading}</h3>
               {day.rows.map((item) => (
-                <Article
-                  key={`${item.feedId}|${item.externalId}`}
-                  item={item}
-                  onToggleRead={(row) => void toggleRead(row)}
-                  onOpen={openExternal}
-                />
+                <Article key={`${item.feedId}|${item.externalId}`} item={item} onOpen={openExternal} />
               ))}
             </section>
           ))}

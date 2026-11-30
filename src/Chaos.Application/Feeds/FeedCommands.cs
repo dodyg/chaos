@@ -10,7 +10,7 @@ public sealed record ImportChoice(string FeedUrl, string? Title);
 
 public sealed record ImportResult(IReadOnlyList<FeedRecord> Added, int Skipped, int Invalid);
 
-/// <summary>Subscribing, unsubscribing, reading state, the refresh interval and OPML import (device-local).</summary>
+/// <summary>Subscribing, unsubscribing, the refresh interval and OPML import (device-local).</summary>
 public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdGenerator ids, TimeProvider clock)
 {
     public const int MaxOpmlChars = 4 * 1024 * 1024;
@@ -32,15 +32,11 @@ public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdG
         return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && !string.IsNullOrEmpty(uri.Host) ? uri : null;
     }
 
-    public Task<IReadOnlyList<FeedWithUnread>> ListAsync(CancellationToken ct) =>
-        store.QueryAsync<IReadOnlyList<FeedWithUnread>>(async (session, token) =>
-        {
-            var unread = await session.Feeds.UnreadCountsAsync(token);
-            return [.. (await session.Feeds.ListFeedsAsync(token)).Select(feed => new FeedWithUnread(feed, unread.GetValueOrDefault(feed.Id)))];
-        }, ct);
+    public Task<IReadOnlyList<FeedRecord>> ListAsync(CancellationToken ct) =>
+        store.QueryAsync(async (session, token) => await session.Feeds.ListFeedsAsync(token), ct);
 
-    public Task<IReadOnlyList<FeedItemWithFeed>> ItemsAsync(string? feedId, bool unreadOnly, int limit, CancellationToken ct) =>
-        store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(string.IsNullOrWhiteSpace(feedId) ? null : feedId, unreadOnly, Math.Clamp(limit, 1, 500), token), ct);
+    public Task<IReadOnlyList<FeedItemWithFeed>> ItemsAsync(string? feedId, int limit, CancellationToken ct) =>
+        store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(string.IsNullOrWhiteSpace(feedId) ? null : feedId, Math.Clamp(limit, 1, 500), token), ct);
 
     public async Task<FeedRecord> SubscribeAsync(string url, CancellationToken ct)
     {
@@ -62,20 +58,6 @@ public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdG
         store.ExecuteAsync(async (session, token) =>
         {
             await session.Feeds.DeleteFeedAsync(feedId, token);
-            return 0;
-        }, ct);
-
-    public Task SetReadAsync(IReadOnlyList<FeedItemKey> keys, bool read, CancellationToken ct) =>
-        store.ExecuteAsync(async (session, token) =>
-        {
-            await session.Feeds.SetReadAsync(keys, read ? clock.GetUtcNow() : null, token);
-            return 0;
-        }, ct);
-
-    public Task MarkAllReadAsync(string? feedId, CancellationToken ct) =>
-        store.ExecuteAsync(async (session, token) =>
-        {
-            await session.Feeds.MarkAllReadAsync(string.IsNullOrWhiteSpace(feedId) ? null : feedId, clock.GetUtcNow(), token);
             return 0;
         }, ct);
 

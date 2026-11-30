@@ -389,7 +389,6 @@ const previewFeedItems = [
     imageUrl: "https://picsum.photos/seed/cast/800/400",
     enclosureUrl: "https://example.com/ep12.mp3",
     enclosureType: "audio/mpeg",
-    read: false,
   },
   {
     feedId: "feed-2",
@@ -403,7 +402,6 @@ const previewFeedItems = [
     imageUrl: null as string | null,
     enclosureUrl: null as string | null,
     enclosureType: null as string | null,
-    read: false,
   },
 ];
 const fail = (message: string) => ({ ok: false, error: { kind: "Validation", message, fields: [], correlationId: "preview" } });
@@ -1052,11 +1050,11 @@ function calendarsHandlers(): Record<string, Handler> {
     },
     "feeds.list": () =>
       ok({
-        feeds: previewFeeds.map((f) => ({ ...f, unread: previewFeedItems.filter((i) => i.feedId === f.id && !i.read).length })),
+        feeds: previewFeeds,
         refreshMinutes: previewFeedMinutes,
       }),
-    "feeds.items": (r: { feedId: string | null; unreadOnly: boolean; limit: number }) =>
-      ok({ items: previewFeedItems.filter((i) => (!r.feedId || i.feedId === r.feedId) && (!r.unreadOnly || !i.read)).slice(0, r.limit) }),
+    "feeds.items": (r: { feedId: string | null; limit: number }) =>
+      ok({ items: previewFeedItems.filter((i) => !r.feedId || i.feedId === r.feedId).slice(0, r.limit) }),
     "feeds.subscribe": (r: { url: string }) => {
       const feed = {
         id: `feed-${previewFeeds.length + 1}`,
@@ -1074,17 +1072,6 @@ function calendarsHandlers(): Record<string, Handler> {
     "feeds.unsubscribe": (r: { feedId: string }) => {
       const index = previewFeeds.findIndex((f) => f.id === r.feedId);
       if (index >= 0) previewFeeds.splice(index, 1);
-      return ok({});
-    },
-    "feeds.setRead": (r: { items: { feedId: string; externalId: string }[]; read: boolean }) => {
-      for (const key of r.items) {
-        const item = previewFeedItems.find((i) => i.feedId === key.feedId && i.externalId === key.externalId);
-        if (item) item.read = r.read;
-      }
-      return ok({});
-    },
-    "feeds.markAllRead": (r: { feedId: string | null }) => {
-      for (const item of previewFeedItems) if (!r.feedId || item.feedId === r.feedId) item.read = true;
       return ok({});
     },
     "feeds.refresh": () => ok({ newItems: 0, failed: 0 }),

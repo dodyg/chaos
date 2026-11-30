@@ -81,19 +81,6 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<IReadOnlyDictionary<string, int>> UnreadCountsAsync(CancellationToken ct)
-    {
-        using var command = Command("SELECT FeedId, count(*) FROM FeedItems WHERE ReadAtUtc IS NULL GROUP BY FeedId;");
-        using var reader = await command.ExecuteReaderAsync(ct);
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        while (await reader.ReadAsync(ct))
-        {
-            counts[reader.GetString(0)] = (int)reader.GetInt64(1);
-        }
-
-        return counts;
-    }
-
     public async Task<int> UpsertItemsAsync(string feedId, IReadOnlyList<FeedItemRecord> items, CancellationToken ct)
     {
         Note(feedId);
@@ -103,8 +90,8 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
             using var probe = Command("SELECT 1 FROM FeedItems WHERE FeedId = $feed AND ExternalId = $external;", ("$feed", feedId), ("$external", item.ExternalId));
             var isNew = await probe.ExecuteScalarAsync(ct) is null;
             using var command = Command("""
-                INSERT INTO FeedItems (FeedId, ExternalId, Title, Link, Author, PublishedUtc, Html, ImageUrl, EnclosureUrl, EnclosureType, FirstSeenUtc, ReadAtUtc)
-                VALUES ($feed, $external, $title, $link, $author, $published, $html, $image, $enclosure, $type, $seen, NULL)
+                INSERT INTO FeedItems (FeedId, ExternalId, Title, Link, Author, PublishedUtc, Html, ImageUrl, EnclosureUrl, EnclosureType, FirstSeenUtc)
+                VALUES ($feed, $external, $title, $link, $author, $published, $html, $image, $enclosure, $type, $seen)
                 ON CONFLICT (FeedId, ExternalId) DO UPDATE SET Title = $title, Link = $link, Author = $author, Html = $html,
                     ImageUrl = $image, EnclosureUrl = $enclosure, EnclosureType = $type;
                 """, ("$feed", feedId), ("$external", item.ExternalId), ("$title", item.Title), ("$link", item.Link), ("$author", item.Author),
@@ -123,17 +110,17 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
     public async Task PruneAsync(string feedId, int keep, CancellationToken ct)
     {
         using var command = Command("""
-            DELETE FROM FeedItems WHERE FeedId = $feed AND ReadAtUtc IS NOT NULL AND ExternalId NOT IN
+            DELETE FROM FeedItems WHERE FeedId = $feed AND ExternalId NOT IN
                 (SELECT ExternalId FROM FeedItems WHERE FeedId = $feed ORDER BY PublishedUtc DESC, ExternalId LIMIT $keep);
             """, ("$feed", feedId), ("$keep", keep));
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, bool unreadOnly, int limit, CancellationToken ct)
+    public async Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, int limit, CancellationToken ct)
     {
-        using var command = Command($"""
+        using var command = Command("""
             SELECT i.*, f.Title AS FeedTitle FROM FeedItems i JOIN Feeds f ON f.Id = i.FeedId
-            WHERE ($feed IS NULL OR i.FeedId = $feed){(unreadOnly ? " AND i.ReadAtUtc IS NULL" : string.Empty)}
+            WHERE ($feed IS NULL OR i.FeedId = $feed)
             ORDER BY i.PublishedUtc DESC, i.FeedId, i.ExternalId LIMIT $limit;
             """, ("$feed", feedId), ("$limit", limit));
         using var r = await command.ExecuteReaderAsync(ct);
@@ -141,29 +128,10 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
         while (await r.ReadAsync(ct))
         {
             rows.Add(new(new FeedItemRecord(r.S("FeedId"), r.S("ExternalId"), r.S("Title"), r.Sn("Link"), r.Sn("Author"), r.I("PublishedUtc"),
-                r.Sn("Html"), r.Sn("ImageUrl"), r.Sn("EnclosureUrl"), r.Sn("EnclosureType"), r.I("FirstSeenUtc"), r.In("ReadAtUtc")), r.S("FeedTitle")));
+                r.Sn("Html"), r.Sn("ImageUrl"), r.Sn("EnclosureUrl"), r.Sn("EnclosureType"), r.I("FirstSeenUtc")), r.S("FeedTitle")));
         }
 
         return rows;
-    }
-
-    public async Task SetReadAsync(IReadOnlyList<FeedItemKey> keys, DateTimeOffset? readAtUtc, CancellationToken ct)
-    {
-        foreach (var key in keys)
-        {
-            Note(key.FeedId);
-            using var command = Command("UPDATE FeedItems SET ReadAtUtc = $read WHERE FeedId = $feed AND ExternalId = $external;",
-                ("$read", StorageFormats.Optional(readAtUtc)), ("$feed", key.FeedId), ("$external", key.ExternalId));
-            await command.ExecuteNonQueryAsync(ct);
-        }
-    }
-
-    public async Task MarkAllReadAsync(string? feedId, DateTimeOffset readAtUtc, CancellationToken ct)
-    {
-        Note(feedId ?? "all");
-        using var command = Command("UPDATE FeedItems SET ReadAtUtc = $read WHERE ReadAtUtc IS NULL AND ($feed IS NULL OR FeedId = $feed);",
-            ("$read", StorageFormats.Instant(readAtUtc)), ("$feed", feedId));
-        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<int> GetRefreshMinutesAsync(CancellationToken ct)
