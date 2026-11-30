@@ -6,7 +6,16 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { EmptyState, Field, InlineError, PageHeader } from "@/components/common";
 import { ImportDialog } from "./FeedImport";
-import { intervalChoices, intervalText, type FeedsApi } from "./feedsApi";
+import {
+  expireChoices,
+  expireText,
+  intervalChoices,
+  intervalText,
+  keepChoices,
+  keepText,
+  type FeedSettings,
+  type FeedsApi,
+} from "./feedsApi";
 import { safeWebUrl } from "./feedHtml";
 
 const rowsPerPage = 50;
@@ -25,7 +34,7 @@ function when(iso: string | null) {
  */
 export function FeedManager({ api, onBack, openExternal }: { api: FeedsApi; onBack: () => void; openExternal: (url: string) => void }) {
   const [feeds, setFeeds] = React.useState<FeedDto[]>([]);
-  const [minutes, setMinutes] = React.useState(10);
+  const [settings, setSettings] = React.useState<FeedSettings>({ refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 });
   const [loaded, setLoaded] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -44,7 +53,7 @@ export function FeedManager({ api, onBack, openExternal }: { api: FeedsApi; onBa
       if (!list.ok) setError(list.error?.message ?? "Could not load your feeds.");
       else {
         setFeeds([...list.feeds]);
-        setMinutes(list.refreshMinutes);
+        setSettings({ ...list.settings });
         setSelected((current) => new Set([...current].filter((id) => list.feeds.some((feed) => feed.id === id))));
       }
     } catch (e) {
@@ -88,9 +97,11 @@ export function FeedManager({ api, onBack, openExternal }: { api: FeedsApi; onBa
     await load();
   }
 
-  async function changeInterval(value: number) {
-    setMinutes(value);
-    await act(() => api.setSettings({ refreshMinutes: value }));
+  async function changeSettings(patch: Partial<FeedSettings>) {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    const result = await act(() => api.setSettings(next));
+    if (result) await load(); // lowering a limit deletes articles at once, so the counts may have changed
   }
 
   async function refreshFeed(feed: FeedDto) {
@@ -179,17 +190,50 @@ export function FeedManager({ api, onBack, openExternal }: { api: FeedsApi; onBa
             <FileUp /> Import OPML
           </Button>
         </form>
-        <Field label="Check feeds every" className="min-w-48">
-          <NativeSelect value={minutes} onChange={(event) => void changeInterval(Number(event.target.value))}>
-            {[...new Set([...intervalChoices, minutes])]
-              .sort((a, b) => a - b)
-              .map((value) => (
-                <NativeSelectOption key={value} value={value}>
-                  {intervalText(value)}
-                </NativeSelectOption>
-              ))}
-          </NativeSelect>
-        </Field>
+        <div className="grid gap-3 sm:grid-cols-3 md:col-span-2">
+          <Field label="Check feeds every">
+            <NativeSelect
+              value={settings.refreshMinutes}
+              onChange={(event) => void changeSettings({ refreshMinutes: Number(event.target.value) })}
+            >
+              {[...new Set([...intervalChoices, settings.refreshMinutes])]
+                .sort((x, y) => x - y)
+                .map((value) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {intervalText(value)}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </Field>
+          <Field label="Keep at most, per feed">
+            <NativeSelect
+              value={settings.maxItemsPerFeed}
+              onChange={(event) => void changeSettings({ maxItemsPerFeed: Number(event.target.value) })}
+            >
+              {[...new Set([...keepChoices, settings.maxItemsPerFeed])]
+                .sort((x, y) => x - y)
+                .map((value) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {keepText(value)}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </Field>
+          <Field label="Delete articles older than">
+            <NativeSelect value={settings.expireDays} onChange={(event) => void changeSettings({ expireDays: Number(event.target.value) })}>
+              {[...new Set([...expireChoices, settings.expireDays])]
+                .sort((x, y) => x - y)
+                .map((value) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {expireText(value)}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </Field>
+          <p className="text-xs text-muted-foreground sm:col-span-3">
+            Older or surplus articles are deleted as soon as you change these, and then on every check. Newest articles are kept first.
+          </p>
+        </div>
       </div>
 
       <div className="grid gap-3">

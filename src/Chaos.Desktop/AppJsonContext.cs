@@ -313,6 +313,7 @@ using NeoAstra.Rpc;
 [JsonSerializable(typeof(CalendarUnscheduledRequest))]
 [JsonSerializable(typeof(CalendarSourceDto))]
 [JsonSerializable(typeof(FeedDto))]
+[JsonSerializable(typeof(FeedSettingsDto))]
 [JsonSerializable(typeof(FeedItemDto))]
 [JsonSerializable(typeof(FeedsListRequest))]
 [JsonSerializable(typeof(FeedsListResponse))]

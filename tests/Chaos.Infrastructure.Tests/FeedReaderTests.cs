@@ -1,4 +1,5 @@
 using Chaos.Application.Abstractions;
+using Chaos.Application.Contracts;
 using Chaos.Application.Feeds;
 using Chaos.Infrastructure.Bootstrap;
 using Chaos.Infrastructure.Feeds;
@@ -229,15 +230,17 @@ public sealed class FeedReaderTests
     {
         using var host = await StartAsync(("https://example.com/feed", Rss));
         await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
-        await Assert.That(await host.Commands.GetRefreshMinutesAsync(CancellationToken.None)).IsEqualTo(FeedRefresher.DefaultMinutes);
+        await Assert.That(await host.Commands.GetSettingsAsync(CancellationToken.None)).IsEqualTo(FeedSettingsRecord.Default);
 
         await host.Refresher.RefreshAsync(onlyDue: true); // never fetched: due
         var again = await host.Refresher.RefreshAsync(onlyDue: true); // the clock has not moved: not due
         await Assert.That(again.Count).IsEqualTo(0);
 
-        await host.Commands.SetRefreshMinutesAsync(1, CancellationToken.None);
-        await Assert.That(await host.Commands.GetRefreshMinutesAsync(CancellationToken.None)).IsEqualTo(1);
-        await Assert.That(async () => await host.Commands.SetRefreshMinutesAsync(0, CancellationToken.None)).Throws<AppException>();
+        await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default with { RefreshMinutes = 1 }, CancellationToken.None);
+        await Assert.That((await host.Commands.GetSettingsAsync(CancellationToken.None)).RefreshMinutes).IsEqualTo(1);
+        await Assert.That(async () => await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default with { RefreshMinutes = 0 }, CancellationToken.None)).Throws<AppException>();
+        await Assert.That(async () => await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default with { MaxItemsPerFeed = 5 }, CancellationToken.None)).Throws<AppException>();
+        await Assert.That(async () => await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default with { ExpireDays = -1 }, CancellationToken.None)).Throws<AppException>();
     }
 
     [Test]
@@ -251,6 +254,73 @@ public sealed class FeedReaderTests
 
         await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Count).IsEqualTo(0);
         await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(0);
+    }
+
+    private static string ManyItems(int count)
+    {
+        var items = string.Join("", Enumerable.Range(0, count).Select(i =>
+            $"<item><title>Post {i:00}</title><link>https://big.example/{i}</link><guid>g{i}</guid><pubDate>{Now.AddHours(-i).ToString("R", System.Globalization.CultureInfo.InvariantCulture)}</pubDate><description>Body {i}</description></item>"));
+        return $"<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Big</title><link>https://big.example/</link><description>d</description>{items}</channel></rss>";
+    }
+
+    [Test]
+    public async Task Each_feed_keeps_only_the_newest_articles_the_settings_allow()
+    {
+        using var host = await StartAsync(("https://big.example/feed", ManyItems(30)));
+        await host.Commands.SubscribeAsync("https://big.example/feed", CancellationToken.None);
+        await host.Refresher.RefreshAsync();
+        await Assert.That((await host.Commands.ItemsAsync(null, 500, CancellationToken.None)).Count).IsEqualTo(30);
+
+        await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default with { MaxItemsPerFeed = 10 }, CancellationToken.None); // applied at once
+
+        var kept = await host.Commands.ItemsAsync(null, 500, CancellationToken.None);
+        await Assert.That(kept.Count).IsEqualTo(10);
+        await Assert.That(kept[0].Item.Title).IsEqualTo("Post 00");
+        await Assert.That(kept[^1].Item.Title).IsEqualTo("Post 09");
+        await host.Refresher.RefreshAsync(); // the next fetch does not bring the dropped ones back
+        await Assert.That((await host.Commands.ItemsAsync(null, 500, CancellationToken.None)).Count).IsEqualTo(10);
+
+        await host.Refresher.EnsureSearchIndexAsync(); // the index follows the database
+        await Assert.That(await host.Search.CountAsync(CancellationToken.None)).IsEqualTo(10);
+        await Assert.That((await host.Commands.ItemsAsync("Post 25", 10, CancellationToken.None)).Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Articles_older_than_the_expiry_are_deleted_and_not_stored_again()
+    {
+        using var host = await StartAsync(("https://example.com/feed", Rss)); // Episode one: 1 hour old, Article two: 25 hours old
+        await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
+        await host.Refresher.RefreshAsync();
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(2);
+
+        await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default with { ExpireDays = 1 }, CancellationToken.None);
+
+        var left = await host.Commands.ItemsAsync(null, 50, CancellationToken.None);
+        await Assert.That(left.Select(r => r.Item.Title).ToArray()).IsEquivalentTo(new[] { "Episode one" });
+        var again = await host.Refresher.RefreshAsync();
+        await Assert.That(again.Single().NewItems).IsEqualTo(0); // the expired article is not re-added on every fetch
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(1);
+
+        await host.Commands.SetSettingsAsync(FeedSettingsRecord.Default, CancellationToken.None); // never expire: nothing more is deleted
+        await host.Refresher.ApplyRetentionAsync();
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task The_scheduled_retention_pass_expires_articles_without_a_fetch()
+    {
+        using var host = await StartAsync(("https://example.com/feed", Rss));
+        await host.Commands.SubscribeAsync("https://example.com/feed", CancellationToken.None);
+        await host.Refresher.RefreshAsync();
+        await host.Storage.Store.ExecuteAsync(async (session, ct) =>
+        {
+            await session.Feeds.SetSettingsAsync(FeedSettingsRecord.Default with { ExpireDays = 1 }, ct); // set behind the commands' back
+            return 0;
+        });
+
+        await host.Refresher.ApplyRetentionAsync();
+
+        await Assert.That((await host.Commands.ItemsAsync(null, 50, CancellationToken.None)).Count).IsEqualTo(1);
     }
 
     [Test]

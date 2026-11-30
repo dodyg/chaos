@@ -95,19 +95,31 @@ public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IFee
         return removedIds.Count;
     }
 
-    public Task<int> GetRefreshMinutesAsync(CancellationToken ct) =>
-        store.QueryAsync(async (session, token) => await session.Feeds.GetRefreshMinutesAsync(token), ct);
+    public Task<FeedSettingsRecord> GetSettingsAsync(CancellationToken ct) =>
+        store.QueryAsync(async (session, token) => await session.Feeds.GetSettingsAsync(token), ct);
 
-    public Task SetRefreshMinutesAsync(int minutes, CancellationToken ct)
+    /// <summary>Saves the settings and applies the retention limits at once, so lowering them frees the space now.</summary>
+    public async Task SetSettingsAsync(FeedSettingsRecord settings, CancellationToken ct)
     {
-        if (minutes is < 1 or > 1440)
+        if (settings.RefreshMinutes is < 1 or > 1440)
         {
-            throw AppException.Validation("minutes", "Choose between 1 minute and 24 hours.");
+            throw AppException.Validation("refreshMinutes", "Choose between 1 minute and 24 hours.");
         }
 
-        return store.ExecuteAsync(async (session, token) =>
+        if (settings.MaxItemsPerFeed is < FeedSettingsRecord.MinItemsPerFeed or > FeedSettingsRecord.MaxItemsPerFeedLimit)
         {
-            await session.Feeds.SetRefreshMinutesAsync(minutes, token);
+            throw AppException.Validation("maxItemsPerFeed", $"Keep between {FeedSettingsRecord.MinItemsPerFeed} and {FeedSettingsRecord.MaxItemsPerFeedLimit} articles per feed.");
+        }
+
+        if (settings.ExpireDays is < 0 or > FeedSettingsRecord.MaxExpireDays)
+        {
+            throw AppException.Validation("expireDays", "Choose never, or between 1 day and 10 years.");
+        }
+
+        await store.ExecuteAsync(async (session, token) =>
+        {
+            await session.Feeds.SetSettingsAsync(settings, token);
+            await session.Feeds.PruneAsync(null, settings.MaxItemsPerFeed, settings.ExpiryCutoff(clock.GetUtcNow()), token);
             return 0;
         }, ct);
     }

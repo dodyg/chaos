@@ -21,7 +21,9 @@ public sealed record FeedItemDto(
     string? EnclosureUrl,
     string? EnclosureType);
 public sealed record FeedsListRequest();
-public sealed record FeedsListResponse(bool Ok, IReadOnlyList<FeedDto> Feeds, int RefreshMinutes, TaskErrorResponse? Error);
+/// <summary>How often feeds are fetched, how many articles each feed keeps and after how many days articles expire (0 = never).</summary>
+public sealed record FeedSettingsDto(int RefreshMinutes, int MaxItemsPerFeed, int ExpireDays);
+public sealed record FeedsListResponse(bool Ok, IReadOnlyList<FeedDto> Feeds, FeedSettingsDto Settings, TaskErrorResponse? Error);
 public sealed record FeedItemsRequest(string? Query, int Limit);
 public sealed record FeedItemsResponse(bool Ok, IReadOnlyList<FeedItemDto> Items, TaskErrorResponse? Error);
 public sealed record FeedSubscribeRequest(string Url);
@@ -34,7 +36,7 @@ public sealed record FeedOperationResponse(bool Ok, TaskErrorResponse? Error);
 /// <summary>A null FeedId refreshes every feed. Without OnlyDue each feed is fetched now.</summary>
 public sealed record FeedRefreshRequest(string? FeedId = null, bool OnlyDue = false);
 public sealed record FeedRefreshResponse(bool Ok, int NewItems, int Failed, TaskErrorResponse? Error);
-public sealed record FeedSetSettingsRequest(int RefreshMinutes);
+public sealed record FeedSetSettingsRequest(int RefreshMinutes, int MaxItemsPerFeed, int ExpireDays);
 public sealed record FeedPreviewOpmlRequest(string Xml);
 public sealed record OpmlCandidateDto(string Title, string FeedUrl, string? SiteUrl, string? Category, bool AlreadySubscribed);
 public sealed record FeedPreviewOpmlResponse(bool Ok, IReadOnlyList<OpmlCandidateDto> Feeds, TaskErrorResponse? Error);
@@ -49,8 +51,8 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
     [NeoRpcMethod("list")]
     public ValueTask<FeedsListResponse> ListAsync(FeedsListRequest request, CancellationToken ct) =>
         Rpc.Run<FeedsListResponse>("feeds.list", async () =>
-            new(true, [.. (await commands.ListAsync(ct)).Select(Map)], await commands.GetRefreshMinutesAsync(ct), null),
-            error => new(false, [], FeedRefresher.DefaultMinutes, error));
+            new(true, [.. (await commands.ListAsync(ct)).Select(Map)], Map(await commands.GetSettingsAsync(ct)), null),
+            error => new(false, [], Map(FeedSettingsRecord.Default), error));
 
     [NeoRpcMethod("items")]
     public ValueTask<FeedItemsResponse> ItemsAsync(FeedItemsRequest request, CancellationToken ct) =>
@@ -96,7 +98,7 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
     public ValueTask<FeedOperationResponse> SetSettingsAsync(FeedSetSettingsRequest request, CancellationToken ct) =>
         Rpc.Run<FeedOperationResponse>("feeds.setSettings", async () =>
         {
-            await commands.SetRefreshMinutesAsync(request.RefreshMinutes, ct);
+            await commands.SetSettingsAsync(new FeedSettingsRecord(request.RefreshMinutes, request.MaxItemsPerFeed, request.ExpireDays), ct);
             return new(true, null);
         },
             error => new(false, error));
@@ -131,6 +133,8 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
             return new(true, result.Added.Count, result.Skipped, result.Invalid, null);
         },
             error => new(false, 0, 0, 0, error));
+
+    private static FeedSettingsDto Map(FeedSettingsRecord settings) => new(settings.RefreshMinutes, settings.MaxItemsPerFeed, settings.ExpireDays);
 
     private static FeedDto Map(FeedRecord feed) => new(feed.Id, feed.Url, feed.Title, feed.SiteUrl,
         feed.LastAttemptUtc is { } attempt ? StorageFormats.Instant(attempt) : null,

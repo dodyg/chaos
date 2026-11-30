@@ -25,6 +25,7 @@ public sealed class FeedRefreshScheduler(FeedRefresher refresher, TimeProvider c
         {
             await JobPass.RunAsync(jobRuns, ActivitySources.Schedule, ActivityActions.FeedRefresh, async ct =>
             {
+                await refresher.ApplyRetentionAsync(ct);
                 await refresher.EnsureSearchIndexAsync(ct);
                 if (await refresher.HasFeedsAsync(ct))
                 {

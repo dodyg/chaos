@@ -17,14 +17,17 @@ public interface IFeedStore
     Task DeleteFeedAsync(string id, CancellationToken ct);
     /// <summary>Inserts new items and refreshes the content of known ones. Returns how many were new.</summary>
     Task<int> UpsertItemsAsync(string feedId, IReadOnlyList<FeedItemRecord> items, CancellationToken ct);
-    /// <summary>Keeps the newest <paramref name="keep"/> items of the feed and drops older ones.</summary>
-    Task PruneAsync(string feedId, int keep, CancellationToken ct);
+    /// <summary>
+    /// Deletes articles beyond the newest <paramref name="keep"/> of each feed and, when <paramref name="publishedBefore"/> is set, those published
+    /// before it. One feed, or every feed when <paramref name="feedId"/> is null. Returns how many were deleted.
+    /// </summary>
+    Task<int> PruneAsync(string? feedId, int keep, DateTimeOffset? publishedBefore, CancellationToken ct);
     Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, int limit, CancellationToken ct);
     /// <summary>The articles with these keys, in the order of <paramref name="keys"/>; keys that no longer exist are skipped.</summary>
     Task<IReadOnlyList<FeedItemWithFeed>> GetItemsAsync(IReadOnlyList<FeedItemKey> keys, CancellationToken ct);
     Task<int> CountItemsAsync(CancellationToken ct);
-    Task<int> GetRefreshMinutesAsync(CancellationToken ct);
-    Task SetRefreshMinutesAsync(int minutes, CancellationToken ct);
+    Task<FeedSettingsRecord> GetSettingsAsync(CancellationToken ct);
+    Task SetSettingsAsync(FeedSettingsRecord settings, CancellationToken ct);
 }
 
 public sealed record ParsedFeedItem(

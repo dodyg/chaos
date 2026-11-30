@@ -107,13 +107,22 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
         return added;
     }
 
-    public async Task PruneAsync(string feedId, int keep, CancellationToken ct)
+    public async Task<int> PruneAsync(string? feedId, int keep, DateTimeOffset? publishedBefore, CancellationToken ct)
     {
         using var command = Command("""
-            DELETE FROM FeedItems WHERE FeedId = $feed AND ExternalId NOT IN
-                (SELECT ExternalId FROM FeedItems WHERE FeedId = $feed ORDER BY PublishedUtc DESC, ExternalId LIMIT $keep);
-            """, ("$feed", feedId), ("$keep", keep));
-        await command.ExecuteNonQueryAsync(ct);
+            DELETE FROM FeedItems WHERE ($feed IS NULL OR FeedId = $feed) AND (
+                ($cutoff IS NOT NULL AND PublishedUtc < $cutoff)
+                OR rowid IN (SELECT rowid FROM (
+                    SELECT rowid, ROW_NUMBER() OVER (PARTITION BY FeedId ORDER BY PublishedUtc DESC, ExternalId) AS Position
+                    FROM FeedItems WHERE ($feed IS NULL OR FeedId = $feed)) WHERE Position > $keep));
+            """, ("$feed", feedId), ("$keep", keep), ("$cutoff", StorageFormats.Optional(publishedBefore)));
+        var deleted = await command.ExecuteNonQueryAsync(ct);
+        if (deleted > 0)
+        {
+            Note(feedId ?? "all");
+        }
+
+        return deleted;
     }
 
     public async Task<IReadOnlyList<FeedItemWithFeed>> ListItemsAsync(string? feedId, int limit, CancellationToken ct)
@@ -160,16 +169,21 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
     }
 
-    public async Task<int> GetRefreshMinutesAsync(CancellationToken ct)
+
+    public async Task<FeedSettingsRecord> GetSettingsAsync(CancellationToken ct)
     {
-        using var command = Command("SELECT RefreshMinutes FROM FeedSettings WHERE Id = 1;");
-        return Convert.ToInt32(await command.ExecuteScalarAsync(ct) ?? 10);
+        using var command = Command("SELECT RefreshMinutes, MaxItemsPerFeed, ExpireDays FROM FeedSettings WHERE Id = 1;");
+        using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new FeedSettingsRecord((int)reader.GetInt64(0), (int)reader.GetInt64(1), (int)reader.GetInt64(2))
+            : FeedSettingsRecord.Default;
     }
 
-    public async Task SetRefreshMinutesAsync(int minutes, CancellationToken ct)
+    public async Task SetSettingsAsync(FeedSettingsRecord settings, CancellationToken ct)
     {
         Note("settings");
-        using var command = Command("UPDATE FeedSettings SET RefreshMinutes = $minutes WHERE Id = 1;", ("$minutes", minutes));
+        using var command = Command("UPDATE FeedSettings SET RefreshMinutes = $minutes, MaxItemsPerFeed = $keep, ExpireDays = $days WHERE Id = 1;",
+            ("$minutes", settings.RefreshMinutes), ("$keep", settings.MaxItemsPerFeed), ("$days", settings.ExpireDays));
         await command.ExecuteNonQueryAsync(ct);
     }
 }

@@ -12,9 +12,7 @@ public sealed record FeedRefreshOutcome(string FeedId, bool Ok, int NewItems, st
 /// </summary>
 public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher, IFeedParser parser, IFeedSearch search, TimeProvider clock)
 {
-    public const int DefaultMinutes = 10;
     public const int MaxItemsPerFetch = 200;
-    public const int ItemsKept = 500;
     private const int MaxParallel = 4;
     private static readonly TimeSpan DueSlack = TimeSpan.FromSeconds(20);
 
@@ -47,11 +45,11 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
         await _gate.WaitAsync(ct);
         try
         {
-            var (feeds, minutes) = await store.QueryAsync(async (session, token) =>
-                ((await session.Feeds.ListFeedsAsync(token)).Where(feed => feedId is null || feed.Id == feedId).ToList(), await session.Feeds.GetRefreshMinutesAsync(token)), ct);
+            var (feeds, settings) = await store.QueryAsync(async (session, token) =>
+                ((await session.Feeds.ListFeedsAsync(token)).Where(feed => feedId is null || feed.Id == feedId).ToList(), await session.Feeds.GetSettingsAsync(token)), ct);
             if (onlyDue)
             {
-                var interval = TimeSpan.FromMinutes(minutes) - DueSlack;
+                var interval = TimeSpan.FromMinutes(settings.RefreshMinutes) - DueSlack;
                 var now = clock.GetUtcNow();
                 feeds = [.. feeds.Where(feed => feed.LastAttemptUtc is not { } last || now - last >= interval)];
             }
@@ -61,7 +59,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
             try
             {
                 await Parallel.ForEachAsync(feeds, new ParallelOptions { MaxDegreeOfParallelism = MaxParallel, CancellationToken = ct },
-                    async (feed, token) => outcomes.Add(await RefreshOneAsync(feed, token)));
+                    async (feed, token) => outcomes.Add(await RefreshOneAsync(feed, settings, token)));
             }
             finally
             {
@@ -76,7 +74,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
         }
     }
 
-    private async Task<FeedRefreshOutcome> RefreshOneAsync(FeedRecord feed, CancellationToken ct)
+    private async Task<FeedRefreshOutcome> RefreshOneAsync(FeedRecord feed, FeedSettingsRecord settings, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         try
@@ -84,13 +82,14 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
             var fetched = await fetcher.FetchAsync(new Uri(feed.Url), feed.ETag, feed.LastModified, ct);
             if (fetched.Status == FeedFetchStatus.NotModified)
             {
-                await SaveAsync(feed with { LastAttemptUtc = now, LastSuccessUtc = now, LastError = null }, null, ct);
+                await SaveAsync(feed with { LastAttemptUtc = now, LastSuccessUtc = now, LastError = null }, null, settings, ct);
                 return new FeedRefreshOutcome(feed.Id, true, 0, null);
             }
 
             var parsed = parser.Parse(fetched.Text ?? string.Empty);
             var items = parsed.Items
                 .OrderByDescending(item => item.PublishedUtc ?? DateTimeOffset.MinValue)
+                .Where(item => settings.ExpiryCutoff(now) is not { } cutoff || (item.PublishedUtc ?? now) >= cutoff)
                 .Take(MaxItemsPerFetch)
                 .GroupBy(item => item.ExternalId, StringComparer.Ordinal)
                 .Select(group => group.First())
@@ -107,7 +106,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
                 LastError = null,
                 ETag = fetched.ETag,
                 LastModified = fetched.LastModified,
-            }, items, ct);
+            }, items, settings, ct);
             if (added > 0)
             {
                 await ReindexFeedAsync(feed.Id, ct);
@@ -117,8 +116,30 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
         }
         catch (FeedReaderException error)
         {
-            await SaveAsync(feed with { LastAttemptUtc = now, LastError = error.Message }, null, ct);
+            await SaveAsync(feed with { LastAttemptUtc = now, LastError = error.Message }, null, settings, ct);
             return new FeedRefreshOutcome(feed.Id, false, 0, error.Message);
+        }
+    }
+
+    /// <summary>
+    /// Applies the retention settings to every feed. Expiry depends on the clock, not on a fetch, so the scheduler calls this on
+    /// every tick: a feed that stopped publishing, or that cannot be reached, still loses its expired articles.
+    /// </summary>
+    public async Task ApplyRetentionAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await store.ExecuteAsync(async (session, token) =>
+            {
+                var settings = await session.Feeds.GetSettingsAsync(token);
+                await session.Feeds.PruneAsync(null, settings.MaxItemsPerFeed, settings.ExpiryCutoff(clock.GetUtcNow()), token);
+                return 0;
+            }, ct);
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
@@ -128,7 +149,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
     /// <summary>Makes the index match what is stored for one feed (new articles in, pruned ones out).</summary>
     private async Task ReindexFeedAsync(string feedId, CancellationToken ct)
     {
-        var rows = await store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(feedId, ItemsKept, token), ct);
+        var rows = await store.QueryAsync(async (session, token) => await session.Feeds.ListItemsAsync(feedId, FeedSettingsRecord.MaxItemsPerFeedLimit, token), ct);
         await search.ReplaceFeedAsync(feedId, [.. rows.Select(ToDocument)], ct);
     }
 
@@ -156,7 +177,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
         }
     }
 
-    private async Task<int> SaveAsync(FeedRecord feed, IReadOnlyList<FeedItemRecord>? items, CancellationToken ct) =>
+    private async Task<int> SaveAsync(FeedRecord feed, IReadOnlyList<FeedItemRecord>? items, FeedSettingsRecord settings, CancellationToken ct) =>
         await store.ExecuteAsync(async (session, token) =>
         {
             // Unsubscribed while the fetch ran: do not bring it back.
@@ -172,7 +193,7 @@ public sealed class FeedRefresher(IApplicationStore store, IFeedFetcher fetcher,
             }
 
             var added = await session.Feeds.UpsertItemsAsync(feed.Id, items, token);
-            await session.Feeds.PruneAsync(feed.Id, ItemsKept, token);
+            await session.Feeds.PruneAsync(feed.Id, settings.MaxItemsPerFeed, settings.ExpiryCutoff(clock.GetUtcNow()), token);
             return added;
         }, ct);
 }

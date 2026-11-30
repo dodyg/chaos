@@ -52,7 +52,7 @@ function item(patch: Partial<FeedItemDto> = {}): FeedItemDto {
 function fakeApi(items: FeedItemDto[], extra: Partial<Api> = {}): Api {
   const ok = { ok: true as const, error: null };
   return {
-    list: async () => ({ ...ok, feeds: [feed()], refreshMinutes: 10 }),
+    list: async () => ({ ...ok, feeds: [feed()], settings: { refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 } }),
     items: async () => ({ ...ok, items }),
     subscribe: async () => ({ ...ok, feed: feed(), refreshError: null }),
     unsubscribe: async () => ok,
@@ -238,7 +238,14 @@ function manyFeeds(count: number): FeedDto[] {
 }
 
 test("the manage page pages, searches and filters a long list of feeds", async () => {
-  const api = fakeApi([item()], { list: async () => ({ ok: true, error: null, feeds: manyFeeds(120), refreshMinutes: 10 }) });
+  const api = fakeApi([item()], {
+    list: async () => ({
+      ok: true,
+      error: null,
+      feeds: manyFeeds(120),
+      settings: { refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 },
+    }),
+  });
   const user = userEvent.setup();
   render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
 
@@ -263,7 +270,12 @@ test("the manage page pages, searches and filters a long list of feeds", async (
 test("selecting every match and unfollowing asks first and removes them together", async () => {
   const removed: string[][] = [];
   const api = fakeApi([item()], {
-    list: async () => ({ ok: true, error: null, feeds: manyFeeds(120), refreshMinutes: 10 }),
+    list: async () => ({
+      ok: true,
+      error: null,
+      feeds: manyFeeds(120),
+      settings: { refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 },
+    }),
     unsubscribeMany: async (request) => {
       removed.push([...request.feedIds]);
       return { ok: true, error: null, removed: request.feedIds.length };
@@ -282,5 +294,31 @@ test("selecting every match and unfollowing asks first and removes them together
   await waitFor(() => assert.equal(removed.length, 1));
   assert.equal(removed[0].length, 12);
   assert.ok(removed[0].every((id) => Number(id.slice(1)) % 10 === 0));
+  cleanup();
+});
+
+test("how long articles are kept is set on the manage page", async () => {
+  const saved: { refreshMinutes: number; maxItemsPerFeed: number; expireDays: number }[] = [];
+  let current = { refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 };
+  const api = fakeApi([item()], {
+    list: async () => ({ ok: true, error: null, feeds: [feed()], settings: { ...current } }),
+    setSettings: async (request) => {
+      current = { ...request };
+      saved.push({ ...request });
+      return { ok: true, error: null };
+    },
+  });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
+
+  await user.click(await screen.findByRole("button", { name: "Manage feeds" }));
+  const keep = (await screen.findByLabelText("Keep at most, per feed")) as HTMLSelectElement;
+  const expire = screen.getByLabelText("Delete articles older than") as HTMLSelectElement;
+  assert.equal(keep.value, "500");
+  assert.equal(expire.value, "0");
+  await user.selectOptions(keep, "100");
+  await user.selectOptions(expire, "30");
+
+  assert.deepEqual(saved.at(-1), { refreshMinutes: 10, maxItemsPerFeed: 100, expireDays: 30 });
   cleanup();
 });

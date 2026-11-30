@@ -15,3 +15,14 @@ export const intervalText = (minutes: number) =>
       : minutes % 60 === 0 && minutes < 1440
         ? `${minutes / 60} hours`
         : "24 hours";
+
+export const keepChoices = [50, 100, 250, 500, 1000, 2000, 5000];
+
+export const expireChoices = [0, 7, 14, 30, 60, 90, 180, 365, 730];
+
+export const keepText = (count: number) => `${count.toLocaleString()} articles`;
+
+export const expireText = (days: number) =>
+  days === 0 ? "Never" : days % 365 === 0 ? `${days / 365} year${days === 365 ? "" : "s"}` : `${days} days`;
+
+export type FeedSettings = { refreshMinutes: number; maxItemsPerFeed: number; expireDays: number };

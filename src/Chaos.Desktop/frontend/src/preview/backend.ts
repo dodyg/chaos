@@ -353,7 +353,7 @@ const padNotes: PadItemResponse[] = [
 
 const ok = <T extends object>(value: T) => ({ ok: true, error: null, ...value });
 
-let previewFeedMinutes = 10;
+const previewFeedSettings = { refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 };
 const previewFeeds = [
   {
     id: "feed-1",
@@ -1060,7 +1060,7 @@ function calendarsHandlers(): Record<string, Handler> {
     "feeds.list": () =>
       ok({
         feeds: previewFeeds,
-        refreshMinutes: previewFeedMinutes,
+        settings: previewFeedSettings,
       }),
     "feeds.items": (r: { query: string | null; limit: number }) => {
       const words = (r.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -1100,8 +1100,8 @@ function calendarsHandlers(): Record<string, Handler> {
       return ok({ removed });
     },
     "feeds.refresh": () => ok({ newItems: 0, failed: 0 }),
-    "feeds.setSettings": (r: { refreshMinutes: number }) => {
-      previewFeedMinutes = r.refreshMinutes;
+    "feeds.setSettings": (r: { refreshMinutes: number; maxItemsPerFeed: number; expireDays: number }) => {
+      Object.assign(previewFeedSettings, r);
       return ok({});
     },
     "feeds.previewOpml": () =>

@@ -30,3 +30,18 @@ public sealed record FeedItemRecord(
 public sealed record FeedItemWithFeed(FeedItemRecord Item, string FeedTitle);
 
 public sealed record FeedItemKey(string FeedId, string ExternalId);
+
+/// <summary>How often feeds are fetched and how long their articles are kept.</summary>
+public sealed record FeedSettingsRecord(int RefreshMinutes, int MaxItemsPerFeed, int ExpireDays)
+{
+    public const int DefaultRefreshMinutes = 10;
+    public const int DefaultMaxItemsPerFeed = 500;
+    public const int MinItemsPerFeed = 10;
+    public const int MaxItemsPerFeedLimit = 5000;
+    public const int MaxExpireDays = 3650;
+
+    public static FeedSettingsRecord Default { get; } = new(DefaultRefreshMinutes, DefaultMaxItemsPerFeed, 0);
+
+    /// <summary>Articles published before this instant are expired; null when articles never expire.</summary>
+    public DateTimeOffset? ExpiryCutoff(DateTimeOffset now) => ExpireDays > 0 ? now.AddDays(-ExpireDays) : null;
+}
