@@ -321,6 +321,8 @@ using NeoAstra.Rpc;
 [JsonSerializable(typeof(FeedSubscribeRequest))]
 [JsonSerializable(typeof(FeedSubscribeResponse))]
 [JsonSerializable(typeof(FeedUnsubscribeRequest))]
+[JsonSerializable(typeof(FeedUnsubscribeManyRequest))]
+[JsonSerializable(typeof(FeedUnsubscribeManyResponse))]
 [JsonSerializable(typeof(FeedOperationResponse))]
 [JsonSerializable(typeof(FeedRefreshRequest))]
 [JsonSerializable(typeof(FeedRefreshResponse))]

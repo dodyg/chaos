@@ -61,6 +61,23 @@ public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IIdG
             return 0;
         }, ct);
 
+    /// <summary>Unfollows several feeds in one transaction; ids that are not followed are ignored. Returns how many were removed.</summary>
+    public Task<int> UnsubscribeManyAsync(IReadOnlyList<string> feedIds, CancellationToken ct) =>
+        store.ExecuteAsync(async (session, token) =>
+        {
+            var removed = 0;
+            foreach (var id in feedIds.Distinct(StringComparer.Ordinal).Take(5000))
+            {
+                if (await session.Feeds.GetFeedAsync(id, token) is not null)
+                {
+                    await session.Feeds.DeleteFeedAsync(id, token);
+                    removed++;
+                }
+            }
+
+            return removed;
+        }, ct);
+
     public Task<int> GetRefreshMinutesAsync(CancellationToken ct) =>
         store.QueryAsync(async (session, token) => await session.Feeds.GetRefreshMinutesAsync(token), ct);
 

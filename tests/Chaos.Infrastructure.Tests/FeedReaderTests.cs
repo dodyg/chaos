@@ -238,6 +238,19 @@ public sealed class FeedReaderTests
     }
 
     [Test]
+    public async Task Many_feeds_can_be_unfollowed_at_once()
+    {
+        using var host = await StartAsync();
+        var result = await host.Commands.ImportAsync(
+            [new ImportChoice("https://a.example/f", "A"), new ImportChoice("https://b.example/f", "B"), new ImportChoice("https://c.example/f", "C")], CancellationToken.None);
+
+        var removed = await host.Commands.UnsubscribeManyAsync([result.Added[0].Id, result.Added[2].Id, result.Added[2].Id, "missing"], CancellationToken.None);
+
+        await Assert.That(removed).IsEqualTo(2);
+        await Assert.That((await host.Commands.ListAsync(CancellationToken.None)).Single().Title).IsEqualTo("B");
+    }
+
+    [Test]
     public async Task A_second_subscription_to_the_same_address_is_refused()
     {
         using var host = await StartAsync();

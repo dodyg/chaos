@@ -56,6 +56,7 @@ function fakeApi(items: FeedItemDto[], extra: Partial<Api> = {}): Api {
     items: async () => ({ ...ok, items }),
     subscribe: async () => ({ ...ok, feed: feed(), refreshError: null }),
     unsubscribe: async () => ok,
+    unsubscribeMany: async (request: { feedIds: readonly string[] }) => ({ ...ok, removed: request.feedIds.length }),
     refresh: async () => ({ ...ok, newItems: 0, failed: 0 }),
     setSettings: async () => ok,
     previewOpml: async () => ({ ...ok, feeds: [] }),
@@ -145,6 +146,7 @@ test("importing lets the person choose which feeds to follow", async () => {
   const user = userEvent.setup();
   render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
 
+  await user.click(await screen.findByRole("button", { name: "Manage feeds" }));
   await user.click(await screen.findByRole("button", { name: /Import OPML/ }));
   const dialog = await screen.findByRole("dialog");
   const file = new dom.window.File(["<opml/>"], "feeds.opml", { type: "text/xml" });
@@ -177,5 +179,66 @@ test("the refresh interval is chosen under Manage feeds", async () => {
   await user.selectOptions(select, "30");
 
   assert.deepEqual(saved, [30]);
+  cleanup();
+});
+
+function manyFeeds(count: number): FeedDto[] {
+  return Array.from({ length: count }, (_, index) =>
+    feed({
+      id: `f${index}`,
+      title: `Feed ${String(index).padStart(3, "0")}`,
+      url: `https://site${index}.example/rss`,
+      lastSuccessUtc: "2026-11-30T08:00:00.000Z",
+      lastAttemptUtc: "2026-11-30T08:00:00.000Z",
+      lastError: index % 10 === 0 ? "The feed was not found at that address." : null,
+    }),
+  );
+}
+
+test("the manage page pages, searches and filters a long list of feeds", async () => {
+  const api = fakeApi([item()], { list: async () => ({ ok: true, error: null, feeds: manyFeeds(120), refreshMinutes: 10 }) });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
+
+  await user.click(await screen.findByRole("button", { name: "Manage feeds" }));
+  await screen.findByRole("heading", { name: "Manage feeds" });
+  assert.equal(screen.getAllByRole("row").length, 51, "one header row and 50 feeds on the first page");
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  assert.equal(screen.getAllByRole("row").length, 51);
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  assert.equal(screen.getAllByRole("row").length, 21, "the last page holds the remaining 20");
+
+  await user.type(screen.getByLabelText("Search feeds"), "site7");
+  assert.ok(screen.getByText(/of 120 feeds/));
+  assert.equal(screen.getAllByRole("row").length, 12, "site7 and site70 to site79");
+
+  await user.clear(screen.getByLabelText("Search feeds"));
+  await user.selectOptions(screen.getByLabelText("Status"), "failing");
+  assert.equal(screen.getAllByRole("row").length, 13, "every tenth feed fails");
+  cleanup();
+});
+
+test("selecting every match and unfollowing asks first and removes them together", async () => {
+  const removed: string[][] = [];
+  const api = fakeApi([item()], {
+    list: async () => ({ ok: true, error: null, feeds: manyFeeds(120), refreshMinutes: 10 }),
+    unsubscribeMany: async (request) => {
+      removed.push([...request.feedIds]);
+      return { ok: true, error: null, removed: request.feedIds.length };
+    },
+  });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
+
+  await user.click(await screen.findByRole("button", { name: "Manage feeds" }));
+  await user.selectOptions(await screen.findByLabelText("Status"), "failing");
+  await user.click(screen.getByLabelText(/Select all 12 shown/));
+  await user.click(screen.getByRole("button", { name: /Unfollow selected/ }));
+  assert.equal(removed.length, 0, "nothing happens before the person confirms");
+  await user.click(screen.getByRole("button", { name: "Unfollow 12" }));
+
+  await waitFor(() => assert.equal(removed.length, 1));
+  assert.equal(removed[0].length, 12);
+  assert.ok(removed[0].every((id) => Number(id.slice(1)) % 10 === 0));
   cleanup();
 });

@@ -360,7 +360,6 @@ const previewFeeds = [
     url: "https://example.com/podcast.xml",
     title: "Example Cast",
     siteUrl: null as string | null,
-    unread: 0,
     lastAttemptUtc: null as string | null,
     lastSuccessUtc: null as string | null,
     lastError: null as string | null,
@@ -370,12 +369,22 @@ const previewFeeds = [
     url: "https://blog.example.org/atom.xml",
     title: "An Atom Blog",
     siteUrl: null as string | null,
-    unread: 0,
     lastAttemptUtc: null as string | null,
     lastSuccessUtc: null as string | null,
     lastError: null as string | null,
   },
 ];
+for (let index = 3; index <= 90; index++) {
+  previewFeeds.push({
+    id: `feed-${index}`,
+    url: `https://site${index}.example/feed.xml`,
+    title: `Sample blog ${index}`,
+    siteUrl: `https://site${index}.example/` as string | null,
+    lastAttemptUtc: new Date().toISOString() as string | null,
+    lastSuccessUtc: (index % 9 === 0 ? null : new Date().toISOString()) as string | null,
+    lastError: (index % 9 === 0 ? "The feed was not found at that address." : null) as string | null,
+  });
+}
 const previewFeedItems = [
   {
     feedId: "feed-1",
@@ -1061,7 +1070,6 @@ function calendarsHandlers(): Record<string, Handler> {
         url: r.url,
         title: new URL(r.url.includes("://") ? r.url : `https://${r.url}`).host,
         siteUrl: null,
-        unread: 0,
         lastAttemptUtc: now(),
         lastSuccessUtc: now(),
         lastError: null,
@@ -1073,6 +1081,17 @@ function calendarsHandlers(): Record<string, Handler> {
       const index = previewFeeds.findIndex((f) => f.id === r.feedId);
       if (index >= 0) previewFeeds.splice(index, 1);
       return ok({});
+    },
+    "feeds.unsubscribeMany": (r: { feedIds: string[] }) => {
+      let removed = 0;
+      for (const id of r.feedIds) {
+        const index = previewFeeds.findIndex((f) => f.id === id);
+        if (index >= 0) {
+          previewFeeds.splice(index, 1);
+          removed++;
+        }
+      }
+      return ok({ removed });
     },
     "feeds.refresh": () => ok({ newItems: 0, failed: 0 }),
     "feeds.setSettings": (r: { refreshMinutes: number }) => {

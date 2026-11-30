@@ -28,6 +28,8 @@ public sealed record FeedSubscribeRequest(string Url);
 /// <summary>RefreshError is set when the feed was added but the first fetch failed; the feed still exists.</summary>
 public sealed record FeedSubscribeResponse(bool Ok, FeedDto? Feed, string? RefreshError, TaskErrorResponse? Error);
 public sealed record FeedUnsubscribeRequest(string FeedId);
+public sealed record FeedUnsubscribeManyRequest(IReadOnlyList<string> FeedIds);
+public sealed record FeedUnsubscribeManyResponse(bool Ok, int Removed, TaskErrorResponse? Error);
 public sealed record FeedOperationResponse(bool Ok, TaskErrorResponse? Error);
 /// <summary>A null FeedId refreshes every feed. Without OnlyDue each feed is fetched now.</summary>
 public sealed record FeedRefreshRequest(string? FeedId = null, bool OnlyDue = false);
@@ -75,6 +77,11 @@ public sealed class FeedsRpcService(FeedCommands commands, FeedRefresher refresh
             return new(true, null);
         },
             error => new(false, error));
+
+    [NeoRpcMethod("unsubscribeMany")]
+    public ValueTask<FeedUnsubscribeManyResponse> UnsubscribeManyAsync(FeedUnsubscribeManyRequest request, CancellationToken ct) =>
+        Rpc.Run<FeedUnsubscribeManyResponse>("feeds.unsubscribeMany", async () => new(true, await commands.UnsubscribeManyAsync(request.FeedIds, ct), null),
+            error => new(false, 0, error));
 
     [NeoRpcMethod("refresh")]
     public ValueTask<FeedRefreshResponse> RefreshAsync(FeedRefreshRequest request, CancellationToken ct) =>

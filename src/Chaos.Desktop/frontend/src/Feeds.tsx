@@ -1,29 +1,16 @@
 import React from "react";
-import { feedsRpc, type FeedDto, type FeedItemDto, type OpmlCandidateDto } from "#neoastra";
-import { ExternalLink, FileUp, Rss, RefreshCw, Trash2 } from "lucide-react";
+import { feedsRpc, type FeedDto, type FeedItemDto } from "#neoastra";
+import { ExternalLink, ListChecks, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { EmptyState, Field, InlineError, PageHeader } from "@/components/common";
-import { Modal } from "./Sharing";
+import { EmptyState, InlineError, PageHeader } from "@/components/common";
+import { FeedManager } from "./FeedManager";
+import type { FeedsApi } from "./feedsApi";
 import { containsImage, safeWebUrl, sanitizeFeedHtml } from "./feedHtml";
 
-export type FeedsApi = Pick<
-  typeof feedsRpc,
-  "list" | "items" | "subscribe" | "unsubscribe" | "refresh" | "setSettings" | "previewOpml" | "importOpml"
->;
+export type { FeedsApi } from "./feedsApi";
 
 const pageSize = 100;
-const intervalChoices = [1, 5, 10, 15, 30, 60, 120, 360, 720, 1440];
-const intervalText = (minutes: number) =>
-  minutes < 60
-    ? `${minutes} minute${minutes === 1 ? "" : "s"}`
-    : minutes === 60
-      ? "1 hour"
-      : minutes % 60 === 0 && minutes < 1440
-        ? `${minutes / 60} hours`
-        : "24 hours";
-
 function dayHeading(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 }
@@ -101,136 +88,6 @@ function Article({ item, onOpen }: { item: FeedItemDto; onOpen: (url: string) =>
   );
 }
 
-/** Choose which feeds of an OPML file to follow. Nothing is subscribed until the person confirms. */
-function ImportDialog({ api, onClose, onImported }: { api: FeedsApi; onClose: () => void; onImported: (message: string) => void }) {
-  const [candidates, setCandidates] = React.useState<OpmlCandidateDto[] | null>(null);
-  const [chosen, setChosen] = React.useState<Set<string>>(new Set());
-  const [error, setError] = React.useState<string | null>(null);
-  const [busy, setBusy] = React.useState(false);
-
-  async function pick(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const result = await api.previewOpml({ xml: await file.text() });
-      if (!result.ok) {
-        setError(result.error?.message ?? "Could not read that file.");
-        return;
-      }
-      setCandidates([...result.feeds]);
-      setChosen(new Set(result.feeds.filter((feed) => !feed.alreadySubscribed).map((feed) => feed.feedUrl)));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read that file.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function toggle(url: string) {
-    setChosen((current) => {
-      const next = new Set(current);
-      if (!next.delete(url)) next.add(url);
-      return next;
-    });
-  }
-
-  async function submit() {
-    if (!candidates) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const feeds = candidates.filter((feed) => chosen.has(feed.feedUrl)).map((feed) => ({ feedUrl: feed.feedUrl, title: feed.title }));
-      const result = await api.importOpml({ feeds });
-      if (!result.ok) {
-        setError(result.error?.message ?? "Could not import those feeds.");
-        return;
-      }
-      onImported(
-        `Subscribed to ${result.added} feed${result.added === 1 ? "" : "s"}${result.skipped ? `, ${result.skipped} already followed` : ""}.`,
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not import those feeds.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const selectable = candidates?.filter((feed) => !feed.alreadySubscribed) ?? [];
-  const groups = new Map<string, OpmlCandidateDto[]>();
-  for (const feed of candidates ?? []) groups.set(feed.category ?? "", [...(groups.get(feed.category ?? "") ?? []), feed]);
-
-  return (
-    <Modal title="Import feeds from OPML" onClose={onClose}>
-      {!candidates ? (
-        <Field label="OPML file">
-          <Input
-            type="file"
-            accept=".opml,.xml,text/xml,application/xml,text/x-opml"
-            onChange={(event) => void pick(event)}
-            disabled={busy}
-          />
-        </Field>
-      ) : (
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <span>
-              {chosen.size} of {selectable.length} selected
-            </span>
-            <span className="flex gap-2">
-              <Button type="button" size="sm" variant="ghost" onClick={() => setChosen(new Set(selectable.map((feed) => feed.feedUrl)))}>
-                Select all
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setChosen(new Set())}>
-                Select none
-              </Button>
-            </span>
-          </div>
-          <div className="grid max-h-80 gap-3 overflow-y-auto rounded-lg border p-3">
-            {candidates.length === 0 && <p className="text-sm text-muted-foreground">That file lists no feeds.</p>}
-            {[...groups].map(([category, feeds]) => (
-              <fieldset key={category} className="grid gap-1">
-                {category && (
-                  <legend className="text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">{category}</legend>
-                )}
-                {feeds.map((feed) => (
-                  <label key={feed.feedUrl} className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={chosen.has(feed.feedUrl)}
-                      disabled={feed.alreadySubscribed}
-                      onChange={() => toggle(feed.feedUrl)}
-                    />
-                    <span className="grid min-w-0">
-                      <span className="truncate">{feed.title}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {feed.alreadySubscribed ? "Already followed" : feed.feedUrl}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-            ))}
-          </div>
-        </div>
-      )}
-      {error && <InlineError>{error}</InlineError>}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onClose}>
-          Cancel
-        </Button>
-        {candidates && (
-          <Button type="button" disabled={busy || chosen.size === 0} onClick={() => void submit()}>
-            Subscribe to {chosen.size} feed{chosen.size === 1 ? "" : "s"}
-          </Button>
-        )}
-      </div>
-    </Modal>
-  );
-}
-
 /** The RSS reader: every followed feed in one river of news, newest first, with the full article, its pictures and podcast players. */
 export function Feeds({
   api = feedsRpc,
@@ -243,16 +100,13 @@ export function Feeds({
 }) {
   const [feeds, setFeeds] = React.useState<FeedDto[]>([]);
   const [items, setItems] = React.useState<FeedItemDto[]>([]);
-  const [minutes, setMinutes] = React.useState(10);
   const [feedId, setFeedId] = React.useState("");
   const [limit, setLimit] = React.useState(pageSize);
-  const [address, setAddress] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
-  const [importing, setImporting] = React.useState(false);
-  const [managing, setManaging] = React.useState(false);
+  const [page, setPage] = React.useState<"river" | "manage">("river");
 
   const load = React.useCallback(async () => {
     try {
@@ -261,7 +115,6 @@ export function Feeds({
       else if (!river.ok) setError(river.error?.message ?? "Could not load your articles.");
       else {
         setFeeds([...list.feeds]);
-        setMinutes(list.refreshMinutes);
         setItems([...river.items]);
       }
     } catch (e) {
@@ -296,18 +149,6 @@ export function Feeds({
     }
   }
 
-  async function subscribe(event: React.FormEvent) {
-    event.preventDefault();
-    if (!address.trim()) return;
-    const result = await act(() => api.subscribe({ url: address }));
-    if (!result) return;
-    setAddress("");
-    setNotice(
-      result.refreshError ? `Added, but the first fetch failed: ${result.refreshError}` : `Following ${result.feed?.title ?? "the feed"}.`,
-    );
-    await load();
-  }
-
   async function refreshNow() {
     const result = await act(() => api.refresh({ feedId: feedId || null, onlyDue: false }));
     if (!result) return;
@@ -317,24 +158,26 @@ export function Feeds({
     await load();
   }
 
-  async function unsubscribe(feed: FeedDto) {
-    const result = await act(() => api.unsubscribe({ feedId: feed.id }));
-    if (!result) return;
-    if (feedId === feed.id) setFeedId("");
-    await load();
-  }
-
-  async function changeInterval(value: number) {
-    setMinutes(value);
-    await act(() => api.setSettings({ refreshMinutes: value }));
-  }
-
   const days: { key: string; heading: string; rows: FeedItemDto[] }[] = [];
   for (const item of items) {
     const key = dayKey(item.publishedUtc);
     const day = days.at(-1);
     if (day?.key === key) day.rows.push(item);
     else days.push({ key, heading: dayHeading(item.publishedUtc), rows: [item] });
+  }
+
+  if (page === "manage") {
+    return (
+      <FeedManager
+        api={api}
+        openExternal={openExternal}
+        onBack={() => {
+          setPage("river");
+          setFeedId("");
+          void load();
+        }}
+      />
+    );
   }
 
   return (
@@ -349,21 +192,12 @@ export function Feeds({
             <Button type="button" variant="outline" disabled={busy || feeds.length === 0} onClick={() => void refreshNow()}>
               <RefreshCw /> Refresh now
             </Button>
-            <Button type="button" variant="outline" onClick={() => setImporting(true)}>
-              <FileUp /> Import OPML
+            <Button type="button" variant="outline" onClick={() => setPage("manage")}>
+              <ListChecks /> Manage feeds
             </Button>
           </>
         }
       />
-
-      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void subscribe(event)}>
-        <Field label="Feed address" className="min-w-64 flex-1">
-          <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="https://example.com/feed.xml" />
-        </Field>
-        <Button type="submit" disabled={busy || !address.trim()}>
-          <Rss /> Follow
-        </Button>
-      </form>
 
       {error && <InlineError>{error}</InlineError>}
       {notice && (
@@ -389,50 +223,10 @@ export function Feeds({
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        <Button type="button" size="sm" variant="ghost" aria-expanded={managing} onClick={() => setManaging((open) => !open)}>
-          Manage feeds
-        </Button>
       </div>
 
-      {managing && (
-        <div className="grid gap-3 rounded-xl border p-4">
-          <Field label="Check feeds every" className="max-w-xs">
-            <NativeSelect value={minutes} onChange={(event) => void changeInterval(Number(event.target.value))}>
-              {[...new Set([...intervalChoices, minutes])]
-                .sort((a, b) => a - b)
-                .map((value) => (
-                  <NativeSelectOption key={value} value={value}>
-                    {intervalText(value)}
-                  </NativeSelectOption>
-                ))}
-            </NativeSelect>
-          </Field>
-          {feeds.length === 0 && <p className="text-sm text-muted-foreground">You do not follow any feeds yet.</p>}
-          <ul className="grid gap-1">
-            {feeds.map((feed) => (
-              <li key={feed.id} className="flex items-center justify-between gap-3 text-sm">
-                <span className="grid min-w-0">
-                  <span className="truncate font-medium">{feed.title}</span>
-                  <span className="truncate text-xs text-muted-foreground">{feed.lastError ?? feed.url}</span>
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Unfollow ${feed.title}`}
-                  disabled={busy}
-                  onClick={() => void unsubscribe(feed)}
-                >
-                  <Trash2 />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {loaded && feeds.length === 0 ? (
-        <EmptyState title="No feeds yet">Paste a feed address above, or import an OPML file from another reader.</EmptyState>
+        <EmptyState title="No feeds yet">Open Manage feeds to follow a feed address or import an OPML file from another reader.</EmptyState>
       ) : loaded && items.length === 0 ? (
         <EmptyState title="No articles yet">Articles appear after the first fetch.</EmptyState>
       ) : (
@@ -451,18 +245,6 @@ export function Feeds({
             </Button>
           )}
         </div>
-      )}
-
-      {importing && (
-        <ImportDialog
-          api={api}
-          onClose={() => setImporting(false)}
-          onImported={(message) => {
-            setImporting(false);
-            setNotice(message);
-            void load();
-          }}
-        />
       )}
     </section>
   );
