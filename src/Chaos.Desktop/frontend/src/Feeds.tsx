@@ -34,7 +34,7 @@ function Article({
   const audio = safeWebUrl(item.enclosureUrl, item.link);
   const link = safeWebUrl(item.link);
   return (
-    <article aria-label={item.title || `Article from ${item.feedTitle}`} className="grid gap-2 rounded-xl border bg-card p-4">
+    <article aria-label={item.title || `Article from ${item.feedTitle}`} className="grid gap-1.5 rounded-sm border bg-card px-4 py-[5px]">
       <p className="text-xs text-muted-foreground">
         {item.feedTitle}
         {item.author ? ` · ${item.author}` : ""} ·{" "}
