@@ -8,6 +8,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Ical.Net" />
+    <PackageReference Include="Rocket.Syndication" />
+    <PackageReference Include="Rocket.OPML" />
     <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 

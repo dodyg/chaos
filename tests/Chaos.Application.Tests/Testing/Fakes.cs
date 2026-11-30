@@ -101,6 +101,7 @@ public sealed class InMemoryStore : IApplicationStore
         public ITimeBlockStore TimeBlocks => throw new NotSupportedException("This test store does not implement time blocking; it is tested against SQLite.");
         public IAttachmentStore Attachments => throw new NotSupportedException("This test store does not implement attachments; they are tested against SQLite.");
         public IAgentStore Agents => throw new NotSupportedException("This test store does not implement agents; they are tested against SQLite.");
+        public IFeedStore Feeds => throw new NotSupportedException("This test store does not implement feeds; they are tested against SQLite.");
     }
 }
 

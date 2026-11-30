@@ -1,0 +1,179 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import React from "react";
+import type { FeedDto, FeedItemDto, FeedImportOpmlRequest } from "#neoastra";
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost" });
+Object.defineProperties(globalThis, {
+  window: { value: dom.window, configurable: true },
+  document: { value: dom.window.document, configurable: true },
+  navigator: { value: dom.window.navigator, configurable: true },
+  HTMLElement: { value: dom.window.HTMLElement, configurable: true },
+  DOMParser: { value: dom.window.DOMParser, configurable: true },
+  getComputedStyle: { value: dom.window.getComputedStyle.bind(dom.window), configurable: true },
+});
+const { render, screen, waitFor, within, cleanup } = await import("@testing-library/react");
+const userEvent = (await import("@testing-library/user-event")).default;
+const { Feeds } = await import("./Feeds");
+const { sanitizeFeedHtml, safeWebUrl } = await import("./feedHtml");
+type Api = NonNullable<React.ComponentProps<typeof Feeds>["api"]>;
+
+function feed(patch: Partial<FeedDto> = {}): FeedDto {
+  return {
+    id: "f1",
+    url: "https://example.com/feed",
+    title: "Example Cast",
+    siteUrl: null,
+    unread: 2,
+    lastAttemptUtc: null,
+    lastSuccessUtc: null,
+    lastError: null,
+    ...patch,
+  };
+}
+
+function item(patch: Partial<FeedItemDto> = {}): FeedItemDto {
+  return {
+    feedId: "f1",
+    externalId: "a",
+    feedTitle: "Example Cast",
+    title: "Episode one",
+    link: "https://example.com/1",
+    author: null,
+    publishedUtc: "2026-11-30T08:00:00.000Z",
+    html: "<p>Show notes</p>",
+    imageUrl: null,
+    enclosureUrl: null,
+    enclosureType: null,
+    read: false,
+    ...patch,
+  };
+}
+
+function fakeApi(items: FeedItemDto[], extra: Partial<Api> = {}): Api {
+  const ok = { ok: true as const, error: null };
+  return {
+    list: async () => ({ ...ok, feeds: [feed()], refreshMinutes: 10 }),
+    items: async () => ({ ...ok, items }),
+    subscribe: async () => ({ ...ok, feed: feed(), refreshError: null }),
+    unsubscribe: async () => ok,
+    setRead: async () => ok,
+    markAllRead: async () => ok,
+    refresh: async () => ({ ...ok, newItems: 0, failed: 0 }),
+    setSettings: async () => ok,
+    previewOpml: async () => ({ ...ok, feeds: [] }),
+    importOpml: async () => ({ ...ok, added: 0, skipped: 0, invalid: 0 }),
+    ...extra,
+  } as unknown as Api;
+}
+
+test("the sanitizer keeps reading markup and drops scripts, handlers, bad links and trackers", () => {
+  const html = sanitizeFeedHtml(
+    `<p onclick="x()">Hi <a href="javascript:alert(1)">bad</a> <a href="/rel" onclick="y()">ok</a></p><script>alert(1)</script>` +
+      `<img src="/pic.png" onerror="z()"><img src="https://t.example/p.gif" width="1" height="1"><iframe src="https://evil"></iframe>`,
+    "https://example.com/post/1",
+  );
+  assert.ok(!/script|onclick|onerror|javascript:|iframe|t\.example/.test(html), html);
+  assert.ok(html.includes('href="https://example.com/rel"'));
+  assert.ok(html.includes('src="https://example.com/pic.png"'));
+  assert.equal(safeWebUrl("data:text/html,x"), null);
+});
+
+test("the river shows an article with its picture and a player for a podcast", async () => {
+  const api = fakeApi([
+    item({ imageUrl: "https://example.com/cover.jpg", enclosureUrl: "https://example.com/ep1.mp3", enclosureType: "audio/mpeg" }),
+    item({
+      externalId: "b",
+      title: "Inline picture",
+      html: '<p><img src="https://example.com/x.png" alt="x"></p>',
+      imageUrl: "https://example.com/x.png",
+    }),
+  ]);
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
+
+  const first = await screen.findByRole("article", { name: "Episode one" });
+  assert.equal(first.querySelector("img")?.getAttribute("src"), "https://example.com/cover.jpg");
+  const player = first.querySelector("audio");
+  assert.equal(player?.getAttribute("src"), "https://example.com/ep1.mp3");
+  assert.equal(player?.hasAttribute("controls"), true);
+  const second = screen.getByRole("article", { name: "Inline picture" });
+  assert.equal(second.querySelectorAll("img").length, 1, "a lead picture already in the body is not shown twice");
+  cleanup();
+});
+
+test("opening an article link goes through the host, and read state is saved", async () => {
+  const opened: string[] = [];
+  const reads: boolean[] = [];
+  const api = fakeApi([item({ html: '<p><a href="https://example.com/more">more</a></p>' })], {
+    setRead: async (request) => {
+      reads.push(request.read);
+      return { ok: true, error: null };
+    },
+  });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={(url) => opened.push(url)} pollMs={0} />);
+
+  const article = await screen.findByRole("article", { name: "Episode one" });
+  await user.click(within(article).getByRole("link", { name: "more" }));
+  await user.click(within(article).getByRole("button", { name: "Mark read" }));
+
+  assert.deepEqual(opened, ["https://example.com/more"]);
+  assert.deepEqual(reads, [true]);
+  cleanup();
+});
+
+test("importing lets the person choose which feeds to follow", async () => {
+  let sent: FeedImportOpmlRequest | null = null;
+  const api = fakeApi([item()], {
+    previewOpml: async () => ({
+      ok: true,
+      error: null,
+      feeds: [
+        { title: "Alpha", feedUrl: "https://alpha.example/feed", siteUrl: null, category: "News", alreadySubscribed: false },
+        { title: "Beta", feedUrl: "https://beta.example/feed", siteUrl: null, category: "News", alreadySubscribed: false },
+        { title: "Gamma", feedUrl: "https://gamma.example/feed", siteUrl: null, category: null, alreadySubscribed: true },
+      ],
+    }),
+    importOpml: async (request) => {
+      sent = request;
+      return { ok: true, error: null, added: 1, skipped: 0, invalid: 0 };
+    },
+  });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
+
+  await user.click(await screen.findByRole("button", { name: /Import OPML/ }));
+  const dialog = await screen.findByRole("dialog");
+  const file = new dom.window.File(["<opml/>"], "feeds.opml", { type: "text/xml" });
+  await user.upload(within(dialog).getByLabelText("OPML file") as HTMLInputElement, file as unknown as File);
+
+  const gamma = await within(dialog).findByRole("checkbox", { name: /Gamma/ });
+  assert.equal((gamma as HTMLInputElement).disabled, true);
+  await user.click(within(dialog).getByRole("checkbox", { name: /Beta/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Subscribe to 1 feed" }));
+
+  await waitFor(() => assert.ok(sent));
+  assert.deepEqual(sent!.feeds, [{ feedUrl: "https://alpha.example/feed", title: "Alpha" }]);
+  cleanup();
+});
+
+test("the refresh interval is chosen under Manage feeds", async () => {
+  const saved: number[] = [];
+  const api = fakeApi([item()], {
+    setSettings: async (request) => {
+      saved.push(request.refreshMinutes);
+      return { ok: true, error: null };
+    },
+  });
+  const user = userEvent.setup();
+  render(<Feeds api={api} openExternal={() => {}} pollMs={0} />);
+
+  await user.click(await screen.findByRole("button", { name: "Manage feeds" }));
+  const select = screen.getByLabelText("Check feeds every") as HTMLSelectElement;
+  assert.equal(select.value, "10");
+  await user.selectOptions(select, "30");
+
+  assert.deepEqual(saved, [30]);
+  cleanup();
+});

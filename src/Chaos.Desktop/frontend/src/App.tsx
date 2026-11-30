@@ -76,6 +76,7 @@ import { MyDay, useDayClock } from "./MyDay";
 import { backgroundImage, useDayBackground } from "./MyDayBackground";
 import { MyWeek } from "./MyWeek";
 import { Calendar } from "./Calendar";
+import { Feeds } from "./Feeds";
 import { AlertStack, NotificationCenter } from "./Reminders";
 import { CollaborationInbox } from "./CollaborationInbox";
 import { Summaries, SummaryPrompts } from "./Summaries";
@@ -95,6 +96,7 @@ import {
   Cog,
   Database,
   BookOpen,
+  Rss,
   CircleHelp,
   Eye,
   EyeOff,
@@ -186,6 +188,7 @@ type View =
   | "notifications"
   | "collaboration"
   | "summaries"
+  | "feeds"
   | "data"
   | "settings"
   | "help"
@@ -1317,6 +1320,25 @@ export function App({
         </Button>
       ),
     },
+    {
+      id: "feeds",
+      section: "notes",
+      node: (
+        <Button
+          type="button"
+          variant="ghost"
+          className={navItem}
+          aria-current={view === "feeds" ? "page" : undefined}
+          onClick={() => {
+            setShowTagSettings(false);
+            setView("feeds");
+          }}
+        >
+          <Rss />
+          Feeds
+        </Button>
+      ),
+    },
   ];
   const navLayout = resolveNavLayout(
     navDefs.map(({ id, section }) => ({ id, section })),
@@ -1462,6 +1484,14 @@ export function App({
         icon: <BookOpen />,
         run: go("summaries"),
         keywords: "summary review evening morning plan journal",
+      },
+      {
+        id: "view:feeds",
+        group: "Go to",
+        label: "Feeds",
+        icon: <Rss />,
+        run: go("feeds"),
+        keywords: "rss atom news reader podcast opml",
       },
       {
         id: "view:notifications",
@@ -2488,6 +2518,14 @@ export function App({
                   onOpenTask={(id) => void openTaskById(id)}
                   onChanged={changed}
                   onOpenDailyPage={(date) => openPages({ kind: "daily", date })}
+                />
+              ) : view === "feeds" ? (
+                <Feeds
+                  openExternal={(url) =>
+                    void markdownApi.openExternal({ url }).then((result) => {
+                      if (!result.ok) setError(result.error?.message ?? "Could not open that link.");
+                    })
+                  }
                 />
               ) : view === "data" ? (
                 <DataSettings

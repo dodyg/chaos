@@ -288,6 +288,7 @@ public sealed class RecordingDataSession : IDataSession
     public ITimeBlockStore TimeBlocks => _inner.TimeBlocks;
     public IAttachmentStore Attachments => _attachments ??= new RecordingAttachmentStore(this, _inner.Attachments);
     public IAgentStore Agents => _inner.Agents; // an agent and its grants are settings, not work an undo reverts
+    public IFeedStore Feeds => _inner.Feeds;
     public Chaos.Application.Activity.IActivityRecorder Activity => _inner.Activity;
 
     /// <summary>The operation being run, set when its receipt check passes (not on a replay).</summary>

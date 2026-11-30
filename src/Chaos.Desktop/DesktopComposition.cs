@@ -5,6 +5,7 @@ using Chaos.Application.Boards;
 using Chaos.Application.Calendar;
 using Chaos.Application.Capture;
 using Chaos.Application.Containers;
+using Chaos.Application.Feeds;
 using Chaos.Application.GitHub;
 using Chaos.Application.History;
 using Chaos.Application.Pad;
@@ -27,6 +28,7 @@ using Chaos.Desktop.Windows.Notifications;
 using Chaos.Infrastructure.Bootstrap;
 using Chaos.Infrastructure.Calendar;
 using Chaos.Infrastructure.DataProtection;
+using Chaos.Infrastructure.Feeds;
 using Chaos.Infrastructure.GitHub;
 using Chaos.Infrastructure.Sites;
 using Chaos.Infrastructure.Transfer;
@@ -80,6 +82,8 @@ internal sealed class DesktopComposition : IDisposable
     private readonly Chaos.Infrastructure.Attachments.AttachmentTransfer _attachmentTransfer;
     private readonly Chaos.Application.Attachments.AttachmentCommands _attachmentCommands;
     private readonly CalendarRefresher _calendarRefresher;
+    private readonly FeedRefresher _feedRefresher;
+    private readonly FeedCommands _feedCommands;
     private readonly GoogleCalendarCommands _googleCommands;
     private readonly TimeBlockCommands _timeBlocks;
     private readonly TimeBlockScheduler _timeBlockScheduler;
@@ -199,8 +203,13 @@ internal sealed class DesktopComposition : IDisposable
             _calendarCommands = new CalendarCommands(store, secrets, ids, clock, new CaptureCommands(store, ids, clock));
             var calendarScheduler = Own(new CalendarRefreshScheduler(_calendarRefresher, clock, jobRuns));
 
+            // RSS reader: device-local subscriptions, fetched on the person's interval (default 10 minutes).
+            _feedRefresher = new FeedRefresher(store, Own(new HttpFeedFetcher()), new RocketFeedParser(), clock);
+            _feedCommands = new FeedCommands(store, new RocketOpmlReader(), ids, clock);
+            var feedScheduler = Own(new FeedRefreshScheduler(_feedRefresher, clock, jobRuns));
+
             // Restore and reset replace database files, so every background worker stops first.
-            protection.Quiesce = ComposePausePipeline(protection, notifications, _calendarRefresher, _timeBlockScheduler, _githubScheduler, _githubEngine, _reminderEngine);
+            protection.Quiesce = ComposePausePipeline(protection, notifications, _calendarRefresher, _feedRefresher, _timeBlockScheduler, _githubScheduler, _githubEngine, _reminderEngine);
 
             // "New site" (pad): pages are fetched here and summarized by a small local model (Ollama), falling back to a
             // model-free extractive summary when Ollama is not running.
@@ -221,6 +230,7 @@ internal sealed class DesktopComposition : IDisposable
             _syncEngine.Start();
             _attachmentTransfer.Start();
             calendarScheduler.Start();
+            feedScheduler.Start();
             _timeBlockScheduler.Start();
         }
         catch
@@ -250,12 +260,14 @@ internal sealed class DesktopComposition : IDisposable
         DataProtectionService protection,
         INotificationAdapter notifications,
         CalendarRefresher calendarRefresher,
+        FeedRefresher feedRefresher,
         TimeBlockScheduler timeBlockScheduler,
         GitHubSyncScheduler githubScheduler,
         GitHubSyncEngine githubEngine,
         ReminderEngine reminderEngine) =>
         PausePipeline.Compose(
             (inner, ct) => calendarRefresher.RunPausedAsync(inner, ct),
+            (inner, ct) => feedRefresher.RunPausedAsync(inner, ct),
             (inner, ct) => timeBlockScheduler.RunPausedAsync(inner, ct),
             async (inner, ct) =>
             {
@@ -308,6 +320,7 @@ internal sealed class DesktopComposition : IDisposable
         rpc.AddCalendarRpcService(new CalendarRpcService(_calendarQueries));
         rpc.AddCalendarsRpcService(new CalendarsRpcService(_calendarCommands, _calendarRefresher));
         rpc.AddGoogleCalendarRpcService(new GoogleCalendarRpcService(_googleCommands, _calendarRefresher));
+        rpc.AddFeedsRpcService(new FeedsRpcService(_feedCommands, _feedRefresher));
         rpc.AddTimeBlockRpcService(new TimeBlockRpcService(_timeBlocks, _timeBlockScheduler));
         rpc.AddSyncStatusRpcService(new SyncStatusRpcService(_syncStatus, _syncEngine));
         rpc.AddAccountRpcService(new AccountRpcService(_serviceClient, _serviceAddress, _accountJoin));

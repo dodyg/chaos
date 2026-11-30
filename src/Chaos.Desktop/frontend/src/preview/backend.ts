@@ -352,6 +352,60 @@ const padNotes: PadItemResponse[] = [
 ];
 
 const ok = <T extends object>(value: T) => ({ ok: true, error: null, ...value });
+
+let previewFeedMinutes = 10;
+const previewFeeds = [
+  {
+    id: "feed-1",
+    url: "https://example.com/podcast.xml",
+    title: "Example Cast",
+    siteUrl: null as string | null,
+    unread: 0,
+    lastAttemptUtc: null as string | null,
+    lastSuccessUtc: null as string | null,
+    lastError: null as string | null,
+  },
+  {
+    id: "feed-2",
+    url: "https://blog.example.org/atom.xml",
+    title: "An Atom Blog",
+    siteUrl: null as string | null,
+    unread: 0,
+    lastAttemptUtc: null as string | null,
+    lastSuccessUtc: null as string | null,
+    lastError: null as string | null,
+  },
+];
+const previewFeedItems = [
+  {
+    feedId: "feed-1",
+    externalId: "ep-12",
+    feedTitle: "Example Cast",
+    title: "Episode 12: Rivers of news",
+    link: "https://example.com/ep12",
+    author: "Ada",
+    publishedUtc: new Date().toISOString(),
+    html: "<p>We talk about reading the web in one long stream.</p>",
+    imageUrl: "https://picsum.photos/seed/cast/800/400",
+    enclosureUrl: "https://example.com/ep12.mp3",
+    enclosureType: "audio/mpeg",
+    read: false,
+  },
+  {
+    feedId: "feed-2",
+    externalId: "post-1",
+    feedTitle: "An Atom Blog",
+    title: "Hello, feeds",
+    link: "https://blog.example.org/hello",
+    author: null,
+    publishedUtc: new Date(Date.now() - 86400000).toISOString(),
+    html: '<p>A post with a picture in its body.</p><p><img src="https://picsum.photos/seed/body/800/300" alt="A random picture"></p><p><a href="https://blog.example.org/more">Read more</a></p>',
+    imageUrl: null as string | null,
+    enclosureUrl: null as string | null,
+    enclosureType: null as string | null,
+    read: false,
+  },
+];
 const fail = (message: string) => ({ ok: false, error: { kind: "Validation", message, fields: [], correlationId: "preview" } });
 const isFinished = (t: TaskResponse) => t.status === "Done" || t.status === "Cancelled";
 const containerName = (id: string) => containers.find((c) => c.id === id)?.name ?? "Inbox";
@@ -996,6 +1050,74 @@ function calendarsHandlers(): Record<string, Handler> {
       if (index >= 0) calendarSources.splice(index, 1);
       return ok({});
     },
+    "feeds.list": () =>
+      ok({
+        feeds: previewFeeds.map((f) => ({ ...f, unread: previewFeedItems.filter((i) => i.feedId === f.id && !i.read).length })),
+        refreshMinutes: previewFeedMinutes,
+      }),
+    "feeds.items": (r: { feedId: string | null; unreadOnly: boolean; limit: number }) =>
+      ok({ items: previewFeedItems.filter((i) => (!r.feedId || i.feedId === r.feedId) && (!r.unreadOnly || !i.read)).slice(0, r.limit) }),
+    "feeds.subscribe": (r: { url: string }) => {
+      const feed = {
+        id: `feed-${previewFeeds.length + 1}`,
+        url: r.url,
+        title: new URL(r.url.includes("://") ? r.url : `https://${r.url}`).host,
+        siteUrl: null,
+        unread: 0,
+        lastAttemptUtc: now(),
+        lastSuccessUtc: now(),
+        lastError: null,
+      };
+      previewFeeds.push(feed);
+      return ok({ feed, refreshError: null });
+    },
+    "feeds.unsubscribe": (r: { feedId: string }) => {
+      const index = previewFeeds.findIndex((f) => f.id === r.feedId);
+      if (index >= 0) previewFeeds.splice(index, 1);
+      return ok({});
+    },
+    "feeds.setRead": (r: { items: { feedId: string; externalId: string }[]; read: boolean }) => {
+      for (const key of r.items) {
+        const item = previewFeedItems.find((i) => i.feedId === key.feedId && i.externalId === key.externalId);
+        if (item) item.read = r.read;
+      }
+      return ok({});
+    },
+    "feeds.markAllRead": (r: { feedId: string | null }) => {
+      for (const item of previewFeedItems) if (!r.feedId || item.feedId === r.feedId) item.read = true;
+      return ok({});
+    },
+    "feeds.refresh": () => ok({ newItems: 0, failed: 0 }),
+    "feeds.setSettings": (r: { refreshMinutes: number }) => {
+      previewFeedMinutes = r.refreshMinutes;
+      return ok({});
+    },
+    "feeds.previewOpml": () =>
+      ok({
+        feeds: [
+          {
+            title: "Daring Fireball",
+            feedUrl: "https://daringfireball.net/feeds/main",
+            siteUrl: null,
+            category: "Tech",
+            alreadySubscribed: false,
+          },
+          {
+            title: "Example Cast",
+            feedUrl: "https://example.com/podcast.xml",
+            siteUrl: null,
+            category: "Podcasts",
+            alreadySubscribed: true,
+          },
+          { title: "Hacker News", feedUrl: "https://news.ycombinator.com/rss", siteUrl: null, category: "Tech", alreadySubscribed: false },
+        ],
+      }),
+    "feeds.importOpml": (r: { feeds: { feedUrl: string; title: string | null }[] }) => ({
+      ...ok({}),
+      added: r.feeds.length,
+      skipped: 0,
+      invalid: 0,
+    }),
     "calendars.activity": () => ok({ google: false, feed: false }),
     "calendars.refresh": () => {
       for (const s of calendarSources) {

@@ -21,6 +21,9 @@
     <PackageVersion Include="TUnit" Version="1.81.16" />
     <!-- Calendar feeds (PLAN2 P5): ICS parsing and recurrence expansion. -->
     <PackageVersion Include="Ical.Net" Version="5.2.4" />
+    <!-- RSS reader: RSS/Atom parsing and OPML import, both by the repository owner. -->
+    <PackageVersion Include="Rocket.Syndication" Version="0.1.0" />
+    <PackageVersion Include="Rocket.OPML" Version="0.1.0-alpha" />
     <!-- Image editing and thumbnails (PLAN2 P9 follow-up): SkiaSharp, MIT. -->
     <PackageVersion Include="SkiaSharp" Version="4.156.1" />
     <!-- OS-protected secret store (DPAPI) for calendar feed addresses (PLAN2 P5). -->
