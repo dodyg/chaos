@@ -1,6 +1,6 @@
 import React from "react";
-import { feedsRpc, type FeedDto, type FeedItemDto } from "#neoastra";
-import { ExternalLink, ListChecks, RefreshCw } from "lucide-react";
+import { feedsRpc, siteRpc, type FeedDto, type FeedItemDto } from "#neoastra";
+import { BookmarkPlus, Check, ExternalLink, ListChecks, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, InlineError, PageHeader } from "@/components/common";
@@ -18,7 +18,17 @@ function dayHeading(iso: string) {
 const dayKey = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
 
 /** One article inside the river: publisher markup is sanitized, a lead picture is shown when the body has none, a podcast gets a player. */
-function Article({ item, onOpen }: { item: FeedItemDto; onOpen: (url: string) => void }) {
+function Article({
+  item,
+  onOpen,
+  onAddToPad,
+  padState,
+}: {
+  item: FeedItemDto;
+  onOpen: (url: string) => void;
+  onAddToPad: (item: FeedItemDto) => void;
+  padState: "idle" | "busy" | "added";
+}) {
   const html = React.useMemo(() => (item.html ? sanitizeFeedHtml(item.html, item.link) : ""), [item.html, item.link]);
   const lead = safeWebUrl(item.imageUrl, item.link);
   const audio = safeWebUrl(item.enclosureUrl, item.link);
@@ -83,6 +93,19 @@ function Article({ item, onOpen }: { item: FeedItemDto; onOpen: (url: string) =>
             <ExternalLink />
           </Button>
         )}
+        {link && (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={padState === "added" ? "Added to your pad" : "Add to your pad as a new site"}
+            title={padState === "added" ? "Added to your pad" : "Add to your pad as a new site"}
+            disabled={padState !== "idle"}
+            onClick={() => onAddToPad(item)}
+          >
+            {padState === "added" ? <Check /> : <BookmarkPlus />}
+          </Button>
+        )}
       </div>
     </article>
   );
@@ -94,11 +117,13 @@ export function Feeds({
   openExternal,
   pollMs = 30000,
   debounceMs = 300,
+  siteApi = siteRpc,
 }: {
   api?: FeedsApi;
   openExternal: (url: string) => void;
   pollMs?: number;
   debounceMs?: number;
+  siteApi?: Pick<typeof siteRpc, "add">;
 }) {
   const [feeds, setFeeds] = React.useState<FeedDto[]>([]);
   const [items, setItems] = React.useState<FeedItemDto[]>([]);
@@ -109,6 +134,8 @@ export function Feeds({
   const [loaded, setLoaded] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [padBusy, setPadBusy] = React.useState<string | null>(null);
+  const [padAdded, setPadAdded] = React.useState<Set<string>>(new Set());
   const [page, setPage] = React.useState<"river" | "manage">("river");
 
   const load = React.useCallback(async () => {
@@ -162,6 +189,32 @@ export function Feeds({
       setBusy(false);
     }
   }
+
+  /** Sends an article's address to the scratch pad as a "new site" note; the summary is written in the background. */
+  async function addToPad(item: FeedItemDto) {
+    if (!item.link) return;
+    const key = `${item.feedId}|${item.externalId}`;
+    setPadBusy(key);
+    setError(null);
+    try {
+      const result = await siteApi.add({ operationId: crypto.randomUUID(), url: item.link });
+      if (!result.ok) {
+        setError(result.error?.fields?.map((field) => field.message).join("; ") || result.error?.message || "The site could not be added.");
+        return;
+      }
+      setPadAdded((current) => new Set(current).add(key));
+      setNotice("Added to your pad. The summary is written in the background and appears in the note when it is ready.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The site could not be added.");
+    } finally {
+      setPadBusy(null);
+    }
+  }
+
+  const padStateOf = (item: FeedItemDto) => {
+    const key = `${item.feedId}|${item.externalId}`;
+    return padAdded.has(key) ? "added" : padBusy === key ? "busy" : "idle";
+  };
 
   async function refreshNow() {
     const result = await act(() => api.refresh({ feedId: null, onlyDue: false }));
@@ -242,7 +295,13 @@ export function Feeds({
             {items.length} article{items.length === 1 ? "" : "s"}, best match first.
           </p>
           {items.map((item) => (
-            <Article key={`${item.feedId}|${item.externalId}`} item={item} onOpen={openExternal} />
+            <Article
+              key={`${item.feedId}|${item.externalId}`}
+              item={item}
+              onOpen={openExternal}
+              onAddToPad={(row) => void addToPad(row)}
+              padState={padStateOf(item)}
+            />
           ))}
           {items.length >= limit && (
             <Button type="button" variant="outline" onClick={() => setLimit((current) => current + pageSize)}>
@@ -256,7 +315,13 @@ export function Feeds({
             <section key={day.key} aria-label={day.heading} className="grid gap-3">
               <h3 className="text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">{day.heading}</h3>
               {day.rows.map((item) => (
-                <Article key={`${item.feedId}|${item.externalId}`} item={item} onOpen={openExternal} />
+                <Article
+                  key={`${item.feedId}|${item.externalId}`}
+                  item={item}
+                  onOpen={openExternal}
+                  onAddToPad={(row) => void addToPad(row)}
+                  padState={padStateOf(item)}
+                />
               ))}
             </section>
           ))}

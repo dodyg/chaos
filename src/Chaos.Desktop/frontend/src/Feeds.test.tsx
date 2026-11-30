@@ -322,3 +322,39 @@ test("how long articles are kept is set on the manage page", async () => {
   assert.deepEqual(saved.at(-1), { refreshMinutes: 10, maxItemsPerFeed: 100, expireDays: 30 });
   cleanup();
 });
+
+test("an article's link can be added to the pad as a new site", async () => {
+  const added: { url: string }[] = [];
+  const siteApi = {
+    add: async (request: { operationId: string; url: string }) => {
+      added.push({ url: request.url });
+      return { ok: true as const, item: null, error: null };
+    },
+  } as unknown as NonNullable<React.ComponentProps<typeof Feeds>["siteApi"]>;
+  const user = userEvent.setup();
+  render(<Feeds api={fakeApi([item()])} siteApi={siteApi} openExternal={() => {}} pollMs={0} />);
+
+  const article = await screen.findByRole("article", { name: "Episode one" });
+  await user.click(within(article).getByRole("button", { name: "Add to your pad as a new site" }));
+
+  assert.deepEqual(added, [{ url: "https://example.com/1" }]);
+  const done = await within(article).findByRole("button", { name: "Added to your pad" });
+  assert.equal((done as HTMLButtonElement).disabled, true, "one click adds the note once");
+  assert.ok(await screen.findByText(/Added to your pad\./));
+  cleanup();
+});
+
+test("a failed add to the pad shows the reason and can be tried again", async () => {
+  const siteApi = {
+    add: async () => ({ ok: false as const, item: null, error: { message: "The pad is full." } }),
+  } as unknown as NonNullable<React.ComponentProps<typeof Feeds>["siteApi"]>;
+  const user = userEvent.setup();
+  render(<Feeds api={fakeApi([item()])} siteApi={siteApi} openExternal={() => {}} pollMs={0} />);
+
+  const article = await screen.findByRole("article", { name: "Episode one" });
+  await user.click(within(article).getByRole("button", { name: "Add to your pad as a new site" }));
+
+  assert.ok(await screen.findByText("The pad is full."));
+  assert.equal((within(article).getByRole("button", { name: "Add to your pad as a new site" }) as HTMLButtonElement).disabled, false);
+  cleanup();
+});

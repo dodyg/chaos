@@ -1099,6 +1099,7 @@ function calendarsHandlers(): Record<string, Handler> {
       }
       return ok({ removed });
     },
+    "site.add": () => ok({ item: null }),
     "feeds.refresh": () => ok({ newItems: 0, failed: 0 }),
     "feeds.setSettings": (r: { refreshMinutes: number; maxItemsPerFeed: number; expireDays: number }) => {
       Object.assign(previewFeedSettings, r);
