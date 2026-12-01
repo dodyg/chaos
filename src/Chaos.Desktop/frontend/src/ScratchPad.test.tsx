@@ -322,3 +322,28 @@ test("New site sends the address to the local summarizer, opens the summary note
   assert.equal(screen.queryByLabelText("Web address"), null, "the form closes once the site is added");
   cleanup();
 });
+
+test("browse and export lists notes by month, filters them by type and goes back to the pad", async () => {
+  const notes = [
+    { ...note("a", "Buy milk"), createdAtUtc: "2026-10-15T12:00:00Z" },
+    { ...note("b", "# Relate\n\nhttps://relatedb.ai/\n\nWorth reading."), createdAtUtc: "2026-11-10T12:00:00Z" },
+    { ...note("c", "Call Sam"), createdAtUtc: "2026-11-12T12:00:00Z" },
+  ];
+  const { api } = padApi(notes);
+  const user = userEvent.setup({ document: dom.window.document });
+  renderPad(api, new DraftRegistry());
+  await user.click(await screen.findByRole("button", { name: /Browse and export/ }));
+  await screen.findByRole("heading", { name: "Browse and export" });
+  await waitFor(() => assert.ok(screen.getByText("3 entries")));
+  assert.equal(screen.getAllByRole("heading", { level: 3 }).length, 2, "one heading per month");
+
+  await user.selectOptions(screen.getByLabelText("Type"), "site");
+  await waitFor(() => assert.ok(screen.getByText("1 entry")));
+  assert.ok(screen.getByRole("button", { name: "Relate" }));
+  assert.equal(screen.queryByRole("button", { name: "Buy milk" }), null);
+
+  await user.click(screen.getByRole("button", { name: /Back to the pad/ }));
+  await screen.findByRole("heading", { name: "Personal pad" });
+  assert.equal(screen.queryByLabelText("Type"), null, "the pad itself carries no filters");
+  cleanup();
+});
