@@ -2316,7 +2316,7 @@ export function App({
           <div
             className="min-w-0"
             style={
-              view === "myday" && dayBackground.background.kind !== "default"
+              (view === "myday" || view === "feeds") && dayBackground.background.kind !== "default"
                 ? {
                     backgroundColor: dayBackground.background.kind === "color" ? dayBackground.background.value : undefined,
                     backgroundImage: backgroundImage(dayBackground.background)
@@ -2349,7 +2349,9 @@ export function App({
                     ? "max-w-7xl px-[clamp(1rem,3vw,2rem)] pt-6 pb-10"
                     : "max-w-4xl px-[clamp(1rem,4vw,3rem)] pt-8 pb-16 has-[[data-board-wide]]:max-w-none",
                 "outline-none",
-                view === "myday" && dayBackground.background.kind !== "default" && "min-h-[calc(100vh-40px)] bg-background/90",
+                (view === "myday" || view === "feeds") &&
+                  dayBackground.background.kind !== "default" &&
+                  "min-h-[calc(100vh-40px)] bg-background/90",
               )}
             >
               {error && (
@@ -2521,6 +2523,8 @@ export function App({
                 />
               ) : view === "feeds" ? (
                 <Feeds
+                  background={dayBackground.background}
+                  onBackgroundChange={dayBackground.save}
                   openExternal={(url) =>
                     void markdownApi.openExternal({ url }).then((result) => {
                       if (!result.ok) setError(result.error?.message ?? "Could not open that link.");
