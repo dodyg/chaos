@@ -1,10 +1,11 @@
 import React from "react";
 import { padRpc, type PadItemResponse, type TagResponse } from "#neoastra";
-import { ArrowLeft, Download, X } from "lucide-react";
+import { ArrowLeft, Copy, Download, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Banner, EmptyState, PageHeader } from "@/components/common";
 import { padExcerpt } from "./ScratchPad";
+import { saveMarkdownFile } from "./saveFile";
 import {
   exportFileName,
   exportPadMarkdown,
@@ -69,8 +70,8 @@ export function PadBrowser({ api = padRpc, tags, revision, currentText, onBack, 
   const tagPath = (id: string) => tags.find((tag) => tag.id === id)?.path;
   const filtered = filter.month !== "" || filter.type !== "" || filter.tagId !== "";
 
-  function exportMarkdown() {
-    const text = exportPadMarkdown({
+  function markdownOfList() {
+    return exportPadMarkdown({
       items: shown,
       textOf: (item) => currentText?.(item as PadItemResponse) ?? item.markdown,
       tagPath,
@@ -78,13 +79,23 @@ export function PadBrowser({ api = padRpc, tags, revision, currentText, onBack, 
       archived,
       exportedOn: new Date().toISOString().slice(0, 10),
     });
-    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = exportFileName(filter, archived);
-    link.click();
-    URL.revokeObjectURL(url);
-    setNotice(`Exported ${shown.length} ${shown.length === 1 ? "entry" : "entries"} to ${link.download}.`);
+  }
+
+  const count = `${shown.length} ${shown.length === 1 ? "entry" : "entries"}`;
+
+  async function copyMarkdown() {
+    try {
+      await navigator.clipboard.writeText(markdownOfList());
+      setNotice(`Copied ${count} as Markdown.`);
+    } catch {
+      onError("Could not copy to the clipboard. Use Export to Markdown to save a file instead.");
+    }
+  }
+
+  async function exportMarkdown() {
+    const outcome = await saveMarkdownFile(exportFileName(filter, archived), markdownOfList());
+    if (outcome.kind === "saved") setNotice(`Saved ${count} to ${outcome.name}.`);
+    else if (outcome.kind === "downloaded") setNotice(`Exported ${count} to ${outcome.name} in your downloads folder.`);
   }
 
   // Newest first, with a heading where the month changes.
@@ -167,7 +178,21 @@ export function PadBrowser({ api = padRpc, tags, revision, currentText, onBack, 
         <span className="ml-auto text-xs text-muted-foreground" role="status">
           {shown.length} {shown.length === 1 ? "entry" : "entries"}
         </span>
-        <Button type="button" disabled={shown.length === 0} onClick={exportMarkdown} title="Save the listed entries as a Markdown file">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={shown.length === 0}
+          onClick={() => void copyMarkdown()}
+          title="Copy the listed entries to the clipboard as Markdown"
+        >
+          <Copy /> Copy as Markdown
+        </Button>
+        <Button
+          type="button"
+          disabled={shown.length === 0}
+          onClick={() => void exportMarkdown()}
+          title="Choose where to save the listed entries as a Markdown file"
+        >
           <Download /> Export to Markdown
         </Button>
       </div>

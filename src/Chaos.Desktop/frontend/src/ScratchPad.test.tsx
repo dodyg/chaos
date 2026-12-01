@@ -342,6 +342,17 @@ test("browse and export lists notes by month, filters them by type and goes back
   assert.ok(screen.getByRole("button", { name: "Relate" }));
   assert.equal(screen.queryByRole("button", { name: "Buy milk" }), null);
 
+  let copied = "";
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    value: { writeText: async (text: string) => void (copied = text) },
+    configurable: true,
+  });
+  await user.click(screen.getByRole("button", { name: /Copy as Markdown/ }));
+  await screen.findByText(/Copied 1 entry as Markdown/);
+  assert.ok(copied.startsWith("# Personal pad\n"));
+  assert.match(copied, /# Relate/);
+  assert.ok(!copied.includes("Buy milk"), "only the listed entries are copied");
+
   await user.click(screen.getByRole("button", { name: /Back to the pad/ }));
   await screen.findByRole("heading", { name: "Personal pad" });
   assert.equal(screen.queryByLabelText("Type"), null, "the pad itself carries no filters");
