@@ -352,6 +352,67 @@ const padNotes: PadItemResponse[] = [
 ];
 
 const ok = <T extends object>(value: T) => ({ ok: true, error: null, ...value });
+
+const previewFeedSettings = { refreshMinutes: 10, maxItemsPerFeed: 500, expireDays: 0 };
+const previewFeeds = [
+  {
+    id: "feed-1",
+    url: "https://example.com/podcast.xml",
+    title: "Example Cast",
+    siteUrl: null as string | null,
+    lastAttemptUtc: null as string | null,
+    lastSuccessUtc: null as string | null,
+    lastError: null as string | null,
+  },
+  {
+    id: "feed-2",
+    url: "https://blog.example.org/atom.xml",
+    title: "An Atom Blog",
+    siteUrl: null as string | null,
+    lastAttemptUtc: null as string | null,
+    lastSuccessUtc: null as string | null,
+    lastError: null as string | null,
+  },
+];
+for (let index = 3; index <= 90; index++) {
+  previewFeeds.push({
+    id: `feed-${index}`,
+    url: `https://site${index}.example/feed.xml`,
+    title: `Sample blog ${index}`,
+    siteUrl: `https://site${index}.example/` as string | null,
+    lastAttemptUtc: new Date().toISOString() as string | null,
+    lastSuccessUtc: (index % 9 === 0 ? null : new Date().toISOString()) as string | null,
+    lastError: (index % 9 === 0 ? "The feed was not found at that address." : null) as string | null,
+  });
+}
+const previewFeedItems = [
+  {
+    feedId: "feed-1",
+    externalId: "ep-12",
+    feedTitle: "Example Cast",
+    title: "Episode 12: Rivers of news",
+    link: "https://example.com/ep12",
+    author: "Ada",
+    publishedUtc: new Date().toISOString(),
+    html: "<p>We talk about reading the web in one long stream.</p>",
+    imageUrl: "https://picsum.photos/seed/cast/800/400",
+    enclosureUrl: "https://example.com/ep12.mp3",
+    enclosureType: "audio/mpeg",
+  },
+  {
+    feedId: "feed-2",
+    externalId: "post-1",
+    feedTitle: "An Atom Blog",
+    title: "Hello, feeds",
+    link: "https://blog.example.org/hello",
+    author: null,
+    publishedUtc: new Date(Date.now() - 86400000).toISOString(),
+    html: '<p>A post with a picture in its body.</p><p><img src="https://picsum.photos/seed/body/800/300" alt="A random picture"></p><p><a href="https://blog.example.org/more">Read more</a></p>',
+    imageUrl: null as string | null,
+    enclosureUrl: null as string | null,
+    enclosureType: null as string | null,
+  },
+];
 const fail = (message: string) => ({ ok: false, error: { kind: "Validation", message, fields: [], correlationId: "preview" } });
 const isFinished = (t: TaskResponse) => t.status === "Done" || t.status === "Cancelled";
 const containerName = (id: string) => containers.find((c) => c.id === id)?.name ?? "Inbox";
@@ -996,6 +1057,80 @@ function calendarsHandlers(): Record<string, Handler> {
       if (index >= 0) calendarSources.splice(index, 1);
       return ok({});
     },
+    "feeds.list": () =>
+      ok({
+        feeds: previewFeeds,
+        settings: previewFeedSettings,
+      }),
+    "feeds.items": (r: { query: string | null; limit: number }) => {
+      const words = (r.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = previewFeedItems.filter((i) => {
+        const text = `${i.title} ${i.feedTitle} ${i.html ?? ""}`.toLowerCase();
+        return words.every((w) => text.includes(w));
+      });
+      return ok({ items: matches.slice(0, r.limit) });
+    },
+    "feeds.subscribe": (r: { url: string }) => {
+      const feed = {
+        id: `feed-${previewFeeds.length + 1}`,
+        url: r.url,
+        title: new URL(r.url.includes("://") ? r.url : `https://${r.url}`).host,
+        siteUrl: null,
+        lastAttemptUtc: now(),
+        lastSuccessUtc: now(),
+        lastError: null,
+      };
+      previewFeeds.push(feed);
+      return ok({ feed, refreshError: null });
+    },
+    "feeds.unsubscribe": (r: { feedId: string }) => {
+      const index = previewFeeds.findIndex((f) => f.id === r.feedId);
+      if (index >= 0) previewFeeds.splice(index, 1);
+      return ok({});
+    },
+    "feeds.unsubscribeMany": (r: { feedIds: string[] }) => {
+      let removed = 0;
+      for (const id of r.feedIds) {
+        const index = previewFeeds.findIndex((f) => f.id === id);
+        if (index >= 0) {
+          previewFeeds.splice(index, 1);
+          removed++;
+        }
+      }
+      return ok({ removed });
+    },
+    "site.add": () => ok({ item: null }),
+    "feeds.refresh": () => ok({ newItems: 0, failed: 0 }),
+    "feeds.setSettings": (r: { refreshMinutes: number; maxItemsPerFeed: number; expireDays: number }) => {
+      Object.assign(previewFeedSettings, r);
+      return ok({});
+    },
+    "feeds.previewOpml": () =>
+      ok({
+        feeds: [
+          {
+            title: "Daring Fireball",
+            feedUrl: "https://daringfireball.net/feeds/main",
+            siteUrl: null,
+            category: "Tech",
+            alreadySubscribed: false,
+          },
+          {
+            title: "Example Cast",
+            feedUrl: "https://example.com/podcast.xml",
+            siteUrl: null,
+            category: "Podcasts",
+            alreadySubscribed: true,
+          },
+          { title: "Hacker News", feedUrl: "https://news.ycombinator.com/rss", siteUrl: null, category: "Tech", alreadySubscribed: false },
+        ],
+      }),
+    "feeds.importOpml": (r: { feeds: { feedUrl: string; title: string | null }[] }) => ({
+      ...ok({}),
+      added: r.feeds.length,
+      skipped: 0,
+      invalid: 0,
+    }),
     "calendars.activity": () => ok({ google: false, feed: false }),
     "calendars.refresh": () => {
       for (const s of calendarSources) {

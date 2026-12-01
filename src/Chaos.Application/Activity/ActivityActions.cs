@@ -11,6 +11,7 @@ public static class ActivityActions
     public const string Seed = "storage.seed";
     public const string ReminderTick = "reminders.tick";
     public const string CalendarRefresh = "calendar.refresh";
+    public const string FeedRefresh = "feeds.refresh.tick";
     public const string BackupCheck = "backup.check";
     public const string GitHubSync = "github.sync";
     /// <summary>One time block pass (the 5-minute timer, a task change or the Sync now button): outbound then inbound.</summary>
@@ -64,6 +65,15 @@ public static class ActivityActions
         "calendars.remove",
         "calendars.taskLinks",
         "calendars.update",
+        "feeds.list",
+        "feeds.items",
+        "feeds.subscribe",
+        "feeds.unsubscribe",
+        "feeds.unsubscribeMany",
+        "feeds.refresh",
+        "feeds.setSettings",
+        "feeds.previewOpml",
+        "feeds.importOpml",
         "capture.create",
         "capture.preview",
         "collaboration.list",
@@ -428,7 +438,7 @@ public static class ActivityActions
 
     private static readonly HashSet<string> Known = new(StringComparer.Ordinal)
     {
-        Unscoped, Seed, ReminderTick, CalendarRefresh, BackupCheck, GitHubSync, TimeBlockSync, TimeBlockApply, RemoteApply, ActivityPrune,
+        Unscoped, Seed, ReminderTick, CalendarRefresh, FeedRefresh, BackupCheck, GitHubSync, TimeBlockSync, TimeBlockApply, RemoteApply, ActivityPrune,
         AgentClaim, AgentRelease, AgentHeartbeat, AgentCreateTask, AgentUpdateTask, AgentAddUpdate, AgentAskForHelp, AgentHandBack, AgentProposeTasks, AgentWritePage, ClaimsExpire,
     };
 

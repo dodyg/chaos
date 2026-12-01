@@ -48,6 +48,7 @@ public sealed class SqliteDataSession(SqliteConnection connection, Chaos.Infrast
     private ITimeBlockStore? _timeBlocks;
     private IAttachmentStore? _attachments;
     private IAgentStore? _agents;
+    private IFeedStore? _feeds;
 
     /// <summary>The open connection (inside the caller's transaction for writes), for storage-level work such as purge.</summary>
     public SqliteConnection Connection => connection;
@@ -87,6 +88,7 @@ public sealed class SqliteDataSession(SqliteConnection connection, Chaos.Infrast
     public ITimeBlockStore TimeBlocks => _timeBlocks ??= new SqliteTimeBlockStore(connection, notes);
     public IAttachmentStore Attachments => _attachments ??= new SqliteAttachmentStore(connection);
     public IAgentStore Agents => _agents ??= new SqliteAgentStore(connection);
+    public IFeedStore Feeds => _feeds ??= new SqliteFeedStore(connection, notes);
 
     /// <summary>Device-only writers note their changes here; the store reads the notes inside the same transaction.</summary>
     public Chaos.Application.Activity.IActivityRecorder Activity => notes;

@@ -43,6 +43,7 @@ public interface IDataSession
     ITimeBlockStore TimeBlocks { get; }
     IAttachmentStore Attachments { get; }
     IAgentStore Agents { get; }
+    IFeedStore Feeds { get; }
     /// <summary>Device-only writers note their changes here (PLAN2 §6.4 rule 3).</summary>
     Chaos.Application.Activity.IActivityRecorder Activity { get; }
 }

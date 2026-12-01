@@ -43,6 +43,6 @@
   "assets": {
     "origin": "app://neoastra",
     "cacheHashedAssets": true,
-    "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src blob:; object-src blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+    "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; frame-src blob:; object-src blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
   }
 }

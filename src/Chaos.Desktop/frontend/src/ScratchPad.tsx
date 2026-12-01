@@ -23,6 +23,7 @@ import {
   Copy,
   FileText,
   Globe,
+  ListFilter,
   ListPlus,
   NotebookPen,
   PenLine,
@@ -36,7 +37,6 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Banner, DeletedItems, EmptyState, PageHeader } from "@/components/common";
 import { MarkdownEditor, type LinkCandidate } from "./MarkdownEditor";
 import { MarkdownPreview, type MarkdownLinks } from "./markdown";
@@ -49,6 +49,7 @@ import { voiceTitle } from "./voice";
 import type { Region } from "./drawing";
 import { DraftRegistry, type DraftSaver, type DraftSnapshot } from "./padAutosave";
 import type { PageRequest } from "./Pages";
+import { PadBrowser } from "./PadBrowser";
 
 export type PadApi = typeof padRpc;
 
@@ -216,7 +217,8 @@ export function ScratchPad({
   onOpenPage,
 }: Props) {
   const [archived, setArchived] = React.useState(false);
-  const [tagFilter, setTagFilter] = React.useState("");
+  /** The pad itself, or the page that browses and exports it. */
+  const [page, setPage] = React.useState<"pad" | "browse">("pad");
   const [items, setItems] = React.useState<PadItemResponse[]>([]);
   const [deleted, setDeleted] = React.useState<PadItemResponse[]>([]);
   const [loaded, setLoaded] = React.useState(false);
@@ -277,11 +279,11 @@ export function ScratchPad({
         .catch(() => undefined);
     }, 4000);
     return () => clearInterval(timer);
-  }, [pendingSite, archived, tagFilter]);
+  }, [pendingSite, archived]);
 
   async function load() {
     const [list, removed, status] = await Promise.all([
-      api.list({ archived, tagId: tagFilter || null }),
+      api.list({ archived, tagId: null }),
       api.listDeleted({ archived: false, tagId: null }),
       api.reviewStatus({}),
     ]);
@@ -307,7 +309,7 @@ export function ScratchPad({
   loadRef.current = load;
   React.useEffect(() => {
     void loadRef.current().catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
-  }, [archived, tagFilter, revision]);
+  }, [archived, revision]);
 
   function applyFocus(request: PadFocus) {
     setOpenId(request.itemId);
@@ -350,7 +352,6 @@ export function ScratchPad({
         return;
       }
       pendingFocus.current = focus;
-      setTagFilter("");
       if (item.archived !== archived) setArchived(item.archived);
       else await load();
     })().catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
@@ -392,7 +393,6 @@ export function ScratchPad({
   function createNote() {
     if (saver) void saver.flush();
     setArchived(false);
-    setTagFilter("");
     setOpenId(null);
     setMakeTask(null);
     setMissingQuote(null);
@@ -412,7 +412,6 @@ export function ScratchPad({
     setMissingQuote(null);
     setHighlight(null);
     setArchived(false);
-    setTagFilter("");
     await run(
       () => api.createDrawing({ operationId: operationId(), width: 1600, height: 1200 }),
       "Could not add the drawing.",
@@ -435,7 +434,6 @@ export function ScratchPad({
     setMissingQuote(null);
     setHighlight(null);
     setArchived(false);
-    setTagFilter("");
     const created = await api.create({ operationId: operationId(), markdown: "" });
     const note = created.ok ? created.items[0] : undefined;
     if (!note)
@@ -484,7 +482,6 @@ export function ScratchPad({
       setMissingQuote(null);
       setHighlight(null);
       setArchived(false);
-      setTagFilter("");
       setSiteUrl(null);
       await load();
       setNotice("Site added. The summary is being written in the background and appears in the note when it is ready.");
@@ -1048,6 +1045,24 @@ export function ScratchPad({
   }
 
   const ordered = items;
+  if (page === "browse") {
+    return (
+      <PadBrowser
+        api={api}
+        tags={tags}
+        revision={revision}
+        currentText={(item) => registry.get(item.id)?.snapshot.text}
+        onBack={() => setPage("pad")}
+        onOpenNote={(item) => {
+          setPage("pad");
+          pendingFocus.current = { key: Date.now(), itemId: item.id };
+          if (item.archived !== archived) setArchived(item.archived);
+          else void load().catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+        }}
+        onError={onError}
+      />
+    );
+  }
   const showReview = !archived && review?.due && review.suggestions.length > 0;
   return (
     <div className="grid gap-5">
@@ -1061,17 +1076,16 @@ export function ScratchPad({
         }
         actions={
           <>
-            <label className="sr-only" htmlFor="pad-tag-filter">
-              Filter notes by tag
-            </label>
-            <NativeSelect id="pad-tag-filter" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
-              <NativeSelectOption value="">All tags</NativeSelectOption>
-              {tags.map((tag) => (
-                <NativeSelectOption key={tag.id} value={tag.id}>
-                  #{tag.path}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={() => setPage("browse")}
+              aria-label="Browse and export"
+              title="Browse and export: list notes by month and type, and save them as Markdown"
+            >
+              <ListFilter />
+            </Button>
             <Button
               type="button"
               variant={archived ? "secondary" : "outline"}
@@ -1292,7 +1306,7 @@ export function ScratchPad({
         ))}
 
       {loaded && ordered.length === 0 && !newNote && (
-        <EmptyState title={archived ? "No archived notes." : tagFilter ? "No notes with this tag." : "The pad is empty."}>
+        <EmptyState title={archived ? "No archived notes." : "The pad is empty."}>
           {archived ? "Notes you archive appear here." : "Choose New note and start typing. Nothing needs a title."}
         </EmptyState>
       )}

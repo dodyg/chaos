@@ -381,6 +381,7 @@ public sealed class TransferTests
             public ITimeBlockStore TimeBlocks => inner.TimeBlocks;
             public IAttachmentStore Attachments => inner.Attachments;
             public IAgentStore Agents => inner.Agents;
+            public IFeedStore Feeds => inner.Feeds;
             public Chaos.Application.Activity.IActivityRecorder Activity => inner.Activity;
         }
 
