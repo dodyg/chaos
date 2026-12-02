@@ -213,6 +213,49 @@ public sealed class MyDayTests
     }
 
     [Test]
+    public async Task Sections_GroupTasksOfOneDay_WithoutTouchingTheTasks_AndTravelWithCarryOver()
+    {
+        using var host = await Host.StartAsync();
+        var first = await host.TaskAsync("First");
+        var second = await host.TaskAsync("Second");
+        await host.Days.AddAsync(new(Op(), Today, first.Id));
+        await host.Days.AddAsync(new(Op(), Today, second.Id));
+
+        var set = await host.Days.SetSectionsAsync(new(Op(), Today, [new("m", " Morning "), new("a", "Afternoon")]));
+        await Assert.That(set.Summary.Sections!.Select(section => section.Name)).IsEquivalentTo(["Morning", "Afternoon"]);
+        var assigned = await host.Days.AssignSectionAsync(new(Op(), Today, first.Id, "m"));
+        await Assert.That(assigned.Summary.SectionOf![first.Id]).IsEqualTo("m");
+        await Assert.That(assigned.Summary.SectionOf!.ContainsKey(second.Id)).IsFalse();
+        await Assert.That((await host.Days.AssignSectionAsync(new(Op(), Today, first.Id, "m"))).Changed).IsEqualTo(0);
+        await Assert.That(host.Scalar("SELECT Version FROM Tasks WHERE Id = '" + first.Id + "';")).IsEqualTo(first.Version);
+
+        await Assert.ThrowsAsync<AppException>(async () => await host.Days.AssignSectionAsync(new(Op(), Today, first.Id, "missing")));
+        await Assert.ThrowsAsync<AppException>(async () => await host.Days.SetSectionsAsync(new(Op(), Today, [new("x", "A"), new("x", "B")])));
+        await Assert.ThrowsAsync<AppException>(async () => await host.Days.SetSectionsAsync(new(Op(), Today, [new("x", "  ")])));
+
+        await host.Days.CarryOverAsync(new(Op(), Today, null));
+        var tomorrow = await host.Days.OpenAsync(Today.AddDays(1));
+        await Assert.That(tomorrow.Sections!.Select(section => section.Id)).IsEquivalentTo(["m", "a"]);
+        await Assert.That(tomorrow.SectionOf![first.Id]).IsEqualTo("m");
+        await Assert.That(tomorrow.SectionOf!.ContainsKey(second.Id)).IsFalse();
+
+        // Removing a section sends its tasks back to no section, and only on that day.
+        var removed = await host.Days.SetSectionsAsync(new(Op(), Today, [new("a", "Afternoon")]));
+        await Assert.That(removed.Summary.SectionOf!.Count).IsEqualTo(0);
+        await Assert.That((await host.Days.OpenAsync(Today.AddDays(1))).SectionOf![first.Id]).IsEqualTo("m");
+    }
+
+    [Test]
+    public async Task NewDay_StartsWithTheSectionNamesOfTheLatestRecentDay()
+    {
+        using var host = await Host.StartAsync();
+        await host.Days.SetSectionsAsync(new(Op(), Today, [new("m", "Morning")]));
+        var later = await host.Days.OpenAsync(Today.AddDays(3));
+        await Assert.That(later.Sections!.Select(section => section.Name)).IsEquivalentTo(["Morning"]);
+        await Assert.That(later.SectionOf!.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Move_ReordersOpenItems_AndTheViewFollowsManualOrder()
     {
         using var host = await Host.StartAsync();

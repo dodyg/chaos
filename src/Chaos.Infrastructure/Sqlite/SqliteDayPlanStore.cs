@@ -21,8 +21,8 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO DayPlans (Id, ProfileId, LocalDate, SeededWeekPlanId, SeededWeekRevision, InitializedAtUtc, Version, CreatedAtUtc, UpdatedAtUtc)
-            VALUES ($id, $profile, $date, $weekPlan, $weekRevision, $initialized, $version, $created, $updated)
+            INSERT INTO DayPlans (Id, ProfileId, LocalDate, SeededWeekPlanId, SeededWeekRevision, SectionsJson, InitializedAtUtc, Version, CreatedAtUtc, UpdatedAtUtc)
+            VALUES ($id, $profile, $date, $weekPlan, $weekRevision, $sections, $initialized, $version, $created, $updated)
             ON CONFLICT (ProfileId, LocalDate) DO NOTHING;
             """;
         command.Parameters.AddWithValue("$id", plan.Id);
@@ -30,6 +30,7 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
         command.Parameters.AddWithValue("$date", StorageFormats.Date(plan.LocalDate));
         command.Parameters.AddWithValue("$weekPlan", (object?)plan.SeededWeekPlanId ?? DBNull.Value);
         command.Parameters.AddWithValue("$weekRevision", (object?)plan.SeededWeekRevision ?? DBNull.Value);
+        command.Parameters.AddWithValue("$sections", (object?)plan.SectionsJson ?? DBNull.Value);
         command.Parameters.AddWithValue("$initialized", StorageFormats.Instant(plan.InitializedAtUtc));
         command.Parameters.AddWithValue("$version", plan.Version);
         command.Parameters.AddWithValue("$created", StorageFormats.Instant(plan.CreatedAtUtc));
@@ -60,8 +61,8 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO DayPlanItems (Id, DayPlanId, Kind, TaskId, Position, Origin, AddedAtUtc, RemovedAtUtc, Version, CreatedAtUtc, UpdatedAtUtc)
-            VALUES ($id, $plan, 0, $task, $position, $origin, $added, $removed, $version, $created, $updated);
+            INSERT INTO DayPlanItems (Id, DayPlanId, Kind, TaskId, Position, Origin, AddedAtUtc, RemovedAtUtc, SectionId, Version, CreatedAtUtc, UpdatedAtUtc)
+            VALUES ($id, $plan, 0, $task, $position, $origin, $added, $removed, $section, $version, $created, $updated);
             """;
         BindItem(command, item);
         await command.ExecuteNonQueryAsync(ct);
@@ -71,7 +72,7 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            UPDATE DayPlanItems SET Position = $position, Origin = $origin, AddedAtUtc = $added, RemovedAtUtc = $removed,
+            UPDATE DayPlanItems SET Position = $position, Origin = $origin, AddedAtUtc = $added, RemovedAtUtc = $removed, SectionId = $section,
                 Version = $version, UpdatedAtUtc = $updated
             WHERE Id = $id AND Version = $expected;
             """;
@@ -90,6 +91,21 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
         command.Parameters.AddWithValue("$id", plan.Id);
         command.Parameters.AddWithValue("$weekPlan", (object?)plan.SeededWeekPlanId ?? DBNull.Value);
         command.Parameters.AddWithValue("$weekRevision", (object?)plan.SeededWeekRevision ?? DBNull.Value);
+        command.Parameters.AddWithValue("$version", plan.Version);
+        command.Parameters.AddWithValue("$updated", StorageFormats.Instant(plan.UpdatedAtUtc));
+        command.Parameters.AddWithValue("$expected", expectedVersion);
+        return await command.ExecuteNonQueryAsync(ct) == 1 ? plan : null;
+    }
+
+    public async Task<DayPlanRecord?> UpdateSectionsAsync(DayPlanRecord plan, long expectedVersion, CancellationToken ct)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE DayPlans SET SectionsJson = $sections, Version = $version, UpdatedAtUtc = $updated
+            WHERE Id = $id AND Version = $expected;
+            """;
+        command.Parameters.AddWithValue("$id", plan.Id);
+        command.Parameters.AddWithValue("$sections", (object?)plan.SectionsJson ?? DBNull.Value);
         command.Parameters.AddWithValue("$version", plan.Version);
         command.Parameters.AddWithValue("$updated", StorageFormats.Instant(plan.UpdatedAtUtc));
         command.Parameters.AddWithValue("$expected", expectedVersion);
@@ -152,6 +168,7 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
                 Origin = (DayPlanItemOrigin)reader.L("Origin"),
                 AddedAtUtc = reader.I("AddedAtUtc"),
                 RemovedAtUtc = reader.In("RemovedAtUtc"),
+                SectionId = reader.Sn("SectionId"),
                 Version = reader.L("Version"),
                 CreatedAtUtc = reader.I("CreatedAtUtc"),
                 UpdatedAtUtc = reader.I("UpdatedAtUtc"),
@@ -168,6 +185,7 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
         LocalDate = reader.Dn("LocalDate") ?? throw new InvalidOperationException("A day plan has no date."),
         SeededWeekPlanId = reader.Sn("SeededWeekPlanId"),
         SeededWeekRevision = reader.Ln("SeededWeekRevision"),
+        SectionsJson = reader.Sn("SectionsJson"),
         InitializedAtUtc = reader.I("InitializedAtUtc"),
         Version = reader.L("Version"),
         CreatedAtUtc = reader.I("CreatedAtUtc"),
@@ -183,6 +201,7 @@ public sealed class SqliteDayPlanStore(SqliteConnection connection) : IDayPlanSt
         command.Parameters.AddWithValue("$origin", (int)item.Origin);
         command.Parameters.AddWithValue("$added", StorageFormats.Instant(item.AddedAtUtc));
         command.Parameters.AddWithValue("$removed", item.RemovedAtUtc is { } removed ? StorageFormats.Instant(removed) : DBNull.Value);
+        command.Parameters.AddWithValue("$section", (object?)item.SectionId ?? DBNull.Value);
         command.Parameters.AddWithValue("$version", item.Version);
         command.Parameters.AddWithValue("$created", StorageFormats.Instant(item.CreatedAtUtc));
         command.Parameters.AddWithValue("$updated", StorageFormats.Instant(item.UpdatedAtUtc));

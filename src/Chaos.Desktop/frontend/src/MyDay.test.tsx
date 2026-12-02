@@ -29,6 +29,7 @@ const { render, screen, waitFor, cleanup, fireEvent, within } = await import("@t
 const userEvent = (await import("@testing-library/user-event")).default;
 const { MyDay, addDays, nextCheckDelay, laneToDayIndex, dayMarkdown } = await import("./MyDay");
 const { TaskStaleness } = await import("./TaskStaleness");
+const { taskDragType } = await import("./tags");
 
 function task(id: string, title: string, patch: Partial<TaskResponse> = {}): TaskResponse {
   return {
@@ -88,12 +89,21 @@ const summary = (date: string, today: string, open = 0): DaySummaryResponse => (
   freeMinutes: 480,
   meetingsDontFit: false,
   meetings: [],
+  sections: [],
+  taskSections: [],
 });
 
 /** A fake day service: one chosen task per date in `days`, suggestions for today, and a log of changes. */
 function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: TaskResponse[] = [], reason = "Overdue") {
   const calls: { method: string; request: unknown }[] = [];
   const queries: TaskQueryRequest[] = [];
+  let sections: { id: string; name: string }[] = [];
+  const assigned: Record<string, string> = {};
+  const withSections = (day: DaySummaryResponse): DaySummaryResponse => ({
+    ...day,
+    sections,
+    taskSections: Object.entries(assigned).map(([taskId, sectionId]) => ({ taskId, sectionId })),
+  });
   const change = (method: string) => async (request: { date?: string; fromDate?: string }) => {
     calls.push({ method, request });
     return { ok: true, day: summary(request.date ?? request.fromDate ?? today, today), changed: 1, replayed: false, error: null };
@@ -103,7 +113,7 @@ function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: T
     clock: async () => ({ ok: true, clock: clock(today), error: null }),
     open: async (request: { date: string | null }) => ({
       ok: true,
-      day: summary(request.date ?? today, today, (days[request.date ?? today] ?? []).length),
+      day: withSections(summary(request.date ?? today, today, (days[request.date ?? today] ?? []).length)),
       error: null,
     }),
     suggestions: async () => ({
@@ -111,6 +121,18 @@ function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: T
       suggestions: suggested.map((item) => ({ task: item, containerName: "Inbox", reason })),
       error: null,
     }),
+    sections: async (request: { date: string; sections: { id: string; name: string }[] }) => {
+      calls.push({ method: "sections", request });
+      sections = request.sections;
+      for (const [taskId, id] of Object.entries(assigned)) if (!sections.some((s) => s.id === id)) delete assigned[taskId];
+      return { ok: true, day: withSections(summary(request.date, today)), changed: 1, replayed: false, error: null };
+    },
+    assignSection: async (request: { date: string; taskId: string; sectionId: string | null }) => {
+      calls.push({ method: "assignSection", request });
+      if (request.sectionId) assigned[request.taskId] = request.sectionId;
+      else delete assigned[request.taskId];
+      return { ok: true, day: withSections(summary(request.date, today)), changed: 1, replayed: false, error: null };
+    },
     add: change("add"),
     remove: change("remove"),
     move: change("move"),
@@ -502,4 +524,47 @@ test("the Copy button puts the day's Markdown on the clipboard", async () => {
   await screen.findByRole("button", { name: /Copied/ });
   assert.match(written[0], /^# My Day: .*2026\n\n## Tasks\n\n- \[ \] Plan the meeting \(Inbox\)\n$/);
   cleanup();
+});
+
+test("tasks can be organized under sections that are saved with the day", async () => {
+  const { api, query, calls } = fakes("2026-11-10", { "2026-11-10": [task("a", "First"), task("b", "Second")] });
+  const user = userEvent.setup({ document: dom.window.document });
+  render(
+    <MyDay
+      clock={clock("2026-11-10")}
+      revision={0}
+      selectedTaskId={null}
+      busy={false}
+      api={api}
+      queryApi={query}
+      onOpen={() => {}}
+      onChanged={() => {}}
+    />,
+    { container: dom.window.document.body },
+  );
+  await screen.findByText("Second");
+  assert.equal(screen.queryByRole("region", { name: "Morning section" }), null);
+  await user.click(screen.getByRole("button", { name: "Section" }));
+  await user.type(screen.getByRole("textbox", { name: "Section name" }), "Morning");
+  await user.click(screen.getByRole("button", { name: "Add section" }));
+  const morning = await screen.findByRole("region", { name: "Morning section" });
+  assert.ok(within(morning).getByText("Nothing here yet.", { exact: false }));
+  assert.ok(within(screen.getByRole("region", { name: "Tasks without a section" })).getByText("Second"));
+
+  const dataTransfer = { types: [taskDragType], dropEffect: "", getData: () => "b" };
+  fireEvent.dragOver(morning, { dataTransfer });
+  fireEvent.drop(morning, { dataTransfer });
+  await waitFor(() => assert.ok(within(screen.getByRole("list", { name: "Morning tasks" })).getByText("Second")));
+  assert.ok(within(screen.getByRole("list", { name: "Tasks without a section" })).getByText("First"));
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["sections", "assignSection"],
+    "only the sections are written, never the tasks",
+  );
+  const sectionId = (calls[0].request as { sections: { id: string }[] }).sections[0].id;
+  assert.deepEqual({ ...(calls[1].request as object), operationId: "" }, { operationId: "", date: "2026-11-10", taskId: "b", sectionId });
+
+  await user.click(screen.getByRole("button", { name: "Delete section Morning" }));
+  await waitFor(() => assert.equal(screen.queryByRole("region", { name: "Morning section" }), null));
+  assert.ok(screen.getByText("Second"));
 });

@@ -9,9 +9,12 @@ namespace Chaos.Desktop.Services;
 public sealed record DayClockResponse(string Today, string NextDayStartsAtUtc, string ZoneId);
 public sealed record DayClockRequest();
 public sealed record DayClockResult(bool Ok, DayClockResponse? Clock, TaskErrorResponse? Error);
+public sealed record DaySectionDto(string Id, string Name);
+public sealed record DayTaskSectionDto(string TaskId, string SectionId);
 public sealed record DaySummaryResponse(string Date, DayClockResponse Clock, bool Exists, bool Editable, int OpenCount, int FinishedCount, int RemainingMinutes, int UnknownEstimates,
     int AvailableMinutes = 0, int? WorkAllowanceMinutes = null, int WorkMinutes = 0,
-    int BusyMinutes = 0, int FreeMinutes = 0, bool MeetingsDontFit = false, IReadOnlyList<CalendarMeetingDto>? Meetings = null);
+    int BusyMinutes = 0, int FreeMinutes = 0, bool MeetingsDontFit = false, IReadOnlyList<CalendarMeetingDto>? Meetings = null,
+    IReadOnlyList<DaySectionDto>? Sections = null, IReadOnlyList<DayTaskSectionDto>? TaskSections = null);
 /// <summary>A yyyy-MM-dd local date, or null for today.</summary>
 public sealed record DayOpenRequest(string? Date);
 public sealed record DayOpenResponse(bool Ok, DaySummaryResponse? Day, TaskErrorResponse? Error);
@@ -21,6 +24,10 @@ public sealed record DaySuggestionsResponse(bool Ok, IReadOnlyList<DaySuggestion
 public sealed record DayItemRequest(string OperationId, string Date, string TaskId);
 public sealed record DayMoveRequest(string OperationId, string Date, string TaskId, int Index);
 public sealed record DayCarryOverRequest(string OperationId, string FromDate, IReadOnlyList<string>? TaskIds);
+/// <summary>The whole section list of one day, in order; sections not listed are removed.</summary>
+public sealed record DaySectionsRequest(string OperationId, string Date, IReadOnlyList<DaySectionDto> Sections);
+/// <summary>Puts a task under a section of the day; a null section takes it out of any section.</summary>
+public sealed record DayAssignSectionRequest(string OperationId, string Date, string TaskId, string? SectionId);
 public sealed record DayChangeResponse(bool Ok, DaySummaryResponse? Day, int Changed, bool Replayed, TaskErrorResponse? Error);
 
 /// <summary>My Day membership, suggestions, carry-over and the local-date clock (PLAN §10, WP8).</summary>
@@ -66,6 +73,20 @@ public sealed class MyDayRpcService(MyDayCommands days)
         return Change(() => days.MoveAsync(new(request.OperationId, Date(request.Date, "date"), request.TaskId, request.Index), ct));
     }
 
+    [NeoRpcMethod("sections")]
+    public ValueTask<DayChangeResponse> SectionsAsync(DaySectionsRequest request, CancellationToken ct)
+    {
+        using var rpcScope = ActivityScope.Rpc("myDay.sections");
+        return Change(() => days.SetSectionsAsync(new(request.OperationId, Date(request.Date, "date"), [.. (request.Sections ?? []).Select(section => new DaySection(section.Id, section.Name))]), ct));
+    }
+
+    [NeoRpcMethod("assignSection")]
+    public ValueTask<DayChangeResponse> AssignSectionAsync(DayAssignSectionRequest request, CancellationToken ct)
+    {
+        using var rpcScope = ActivityScope.Rpc("myDay.assignSection");
+        return Change(() => days.AssignSectionAsync(new(request.OperationId, Date(request.Date, "date"), request.TaskId, request.SectionId), ct));
+    }
+
     [NeoRpcMethod("carryOver")]
     public ValueTask<DayChangeResponse> CarryOverAsync(DayCarryOverRequest request, CancellationToken ct)
     {
@@ -101,7 +122,9 @@ public sealed class MyDayRpcService(MyDayCommands days)
         day.BusyMinutes,
         day.FreeMinutes,
         day.MeetingsDontFit,
-        [.. (day.Meetings ?? []).Select(CalendarRpcService.Map)]);
+        [.. (day.Meetings ?? []).Select(CalendarRpcService.Map)],
+        [.. (day.Sections ?? []).Select(section => new DaySectionDto(section.Id, section.Name))],
+        [.. (day.SectionOf ?? new Dictionary<string, string>()).Select(pair => new DayTaskSectionDto(pair.Key, pair.Value))]);
 
     private static DateOnly Date(string? value, string field) =>
         OptionalDate(value, field) ?? throw AppException.Validation(field, "Choose a date.");

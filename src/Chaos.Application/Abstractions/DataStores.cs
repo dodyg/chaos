@@ -66,6 +66,8 @@ public interface IDayPlanStore
     Task<DayPlanItemRecord?> UpdateItemAsync(DayPlanItemRecord item, long expectedVersion, CancellationToken ct);
     /// <summary>Records which confirmed week revision this day now follows (seeding and reconciliation).</summary>
     Task<DayPlanRecord?> UpdateSeedAsync(DayPlanRecord plan, long expectedVersion, CancellationToken ct);
+    /// <summary>Replaces the day's section list; null when the plan changed since <paramref name="expectedVersion"/>.</summary>
+    Task<DayPlanRecord?> UpdateSectionsAsync(DayPlanRecord plan, long expectedVersion, CancellationToken ct);
     /// <summary>Plans of one profile for dates in the inclusive range, ordered by date.</summary>
     Task<IReadOnlyList<DayPlanRecord>> ListRangeAsync(string profileId, DateOnly from, DateOnly to, CancellationToken ct);
     /// <summary>

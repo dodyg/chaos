@@ -24,6 +24,10 @@ internal static class DayPlanning
         }
 
         var week = await WeekResolution.ConfirmedContainingAsync(session, profileId, date, token);
+        // A new day starts with the section names of the latest recent day that had some, so "Morning" and
+        // "Afternoon" do not have to be typed again each day. Which task sits where is never inherited.
+        var inherited = (await session.DayPlans.ListRangeAsync(profileId, date.AddDays(-14), date.AddDays(-1), token))
+            .LastOrDefault(plan => plan.SectionsJson is not null)?.SectionsJson;
         var created = await session.DayPlans.TryAddAsync(new DayPlanRecord
         {
             // §7.5: the id is the day's natural key, so two devices opening the same day make one row.
@@ -32,6 +36,7 @@ internal static class DayPlanning
             LocalDate = date,
             SeededWeekPlanId = week?.Id,
             SeededWeekRevision = week?.ConfirmedRevision,
+            SectionsJson = inherited,
             InitializedAtUtc = now,
             Version = 1,
             CreatedAtUtc = now,
@@ -67,7 +72,7 @@ internal static class DayPlanning
     }
 
     /// <returns>True when the task was added or brought back; false when it was already on the day.</returns>
-    public static async Task<bool> PlaceAsync(IDataSession session, DayPlanRecord plan, string taskId, DayPlanItemOrigin origin, DateTimeOffset now, CancellationToken token)
+    public static async Task<bool> PlaceAsync(IDataSession session, DayPlanRecord plan, string taskId, DayPlanItemOrigin origin, DateTimeOffset now, CancellationToken token, string? sectionId = null)
     {
         var existing = await session.DayPlans.FindItemAsync(plan.Id, taskId, token);
         if (existing is { RemovedAtUtc: null })
@@ -85,6 +90,7 @@ internal static class DayPlanning
                 Origin = origin,
                 AddedAtUtc = now,
                 Position = position,
+                SectionId = sectionId,
                 UpdatedAtUtc = now,
                 Version = existing.Version + 1,
             }, existing.Version, token);
@@ -100,6 +106,7 @@ internal static class DayPlanning
             Position = position,
             Origin = origin,
             AddedAtUtc = now,
+            SectionId = sectionId,
             Version = 1,
             CreatedAtUtc = now,
             UpdatedAtUtc = now,
@@ -118,6 +125,35 @@ internal static class DayPlanning
 
         await UpdateItemAsync(session, item with { RemovedAtUtc = now, UpdatedAtUtc = now, Version = item.Version + 1 }, item.Version, token);
         return true;
+    }
+
+    /// <summary>The day's sections in order; an unreadable value counts as none.</summary>
+    public static IReadOnlyList<DaySection> ReadSections(DayPlanRecord? plan)
+    {
+        if (plan?.SectionsJson is not { Length: > 0 } json)
+        {
+            return [];
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<DaySection>>(json, StoredJsonFormats.Options) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    public static string? WriteSections(IReadOnlyList<DaySection> sections) =>
+        sections.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(sections, StoredJsonFormats.Options);
+
+    /// <summary>Stores the day's section list and returns the updated plan.</summary>
+    public static async Task<DayPlanRecord> SetSectionsAsync(IDataSession session, DayPlanRecord plan, IReadOnlyList<DaySection> sections, DateTimeOffset now, CancellationToken token)
+    {
+        var updated = plan with { SectionsJson = WriteSections(sections), UpdatedAtUtc = now, Version = plan.Version + 1 };
+        return await session.DayPlans.UpdateSectionsAsync(updated, plan.Version, token)
+            ?? throw AppException.VersionConflict("My Day changed in the meantime. Refresh and try again.");
     }
 
     public static async Task UpdateItemAsync(IDataSession session, DayPlanItemRecord item, long expectedVersion, CancellationToken token)

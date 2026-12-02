@@ -21,6 +21,8 @@ public sealed record DayPlanRecord
     public required DateOnly LocalDate { get; init; }
     public string? SeededWeekPlanId { get; init; }
     public long? SeededWeekRevision { get; init; }
+    /// <summary>The day's My Day sections as JSON (id and name, in order); null when the day has none.</summary>
+    public string? SectionsJson { get; init; }
     public required DateTimeOffset InitializedAtUtc { get; init; }
     public required long Version { get; init; }
     public required DateTimeOffset CreatedAtUtc { get; init; }
@@ -40,6 +42,8 @@ public sealed record DayPlanItemRecord
     public required DayPlanItemOrigin Origin { get; init; }
     public required DateTimeOffset AddedAtUtc { get; init; }
     public DateTimeOffset? RemovedAtUtc { get; init; }
+    /// <summary>The My Day section this task sits under; null means no section.</summary>
+    public string? SectionId { get; init; }
     public required long Version { get; init; }
     public required DateTimeOffset CreatedAtUtc { get; init; }
     public required DateTimeOffset UpdatedAtUtc { get; init; }
