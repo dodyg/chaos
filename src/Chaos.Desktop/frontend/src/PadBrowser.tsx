@@ -17,7 +17,6 @@ import {
   padTypeLabel,
   padTypes,
   type PadFilter,
-  type PadType,
 } from "./padView";
 
 type Props = {
@@ -32,7 +31,7 @@ type Props = {
   onError: (message: string | null) => void;
 };
 
-const noFilter: PadFilter = { month: "", type: "", tagId: "" };
+const noFilter: PadFilter = { month: "", types: [], tagId: "" };
 
 /**
  * The pad's browse and export page: every note listed by month, narrowed by type and tag, and
@@ -68,7 +67,7 @@ export function PadBrowser({ api = padRpc, tags, revision, currentText, onBack, 
     return filter.month && !found.includes(filter.month) ? [filter.month, ...found] : found;
   }, [items, filter.month]);
   const tagPath = (id: string) => tags.find((tag) => tag.id === id)?.path;
-  const filtered = filter.month !== "" || filter.type !== "" || filter.tagId !== "";
+  const filtered = filter.month !== "" || filter.types.length > 0 || filter.tagId !== "";
 
   function markdownOfList() {
     return exportPadMarkdown({
@@ -144,21 +143,25 @@ export function PadBrowser({ api = padRpc, tags, revision, currentText, onBack, 
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        <label className="sr-only" htmlFor="pad-browser-type">
-          Type
-        </label>
-        <NativeSelect
-          id="pad-browser-type"
-          value={filter.type}
-          onChange={(e) => setFilter({ ...filter, type: e.target.value as PadType | "" })}
-        >
-          <NativeSelectOption value="">All types</NativeSelectOption>
-          {padTypes.map((type) => (
-            <NativeSelectOption key={type.value} value={type.value}>
-              {type.label}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Type">
+          {padTypes.map((type) => {
+            const on = filter.types.includes(type.value);
+            return (
+              <Button
+                key={type.value}
+                type="button"
+                size="sm"
+                variant={on ? "secondary" : "outline"}
+                aria-pressed={on}
+                onClick={() =>
+                  setFilter({ ...filter, types: on ? filter.types.filter((value) => value !== type.value) : [...filter.types, type.value] })
+                }
+              >
+                {type.label}
+              </Button>
+            );
+          })}
+        </div>
         <label className="sr-only" htmlFor="pad-browser-tag">
           Tag
         </label>
