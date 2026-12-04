@@ -1,6 +1,6 @@
 # Mobile web (PWA) plan
 
-Status: implemented on Chaos.Server as a follow-on to P16, 2026-11-18. Physical iPhone and Android acceptance is pending.
+The original PWA ships with Chaos.Server. Physical iPhone and Android acceptance is pending. The [phased implementation plan](#phased-implementation-plan) tracks follow-on work. The first two phases add editing, My Day planning, and shared completion rules. Physical-device acceptance is pending.
 
 ## Run and install
 
@@ -69,9 +69,10 @@ The app reads the account stream and the stream of every shared space the person
   membership change, so a change in a shared list, or the person's removal from the space, refreshes the open
   view at once. After a removal, the space's lists and tasks answer 404.
 - **Search** covers the tasks of shared lists. The pad and pages stay the Personal ones.
-- **Not on the phone:** completing a task whose assignees must each complete it (the desktop computes the
-  rule; the app disables Complete and the server refuses it, as for recurring tasks), recurring task
-  completion, editing a task's text or dates, shared pads and pages, and the task history (field changes).
+- **Completion respects the task's rules.** Editors can complete a recurring occurrence. An assigned
+  editor or owner can record their own completion on a task that requires each assignee to finish.
+  The detail shows the remaining assignees and, when the series continues, the next occurrence and host.
+  Shared pads, pages, and task field history remain desktop workflows.
 
 ## Sync mapping
 
@@ -81,12 +82,15 @@ The app reads the account stream and the stream of every shared space the person
 - Capture writes the task's `create`, `title`, `notes`, `status`, `place`, `position`, `priority`,
   `estimate`, `category`, `planned`, `due` and `deleted` groups. The account's Inbox is the default, and a
   list chosen in the picker may be a shared one.
-- Complete and reopen write `status` and its terminal timestamps. Reopen resets the status to
-  **Not started**. Complete leaves subtasks in their current state. Recurring task completion and
-  reopening use the desktop recurrence controls.
-- A task with `eachMustComplete` (every live assignee must complete it) is completed per person on the
-  desktop, where that rule runs. Complete answers 409 "Complete your part of this task on your desktop."
-  and the app shows "Complete on desktop" instead of the control; reopen stays available.
+- Complete and reopen write the `status` group and its terminal timestamps. Ordinary reopening resets
+  the status to **Not started**. Completion leaves existing subtasks in their current state.
+- Completing a recurring task closes the occurrence and writes its successor, if any, in the same
+  transaction. Desktop and the server use the same recurrence calculation and deterministic IDs. If
+  concurrent completions pick different timed slots, sync retires the competing occurrence and its task.
+  Recurring reopen, series editing, and rotation setup use the desktop controls.
+- **My part complete** writes the caller's `task_assignee.done` group. The task closes when the last
+  live assignee completes their part, using the latest completion timestamp. Repeated requests report
+  the current state without recording another completion.
 - My Day shows open and finished tasks from the synced day plan in its saved order. It uses the
   synced profile time zone, with UTC as the fallback before a profile arrives.
 - If the day plan has not been initialized, My Day shows open tasks assigned to the date in the
@@ -94,7 +98,139 @@ The app reads the account stream and the stream of every shared space the person
 - Adding to or removing from My Day writes day-plan membership through sync. Planned and due dates
   belong to the task and are independent of membership.
 
-## Work packages, in priority order
+## Phased implementation plan
+
+The aim is to run a normal day from the phone. Today the PWA already supports My Day, personal and shared
+lists, capture, ordinary completion and reopening, search, and reading personal pad notes, drawings and
+pages. Shared task details already show assignees and authored updates. Build on those screens first.
+
+Phase 1 is the first release cut. Phase 2 extends completion through shared rules callable from Chaos.Server.
+Phases 3 and 4 build on these workflows. Package numbers identify scope.
+
+### Phase 1 — Edit tasks and run My Day
+
+The phone can edit task details and use profile-local date shortcuts. My Day has move-up and move-down
+controls for open tasks. **Carry unfinished tasks** defaults to yesterday and accepts an earlier date.
+Carrying copies open tasks to today without removing them from the source day. List and search rows offer
+a direct **Add to My Day** action.
+
+- **W8 · Task detail.** Allow online edits to title, notes, status, planned date and due date. Add **Plan today**,
+  **Plan tomorrow** and **Clear planned date**, using the profile time zone. Send only changed fields.
+  Route terminal status changes through the existing completion and reopen actions so the editor respects
+  recurrence and per-assignee rules. Keep unsaved text in the open editor after a failed save and offer retry.
+- **W9 · My Day.** Add reorder controls, carry unfinished tasks from a prior day into today, and add to My Day
+  directly from list and search results. Use the personal day plan for membership and order, including for
+  tasks in a shared space.
+
+**Acceptance criteria**
+
+1. On a physical iPhone and Android phone, install the PWA, capture a task, edit its notes, plan it for tomorrow
+   and put it third in My Day. Desktop shows the same text, date and position. Clearing its planned date
+   preserves its deadline and My Day membership. A desktop edit appears in the open phone view.
+2. Carry an unfinished task forward twice. Today contains one entry. A shared-space viewer can reorder it in
+   their own day. The server refuses the viewer's edits to the shared task, and a teammate's day order is unchanged.
+3. Interrupt a note save. The editor retains the text and reports the unconfirmed save. Reconnect and retry,
+   then reopen on desktop and verify the text. Opening cached My Day offline shows its last refresh time.
+
+**Verification on 2026-12-04**
+
+- PostgreSQL web tests passed 14/14. They exercised desktop sync, deadline and time preservation,
+  My Day ordering and repeat carry-forward, and the separation between shared-task permissions and
+  each member's personal day plan.
+- PWA component and contract tests passed 24/24, including retrying an unconfirmed note save with
+  the draft intact. Web lint and formatting checks passed.
+- The full gate passed the Release build and the Domain (337), Application (146), Infrastructure (875),
+  and Sync (85) suites. Server finished 260/261 with an existing permission-matrix mismatch. The gate
+  stopped there. Separate Desktop runs passed 114/114 .NET tests and 402/402 frontend tests. The separate
+  Slopwatch run flagged an existing empty catch in the feed parser.
+- Installing on physical iPhone and Android devices and repeating the online and offline scenarios
+  above remains pending because neither device was available in the verification workspace.
+
+### Phase 2 — Complete recurring and individually assigned work
+
+- **W7 · Shared completion rules.** Make the desktop recurrence and per-assignee decisions callable from
+  server-side web commands. Use the same occurrence identity, rotation and completion side effects. Replace
+  the desktop-only prompt for supported actions with **Complete occurrence** or **My part complete**.
+  Show the successor or remaining assignees after the server confirms the action. Series and rotation setup
+  stay on desktop. The new occurrence copies template subtasks, available tags, and relative reminders.
+  If another member completes the occurrence, the reminder owner's desktop restores their private relative
+  rules on sync.
+
+**Acceptance criteria**
+
+1. Complete an occurrence from the phone while desktop is closed. On the next sync, desktop shows the same
+   successor, date and rotation assignee. Repeat with a retried request and simultaneous desktop completion.
+   Each scenario produces exactly one successor.
+2. With two required assignees, the first person's completion leaves the task open and shows who remains.
+   Retrying it adds no second completion. The last required person's completion closes the task on both clients.
+   A viewer cannot complete the task through either the UI or a direct web request.
+
+**Verification on 2026-12-05**
+
+- Four PostgreSQL scenarios exercised the web commands and real desktop sync. A phone-only completion,
+  a retry, and races with desktop on both fixed and completion-relative schedules converged on one active
+  successor, with the same date and rotation host on both clients. The timed race used `Africa/Cairo`.
+  The successor copied the template subtask, and the reminder owner's desktop restored the relative rule.
+- Two assignees completed in turn. The first completion left the task open and identified the remaining
+  assignee. A retry recorded no second mark. The last completion closed the task on both desktops, and
+  a viewer's direct request returned 403.
+- PWA tests passed 25/25, including the completion controls and successor and assignee feedback.
+  Focused SQLite recurrence tests passed 16/16. Web lint and formatting checks passed.
+- The full gate passed Release build, Domain (337), Application (146), Infrastructure (875), and
+  Sync (85). Server finished 264/265 with the existing permission-matrix mismatch. Separate Desktop
+  runs passed 114/114 .NET tests and 402/402 frontend tests. Slopwatch flagged the existing feed-parser
+  catch. On the final build, all four Phase 2 scenarios, 14 PostgreSQL web regression tests, and
+  16 focused SQLite recurrence tests passed.
+- The automated scenarios use the web API and component tests. Repeating them in an installed PWA on
+  physical phones is pending.
+
+### Phase 3 — Plan the week, respond and capture
+
+- **W10 · My Week.** Show the confirmed week as a day-by-day agenda with distinct planned and due dates.
+  Open task detail from the agenda and reuse the Phase 1 rescheduling and My Day actions.
+- **W11 · Shared work.** Add **Assigned to me** across accessible spaces. From task detail, post an update
+  or comment and accept or decline a delegation. Reuse desktop permission and delegation transition rules.
+- **W12 · Quick capture.** Extend the capture button with a new personal text pad note and an append to
+  today's daily page. Preserve drafts on a failed submission and make retries safe.
+
+**Acceptance criteria**
+
+1. Given a confirmed week containing tasks with different planned and due dates, both clients show the same
+   dates. Rescheduling from the phone moves the planned entry and preserves the deadline.
+2. Using two accounts, verify the recipient sees their assigned task, can reply, and can accept one delegation
+   and decline another. Desktop shows the correct author and outcomes. After space removal the task disappears
+   and a direct request to post a reply is refused.
+3. Capture a pad note and append to a daily page that already contains text. Retry after a lost response.
+   Desktop shows one note and one append under the correct profile date, with the earlier text intact.
+
+### Phase 4 — Use saved views and shared reference material
+
+- **W13 · Saved views.** Open desktop-authored views as phone lists, preserving their filters, ordering and
+  owning-space scope. Reuse shared query semantics and open the existing task detail from each result.
+- **W14 · Shared reading.** Extend search and the existing pad, page and attachment readers to content the
+  member can access. Resolve attachment access through its owning content. Serve shared reference material
+  online for this release. Any later offline cache needs an explicit retention and revocation policy.
+
+**Acceptance criteria**
+
+1. Create a filtered, sorted shared view on desktop with matching tasks in two spaces. The phone returns
+   exactly the same task IDs in the same order as desktop and opens the selected task.
+2. A member can find a shared note or page and open its attachment. After removal, the open reader clears
+   on membership refresh, search omits the content, and direct item and attachment requests deny access.
+   Signing out and opening the PWA as another account exposes none of the first account's shared material.
+
+### Implementation and verification across phases
+
+Keep web writes online through the existing cookie-authenticated, anti-forgery-protected sync path. The browser
+owns presentation and recoverable in-editor drafts. Share rules for completion, permissions, dates and query
+evaluation wherever both clients must produce the same result. Leave bulk edits, workflow and view design,
+calendar and integration setup, backup and restore, and Windows controls on desktop.
+
+For each package, update the web DTO snapshot where the contract changes and exercise the affected frontend
+actions and server commands. Use real PostgreSQL for server integration checks and the full gate in
+`PLAN3.md` section 0 before handoff. Record actual counts, skipped checks and device results separately.
+
+## Original delivery plan (W0–W6)
 
 ### W0 — Spike and decisions (half a day)
 
@@ -163,17 +299,7 @@ Endpoints under `/v1/web`, filtered by `AccountId` from the cookie, never from t
 - Acceptance: install on a real iPhone and Android phone, add and complete a task, see it on the
   desktop within seconds, and the reverse.
 
-### Later (not scheduled)
-
-- W7: complete recurring tasks. Needs the recurrence rules callable from the server, either by
-  moving the rule into `Chaos.Sync` or `Chaos.Domain` (referenced by both) or by queueing the
-  completion for the next desktop sync. Decide when it is needed.
-- Edit title, notes and dates.
-- Diary and pages, read only.
-- Attachment viewing (blobs are already served over HTTPS).
-- Offline edits: only then does a shared-merge approach (NetWasm or a TypeScript port) matter.
-
-## Effort and order
+## Original estimates
 
 | Order | Package | Days | Delivers |
 | --- | --- | --- | --- |
@@ -188,7 +314,7 @@ Endpoints under `/v1/web`, filtered by `AccountId` from the cookie, never from t
 About 12 to 13 days. W3 is the first point where you can look at tasks on a phone. W6 must be done
 before the server is reachable from the internet, whatever else is skipped.
 
-## Risks
+## Original delivery risks
 
 - The read model duplicates "what counts as today". Mitigation: W0 writes it down and W2 tests it
   against desktop fixtures.

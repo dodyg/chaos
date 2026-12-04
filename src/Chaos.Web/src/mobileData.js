@@ -107,6 +107,7 @@ async function readOffline(path) {
     if (source) record = { ...source, data: source.data.tasks.find((task) => task.id === id) };
   }
   return {
+    deviceId: snapshot.deviceId,
     data: record?.data ?? null,
     updatedAt: record?.updatedAt,
     spaces,

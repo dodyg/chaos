@@ -16,9 +16,10 @@ import {
   X,
 } from "lucide-react";
 import { forgetOfflineSession, useMobileData, writeTask } from "./mobileData.js";
-import { canChangeIn, ListPicker, roleSentence, spaceOf, TaskDetail, TaskList, VIEWER } from "./TaskViews.jsx";
+import { canChangeIn, ListPicker, namesOf, roleSentence, spaceOf, TaskDetail, TaskList, VIEWER } from "./TaskViews.jsx";
 import { usePwa } from "./usePwa.js";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
+import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
 import DrawingView from "./DrawingView.jsx";
 import { Badge } from "@/components/ui/badge";
@@ -90,6 +91,7 @@ function App() {
     }
   }, [view.appearance?.theme]);
   const [composer, setComposer] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const inFlight = useRef(false);
@@ -102,12 +104,12 @@ function App() {
     setBusy(true);
     setFeedback(null);
     try {
-      await writeTask(view.session, path, body);
+      const result = await writeTask(view.session, path, body);
       if (path === "/signout") {
         await forgetOfflineSession();
         location.replace("/app/");
       } else {
-        setFeedback({ text: message });
+        setFeedback({ text: typeof message === "function" ? message(result) : message });
         view.refresh();
       }
       return true;
@@ -123,12 +125,23 @@ function App() {
 
   function act(task, action) {
     const message = {
-      complete: "Task completed.",
+      complete: (updated) => {
+        if (updated.nextOccurrence) {
+          const { date, assignees } = updated.nextOccurrence;
+          const hosts = namesOf(assignees);
+          return `Next occurrence ${readDate(date)}${hosts ? ` · ${hosts}` : ""}.`;
+        }
+        if (updated.eachMustComplete && !updated.isTerminal) {
+          const waiting = namesOf(updated.assignees.filter((assignee) => !assignee.completedAt));
+          if (waiting) return `Your completion was recorded. Waiting for ${waiting}.`;
+        }
+        return "Task completed.";
+      },
       reopen: "Task reopened.",
       "add-to-my-day": "Task added to My Day.",
       "remove-from-my-day": "Task removed from My Day.",
     }[action];
-    void save(`/tasks/${task.id}/${action}`, null, message);
+    return save(`/tasks/${task.id}/${action}`, null, message);
   }
 
   const hasNavigation = view.mode !== "signed-out";
@@ -242,9 +255,29 @@ function App() {
             </Button>
           </section>
         ) : (
-          <Screen route={route} view={view} canWrite={canWrite && !busy} act={act} />
+          <Screen
+            route={route}
+            view={view}
+            canWrite={canWrite && !busy}
+            act={act}
+            save={save}
+            edit={(task) => setEditing({ task, deviceId: view.session.deviceId })}
+          />
         )}
       </main>
+
+      {editing &&
+        route.id === editing.task.id &&
+        ((view.mode === "offline" && view.deviceId === editing.deviceId) ||
+          (view.session?.deviceId === editing.deviceId && view.data?.canChange)) && (
+          <TaskEditDialog
+            task={editing.task}
+            disabled={!canWrite || busy}
+            busy={busy}
+            onCancel={() => setEditing(null)}
+            onSubmit={(body) => save(`/tasks/${editing.task.id}/edit`, body, "Task updated.")}
+          />
+        )}
 
       {hasNavigation && (
         <footer className="dock">
@@ -293,10 +326,19 @@ function App() {
   );
 }
 
-function Screen({ route, view, canWrite, act }) {
+function Screen({ route, view, canWrite, act, save, edit }) {
   const { data, mode, lists, spaces } = view;
   if (route.kind === "search" && mode !== "loading" && mode !== "error")
-    return <SearchScreen initialQuery={route.query} session={view.session} offline={mode === "offline" || !view.connected} />;
+    return (
+      <SearchScreen
+        initialQuery={route.query}
+        session={view.session}
+        offline={mode === "offline" || !view.connected}
+        canWrite={canWrite}
+        dayTaskIds={data?.tasks.map((task) => task.id)}
+        addToDay={(task) => act(task, "add-to-my-day")}
+      />
+    );
   if (mode === "loading")
     return (
       <p className="placeholder" role="status">
@@ -343,6 +385,7 @@ function Screen({ route, view, canWrite, act }) {
         canWrite={canWrite}
         offline={mode === "offline"}
         act={act}
+        edit={edit}
       />
     );
   }
@@ -417,7 +460,21 @@ function Screen({ route, view, canWrite, act }) {
           </p>
         </div>
       )}
-      {open.length > 0 && <TaskList tasks={open} route={route} canWrite={canWrite} act={act} />}
+      {today && mode === "ready" && <CarryDay key={data.date} date={data.date} canWrite={canWrite} save={save} />}
+      {open.length > 0 && (
+        <TaskList
+          tasks={open}
+          route={route}
+          canWrite={canWrite}
+          act={act}
+          move={
+            today
+              ? (taskId, relativeTo, before) =>
+                  save("/today/move", { date: data.date, taskId, relativeTo, before }, "My Day order updated.")
+              : undefined
+          }
+        />
+      )}
       {closed.length > 0 && (
         <section className="closed-tasks">
           <h2>
@@ -427,6 +484,37 @@ function Screen({ route, view, canWrite, act }) {
         </section>
       )}
     </>
+  );
+}
+
+function CarryDay({ date, canWrite, save }) {
+  const previous = new Date(date + "T00:00:00Z");
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  const yesterday = previous.toISOString().slice(0, 10);
+  const [fromDate, setFromDate] = useState(yesterday);
+  return (
+    <details className="carry-day">
+      <summary>Carry unfinished tasks</summary>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save("/today/carry", { date, fromDate }, "Carry-forward complete.");
+        }}
+      >
+        <Label htmlFor="carry-date">From date</Label>
+        <Input
+          id="carry-date"
+          type="date"
+          value={fromDate}
+          onChange={(event) => setFromDate(event.target.value)}
+          max={yesterday}
+          required
+        />
+        <Button type="submit" variant="outline" className="mobile-action" disabled={!canWrite || !fromDate}>
+          Carry to today
+        </Button>
+      </form>
+    </details>
   );
 }
 

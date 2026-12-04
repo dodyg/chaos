@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { BookOpen, CalendarDays, CheckSquare, ChevronRight, Search, StickyNote } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { searchContent } from "./mobileData.js";
 
 const groups = [
@@ -8,19 +9,20 @@ const groups = [
   { kind: "page", label: "Pages", Icon: BookOpen },
 ];
 
-export function SearchScreen({ initialQuery, session, offline, search = searchContent }) {
+export function SearchScreen({ initialQuery, session, offline, canWrite, dayTaskIds, addToDay, search = searchContent }) {
   const [query, setQuery] = useState(initialQuery.slice(0, 200));
   const [result, setResult] = useState({ status: "idle", items: [] });
   const trimmed = query.trim();
+  const deviceId = session?.deviceId;
   useEffect(() => {
-    if (!trimmed || offline || !session) {
+    if (!trimmed || offline || !deviceId) {
       setResult({ status: "idle", items: [] });
       return;
     }
     const controller = new AbortController();
     setResult({ status: "loading", items: [] });
     const timer = setTimeout(() => {
-      search(session, trimmed, controller.signal)
+      search({ deviceId }, trimmed, controller.signal)
         .then((data) => {
           if (!controller.signal.aborted) setResult({ status: "ready", ...data });
         })
@@ -32,7 +34,7 @@ export function SearchScreen({ initialQuery, session, offline, search = searchCo
       clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmed, offline, session?.deviceId, search]);
+  }, [trimmed, offline, deviceId, search]);
 
   function change(event) {
     const value = event.target.value;
@@ -109,6 +111,19 @@ export function SearchScreen({ initialQuery, session, offline, search = searchCo
                             </span>
                             <ChevronRight className="row-arrow" size={18} />
                           </a>
+                          {addToDay && item.kind === "task" && !item.isTerminal && !dayTaskIds?.includes(item.id) && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="icon-button"
+                              aria-label={`Add ${item.title} to My Day`}
+                              title="Add to My Day"
+                              disabled={!canWrite}
+                              onClick={() => addToDay(item)}
+                            >
+                              <CalendarDays size={17} />
+                            </Button>
+                          )}
                         </li>
                       ))}
                     </ul>

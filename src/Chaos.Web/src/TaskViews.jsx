@@ -1,6 +1,19 @@
 // React is imported for the component tests, which run under tsx's classic JSX transform.
 import React from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Inbox, List, RefreshCw, Repeat2, UserCheck, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Inbox,
+  List,
+  RefreshCw,
+  Repeat2,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
@@ -28,7 +41,7 @@ export const canChangeIn = (spaces, spaceId) => spaceOf(spaces, spaceId)?.canCha
 /** Assignee names as one line; the signed-in person is "You". */
 export const namesOf = (people) => (people ?? []).map((person) => (person.isMe ? "You" : person.name)).join(", ");
 
-const statuses = ["Not started", "In progress", "Waiting", "Needs review", "Done", "Cancelled"];
+export const statuses = ["Not started", "In progress", "Waiting", "Needs review", "Done", "Cancelled"];
 const readDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -87,30 +100,37 @@ export function ListPicker({ spaces }) {
 }
 
 /** Tasks of a list or of My Day. The check box is disabled where the person may not change the task. */
-export function TaskList({ tasks, route, canWrite, act }) {
+const myCompletion = (task) => task.assignees?.find((assignee) => assignee.isMe && !assignee.completedAt);
+
+function completionLabel(task) {
+  if (task.eachMustComplete) return myCompletion(task) ? "My part complete" : "Waiting for assignees";
+  return task.isRecurring ? "Complete occurrence" : "Complete task";
+}
+
+export function TaskList({ tasks, route, canWrite, act, move }) {
   return (
     <ul className="rows">
-      {tasks.map((task) => {
+      {tasks.map((task, index) => {
         const readOnly = task.canChange === false;
-        // Recurring and each-assignee completions run on the desktop, so the check box only says so.
-        const completesOnDesktop = task.isRecurring || task.eachMustComplete;
+        const canComplete = !task.eachMustComplete || Boolean(myCompletion(task));
+        const label = completionLabel(task);
         return (
           <li className={`task-row ${task.isTerminal ? "terminal" : ""}`} key={task.id}>
             <Button
               variant="ghost"
               size="icon"
               className="task-check"
-              disabled={!canWrite || readOnly || task.isTerminal || completesOnDesktop}
+              disabled={!canWrite || readOnly || task.isTerminal || !canComplete}
               aria-label={
                 task.isTerminal
                   ? statuses[task.status]
-                  : completesOnDesktop
-                    ? "Complete on desktop"
-                    : readOnly
-                      ? "Read only"
+                  : readOnly
+                    ? "Read only"
+                    : task.isRecurring || task.eachMustComplete
+                      ? `${label} · ${task.title}`
                       : `Complete ${task.title}`
               }
-              title={completesOnDesktop ? "Complete on desktop" : readOnly ? "Viewers cannot change tasks" : undefined}
+              title={readOnly ? "Viewers cannot change tasks" : label}
               onClick={() => act(task, "complete")}
             >
               <span>{task.status === 4 ? <Check size={15} /> : task.status === 5 ? <X size={14} /> : null}</span>
@@ -134,6 +154,43 @@ export function TaskList({ tasks, route, canWrite, act }) {
               </span>
               <ChevronRight className="row-arrow" size={17} />
             </a>
+            {move && tasks.length > 1 && (
+              <div className="day-order">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="icon-button"
+                  aria-label={`Move ${task.title} up`}
+                  disabled={!canWrite || index === 0}
+                  onClick={() => move(task.id, tasks[index - 1].id, true)}
+                >
+                  <ArrowUp size={17} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="icon-button"
+                  aria-label={`Move ${task.title} down`}
+                  disabled={!canWrite || index === tasks.length - 1}
+                  onClick={() => move(task.id, tasks[index + 1].id, false)}
+                >
+                  <ArrowDown size={17} />
+                </Button>
+              </div>
+            )}
+            {route.kind === "list" && !task.isTerminal && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="icon-button"
+                aria-label={`Add ${task.title} to My Day`}
+                title="Add to My Day"
+                disabled={!canWrite}
+                onClick={() => act(task, "add-to-my-day")}
+              >
+                <CalendarDays size={17} />
+              </Button>
+            )}
           </li>
         );
       })}
@@ -142,10 +199,12 @@ export function TaskList({ tasks, route, canWrite, act }) {
 }
 
 /** One task: its fields, notes, updates with their authors, and the actions the person's role allows. */
-export function TaskDetail({ task, list, space, back, canWrite, offline, act }) {
+export function TaskDetail({ task, list, space, back, canWrite, offline, act, edit }) {
   const shared = Boolean(space?.isShared);
   const viewer = shared && space.role === VIEWER;
   const readOnly = task.canChange === false || (shared && space.canChange === false);
+  const remaining = (task.assignees ?? []).filter((assignee) => !assignee.completedAt);
+  const next = task.nextOccurrence;
   const updates = task.updates ?? [];
   const backLabel = back === "#my-day" ? "My Day" : back.startsWith("#search") ? "Search" : (list?.name ?? "Lists");
   return (
@@ -220,27 +279,42 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act }) 
           </ol>
         )}
       </section>
+      {task.eachMustComplete && !task.isTerminal && remaining.length > 0 && (
+        <p className="inline-hint">
+          <UserCheck size={17} /> Waiting for {namesOf(remaining)}
+        </p>
+      )}
+      {next && (
+        <p className="inline-hint">
+          <Repeat2 size={17} />
+          <a className="back" href={`#task/${next.id}?from=${encodeURIComponent(back)}`}>
+            Next occurrence · {readDate.format(new Date(next.date + "T00:00:00Z"))}
+          </a>
+          {next.assignees.length > 0 && <span>{namesOf(next.assignees)}</span>}
+        </p>
+      )}
       <div className="task-actions">
-        {task.isRecurring ? (
+        {edit && !readOnly && (
+          <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => edit(task)}>
+            Edit task
+          </Button>
+        )}
+        {task.isRecurring && task.isTerminal ? (
           <p className="inline-hint">
-            <Repeat2 size={17} />
-            {task.isTerminal ? "Reopen on desktop" : "Complete on desktop"}
-          </p>
-        ) : task.eachMustComplete && !task.isTerminal ? (
-          <p className="inline-hint">
-            <UserCheck size={17} />
-            Each assignee completes their part on desktop
+            <Repeat2 size={17} /> Reopen on desktop
           </p>
         ) : (
-          <Button
-            className="mobile-action"
-            disabled={!canWrite || readOnly}
-            title={readOnly ? "Viewers cannot change tasks" : undefined}
-            onClick={() => act(task, task.isTerminal ? "reopen" : "complete")}
-          >
-            {task.isTerminal ? <RefreshCw size={17} /> : <Check size={19} />}
-            {task.isTerminal ? "Reopen task" : "Complete task"}
-          </Button>
+          (task.isTerminal || !task.eachMustComplete || myCompletion(task)) && (
+            <Button
+              className="mobile-action"
+              disabled={!canWrite || readOnly}
+              title={readOnly ? "Viewers cannot change tasks" : undefined}
+              onClick={() => act(task, task.isTerminal ? "reopen" : "complete")}
+            >
+              {task.isTerminal ? <RefreshCw size={17} /> : <Check size={19} />}
+              {task.isTerminal ? "Reopen task" : completionLabel(task)}
+            </Button>
+          )
         )}
         {!task.isTerminal && (
           <Button

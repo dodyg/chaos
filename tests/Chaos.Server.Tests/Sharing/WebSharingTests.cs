@@ -97,7 +97,7 @@ public sealed class WebSharingTests(PostgresServer postgres)
     }
 
     [Test]
-    public async Task Member_CannotCompleteOnTheWebATaskWhoseAssigneesMustEachComplete()
+    public async Task Member_CannotBypassIndividualCompletionWithGenericStatusEdit()
     {
         await using var server = await TestServer.StartAsync(postgres);
         await using var shared = await SharedSpaceAsync(server);
@@ -112,10 +112,9 @@ public sealed class WebSharingTests(PostgresServer postgres)
         await Assert.That(detail.EachMustComplete).IsTrue();
         await Assert.That(detail.CanChange).IsTrue();
 
-        // The server refuses too: the rule that every live assignee completes first runs on the desktop, not here.
-        using var refused = await WebFlow.PostAsync(editor, session, $"/v1/web/tasks/{shared.Assigned}/complete");
-        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
-        await Assert.That(await refused.Content.ReadAsStringAsync()).Contains("Complete your part of this task on your desktop.");
+        using var refusedEdit = await WebFlow.PostAsync(editor, session, $"/v1/web/tasks/{shared.Assigned}/edit",
+            new { status = WebReadModel.Done, notes = "This must not be saved with a refused status change." });
+        await Assert.That(refusedEdit.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
         await using var db = ServerDatabase.Open(server.ConnectionString);
         await Assert.That(await db.SyncChanges.AsNoTracking()
             .AnyAsync(c => c.AccountId == shared.Space && c.EntityKey == shared.Assigned && c.OriginDevice == session.DeviceId)).IsFalse();
@@ -148,6 +147,8 @@ public sealed class WebSharingTests(PostgresServer postgres)
         using var complete = await WebFlow.PostAsync(viewer, session, $"/v1/web/tasks/{shared.Open}/complete");
         await Assert.That(complete.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
         await Assert.That(await complete.Content.ReadAsStringAsync()).Contains("viewer of this space");
+        using var edit = await WebFlow.PostAsync(viewer, session, $"/v1/web/tasks/{shared.Open}/edit", new { title = "Forbidden" });
+        await Assert.That(edit.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
         using var capture = await WebFlow.PostAsync(viewer, session, "/v1/web/tasks",
             new WebCaptureRequest("Not allowed", shared.ListId, null, Guid.NewGuid()));
         await Assert.That(capture.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
@@ -162,6 +163,21 @@ public sealed class WebSharingTests(PostgresServer postgres)
         await Assert.That(today.Tasks.Single().Id.ToString("D")).IsEqualTo(shared.Open);
         await Assert.That(today.Tasks.Single().IsOnMyDay).IsTrue();
         await Assert.That(today.Tasks.Single().CanChange).IsFalse();
+
+        using var editor = shared.EditorBrowser;
+        var editorSession = await WebFlow.SessionAsync(editor);
+        foreach (var (browser, webSession) in new[] { (viewer, session), (editor, editorSession) })
+        {
+            using var first = await WebFlow.PostAsync(browser, webSession, $"/v1/web/tasks/{shared.Open}/add-to-my-day");
+            first.EnsureSuccessStatusCode();
+            using var second = await WebFlow.PostAsync(browser, webSession, $"/v1/web/tasks/{shared.Assigned}/add-to-my-day");
+            second.EnsureSuccessStatusCode();
+        }
+        using var moved = await WebFlow.PostAsync(viewer, session, "/v1/web/today/move",
+            new WebMoveDayTaskRequest(today.Date, Guid.Parse(shared.Open), Guid.Parse(shared.Assigned), Before: false));
+        await Assert.That(moved.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await viewer.GetFromJsonAsync<WebToday>("/v1/web/today"))!.Tasks[1].Id.ToString("D")).IsEqualTo(shared.Open);
+        await Assert.That((await editor.GetFromJsonAsync<WebToday>("/v1/web/today"))!.Tasks[0].Id.ToString("D")).IsEqualTo(shared.Open);
     }
 
     [Test]

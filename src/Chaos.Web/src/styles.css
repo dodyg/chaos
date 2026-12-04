@@ -900,3 +900,51 @@ h2 {
   height: auto;
   border-radius: 0.5rem;
 }
+
+.day-order,
+.editor-shortcuts,
+.carry-day form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-order {
+  flex-wrap: nowrap;
+}
+
+.search-results .rows > li {
+  display: flex;
+  align-items: center;
+}
+
+.search-results .list-row {
+  flex: 1;
+}
+
+.carry-day {
+  margin-bottom: 12px;
+}
+
+.carry-day form {
+  margin-top: 8px;
+  align-items: center;
+}
+
+.carry-day input {
+  width: auto;
+}
+
+.task-editor textarea,
+.task-editor select {
+  width: 100%;
+  background: var(--background);
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.task-editor label:not(:first-child),
+.editor-shortcuts {
+  margin-top: 8px;
+}

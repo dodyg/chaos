@@ -35,6 +35,7 @@ builder.Services.AddBlobService(builder.Configuration, builder.Environment);
 builder.Services.AddWebSessions(builder.Environment);
 builder.Services.AddScoped<WebReadModel>();
 builder.Services.AddScoped<WebTaskWrites>();
+builder.Services.AddScoped<WebRecurrence>();
 
 builder.Services.AddProblemDetails();
 builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>

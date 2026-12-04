@@ -36,13 +36,21 @@ test("groups results and links back to the search", async () => {
   const result = {
     truncated: false,
     items: [
-      { kind: "task", id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", title: "Task", detail: "Inbox", snippet: null },
+      { kind: "task", id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", title: "Task", detail: "Inbox", snippet: null, isTerminal: false },
       { kind: "page", id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Page", detail: "Page", snippet: "match" },
     ],
   };
   assertServerShape("WebSearchResult", result);
   const search = async () => result;
-  const view = await render({ initialQuery: "hello & world", session: { deviceId: "device" }, offline: false, search });
+  const added = [];
+  const view = await render({
+    initialQuery: "hello & world",
+    session: { deviceId: "device" },
+    offline: false,
+    canWrite: true,
+    addToDay: (item) => added.push(item.id),
+    search,
+  });
   try {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 350));
@@ -53,6 +61,9 @@ test("groups results and links back to the search", async () => {
     const links = [...view.element.querySelectorAll(".rows a")];
     assert.equal(links.length, 2);
     assert.match(decodeURIComponent(links[0].getAttribute("href")), /from=#search\?q=hello%20%26%20world/);
+    const add = view.element.querySelector('button[aria-label="Add Task to My Day"]');
+    await act(async () => add.click());
+    assert.deepEqual(added, [result.items[0].id]);
   } finally {
     await view.close();
   }

@@ -1,4 +1,8 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using Chaos.Domain.Recurrence;
+using Chaos.Server.Web;
 using System.Text.Json;
 using Chaos.Application.Abstractions;
 using Chaos.Application.Attachments;
@@ -178,6 +182,144 @@ public sealed class SharingDesktopTests(PostgresServer postgres)
             await Assert.That(task.Status).IsEqualTo(TaskItemStatus.Done);
             await Assert.That(task.CompletedAtUtc).IsEqualTo(c.Desktop.Clock.Now);
         }
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task PhoneOccurrenceCompletion_ConvergesWithDesktopAndKeepsRotation(bool race, bool timed)
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var owner = await world.AddPersonAsync("repeat-owner@example.com", "Ada");
+        var editor = await world.AddPersonAsync("repeat-editor@example.com", "Bo");
+        var (_, listId, taskId) = await ShareAsync(world, owner, editor);
+        var now = world.Server.Clock.GetUtcNow();
+        var zoneId = timed ? "Africa/Cairo" : "UTC";
+        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(zoneId)).DateTime);
+        var rule = new RecurrenceRule(timed ? RecurrenceMode.AfterCompletion : RecurrenceMode.FixedSchedule,
+            RecurrenceFrequency.Day, 1, day, timed ? new TimeOnly(9, 0) : null, zoneId, [], null, null, null, null,
+            RecurrenceEndKind.Count, 2, null);
+        owner.Desktop.Clock.Now = now;
+        editor.Desktop.Clock.Now = now.AddMinutes(1);
+        await new SubtaskCommands(owner.Desktop.Store, owner.Desktop.Ids, owner.Desktop.Clock)
+            .AddAsync(new(Op(), taskId, "Recurring checklist item", null));
+        await owner.Desktop.Store.ExecuteAsync(async (data, ct) =>
+        {
+            await data.ReminderRules.AddAsync(new()
+            {
+                Id = Op(), TaskId = taskId, ProfileId = owner.ProfileId.ToString("D"), Anchor = ReminderAnchor.Planned,
+                OffsetMinutes = -15, Enabled = true, Version = 1, CreatedAtUtc = now, UpdatedAtUtc = now,
+            }, ct);
+            return 0;
+        });
+        var original = (await owner.Desktop.Tasks.GetAsync(taskId))!;
+        var recurring = new RecurrenceCommands(owner.Desktop.Store, owner.Desktop.Ids, owner.Desktop.Clock);
+        await recurring.StartAsync(new(Op(), taskId, original.Version, rule, new Rotation(
+            [owner.ProfileId.ToString("D"), editor.ProfileId.ToString("D")], 0)));
+        await world.SettleAsync();
+
+        using var phone = world.Server.NewBrowser();
+        // Complete from the other account to exercise the owner's private reminder restoration.
+        using var signedIn = await WebFlow.SignInAsync(world.Server, phone, editor.Email);
+        var session = await WebFlow.SessionAsync(phone);
+        var complete = $"/v1/web/tasks/{taskId}/complete";
+        if (race)
+        {
+            var offlineCopy = (await editor.Desktop.Tasks.GetAsync(taskId))!;
+            await editor.Desktop.Tasks.SetStatusAsync(new(Op(), taskId, offlineCopy.Version, TaskItemStatus.Done, OpenSubtaskChoice.KeepOpen));
+        }
+
+        using var completed = await WebFlow.PostAsync(phone, session, complete);
+        await Assert.That(completed.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var first = (await completed.Content.ReadFromJsonAsync<WebTask>())!;
+        await Assert.That(first.IsTerminal).IsTrue();
+        await Assert.That(first.NextOccurrence!.Date).IsEqualTo(day.AddDays(1));
+        await Assert.That(first.NextOccurrence.Assignees.Single().MemberId).IsEqualTo(editor.ProfileId);
+
+        using var retried = await WebFlow.PostAsync(phone, session, complete);
+        await Assert.That((await retried.Content.ReadFromJsonAsync<WebTask>())!.NextOccurrence!.Id).IsEqualTo(first.NextOccurrence.Id);
+        await world.SettleAsync();
+
+        var web = (await phone.GetFromJsonAsync<WebTask>($"/v1/web/tasks/{taskId}"))!;
+        var successor = web.NextOccurrence!;
+        foreach (var device in new[] { owner.Desktop, editor.Desktop })
+        {
+            var detail = (await new RecurrenceCommands(device.Store, device.Ids, device.Clock).GetForTaskAsync(taskId))!;
+            await Assert.That(detail.Occurrences.Count).IsEqualTo(2);
+            await Assert.That(detail.Occurrences.Single(row => row.State == OccurrenceState.Active).TaskId).IsEqualTo(successor.Id.ToString("D"));
+            await Assert.That((await device.Tasks.GetAsync(successor.Id.ToString("D")))!.PlannedDate).IsEqualTo(day.AddDays(1));
+            await Assert.That((await device.Tasks.ListAssigneesAsync(successor.Id.ToString("D"))).Single().MemberId)
+                .IsEqualTo(editor.ProfileId.ToString("D"));
+        }
+        var copied = await owner.Desktop.Store.QueryAsync(async (data, ct) =>
+            (Children: await data.Subtasks.ListByTaskAsync(successor.Id.ToString("D"), ct),
+             Reminders: await data.ReminderRules.ListByTaskAsync(successor.Id.ToString("D"), ct)));
+        await Assert.That(copied.Children.Single().Title).IsEqualTo("Recurring checklist item");
+        await Assert.That(copied.Children.Single().Status).IsEqualTo(TaskItemStatus.NotStarted);
+        await Assert.That(copied.Reminders.Single().OffsetMinutes).IsEqualTo(-15);
+        var list = await phone.GetFromJsonAsync<JsonElement>($"/v1/web/lists/{listId}/tasks");
+        await Assert.That(list.GetProperty("tasks").EnumerateArray().Count(row => row.GetProperty("isRecurring").GetBoolean()
+            && !row.GetProperty("isTerminal").GetBoolean())).IsEqualTo(1);
+
+        using var last = await WebFlow.PostAsync(phone, session, $"/v1/web/tasks/{successor.Id}/complete");
+        last.EnsureSuccessStatusCode();
+        await Assert.That((await last.Content.ReadFromJsonAsync<WebTask>())!.NextOccurrence).IsNull();
+    }
+
+    [Test]
+    public async Task PhoneParts_CloseOnlyAfterBothAssigneesAndRefuseViewer()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var owner = await world.AddPersonAsync("parts-owner@example.com", "Ada");
+        var editor = await world.AddPersonAsync("parts-editor@example.com", "Bo");
+        var viewer = await world.AddPersonAsync("parts-viewer@example.com", "Cy");
+        var (space, _, taskId) = await ShareAsync(world, owner, editor);
+        await viewer.Spaces().JoinWithLinkAsync(await InviteAsync(owner, space, SpaceMember.ViewerRole));
+
+        var current = (await owner.Desktop.Tasks.GetAsync(taskId))!;
+        foreach (var person in new[] { owner, editor })
+            current = (await owner.Desktop.Tasks.ChangeAssigneeAsync(new(Op(), taskId, current.Version, person.ProfileId.ToString("D"), true))).Task;
+        await owner.Desktop.Tasks.SetAssignModeAsync(new(Op(), taskId, current.Version, TaskAssignMode.Each));
+        await world.SettleAsync();
+
+        using var ownerPhone = world.Server.NewBrowser();
+        using var editorPhone = world.Server.NewBrowser();
+        using var viewerPhone = world.Server.NewBrowser();
+        using var ownerSignIn = await WebFlow.SignInAsync(world.Server, ownerPhone, owner.Email);
+        using var editorSignIn = await WebFlow.SignInAsync(world.Server, editorPhone, editor.Email);
+        using var viewerSignIn = await WebFlow.SignInAsync(world.Server, viewerPhone, viewer.Email);
+        var ownerSession = await WebFlow.SessionAsync(ownerPhone);
+        var editorSession = await WebFlow.SessionAsync(editorPhone);
+        var viewerSession = await WebFlow.SessionAsync(viewerPhone);
+        var path = $"/v1/web/tasks/{taskId}/complete";
+        using var denied = await WebFlow.PostAsync(viewerPhone, viewerSession, path);
+        await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+
+        using var first = await WebFlow.PostAsync(ownerPhone, ownerSession, path);
+        first.EnsureSuccessStatusCode();
+        var open = (await first.Content.ReadFromJsonAsync<WebTask>())!;
+        await Assert.That(open.IsTerminal).IsFalse();
+        await Assert.That(open.Assignees.Single(assignee => assignee.CompletedAt is null).MemberId).IsEqualTo(editor.ProfileId);
+        using var retry = await WebFlow.PostAsync(ownerPhone, ownerSession, path);
+        var retried = (await retry.Content.ReadFromJsonAsync<WebTask>())!;
+        await Assert.That(retried.Assignees.Single(assignee => assignee.IsMe).CompletedAt)
+            .IsEqualTo(open.Assignees.Single(assignee => assignee.IsMe).CompletedAt);
+        await world.SettleAsync();
+        await Assert.That((await editor.Desktop.Tasks.GetAsync(taskId))!.Status).IsEqualTo(TaskItemStatus.NotStarted);
+
+        using var last = await WebFlow.PostAsync(editorPhone, editorSession, path);
+        last.EnsureSuccessStatusCode();
+        var done = (await last.Content.ReadFromJsonAsync<WebTask>())!;
+        await Assert.That(done.IsTerminal).IsTrue();
+        await Assert.That(done.Assignees.All(assignee => assignee.CompletedAt is not null)).IsTrue();
+        await world.SettleAsync();
+        foreach (var device in new[] { owner.Desktop, editor.Desktop })
+            await Assert.That((await device.Tasks.GetAsync(taskId))!.Status).IsEqualTo(TaskItemStatus.Done);
+
+        await using var db = ServerDatabase.Open(world.Server.ConnectionString);
+        await Assert.That(await db.SyncChanges.CountAsync(row => row.AccountId == Guid.Parse(space) && row.Kind == "task_assignee"
+            && row.EntityKey == taskId + "|" + owner.ProfileId.ToString("D") && row.OriginDevice == ownerSession.DeviceId)).IsEqualTo(1);
     }
 
     [Test]

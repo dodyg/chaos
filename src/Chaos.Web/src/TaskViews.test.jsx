@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { createRoot } from "react-dom/client";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
+import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { assertServerShape } from "./contractSupport.js";
 
@@ -15,6 +15,11 @@ Object.assign(globalThis, {
   HTMLElement: dom.window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
 });
+
+dom.window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+const { createRoot } = await import("react-dom/client");
 
 const ids = {
   personal: "00000000-0000-4000-8000-000000000001",
@@ -163,62 +168,70 @@ test("a viewer's list is read-only while an editor's list can be completed", asy
   }
 });
 
-test("a task whose assignees must each complete it is completed on the desktop; reopening and My Day stay here", async () => {
+test("an assignee can complete their part and then sees who remains", async () => {
   const acted = [];
   const route = { href: `#list/${ids.planning}` };
   const studio = { ...spaces[1], role: 2, canChange: true };
-  const each = (extra = {}) =>
-    task({ canChange: true, eachMustComplete: true, assignees: [person(ids.omar, "Omar"), person(ids.me, "Mina", true)], ...extra });
-  const onAct = (item, action) => acted.push(action);
-  assertServerShape("WebTask", each());
-  const list = await render(<TaskList tasks={[each()]} route={route} canWrite act={onAct} />);
+  const each = task({ canChange: true, eachMustComplete: true, assignees: [person(ids.omar, "Omar"), person(ids.me, "Mina", true)] });
+  const onAct = (_, action) => acted.push(action);
+  const list = await render(<TaskList tasks={[each]} route={route} canWrite act={onAct} />);
   try {
     const check = list.host.querySelector("button.task-check");
-    assert.equal(check.disabled, true);
-    assert.equal(check.getAttribute("aria-label"), "Complete on desktop");
-    assert.equal(check.getAttribute("title"), "Complete on desktop");
+    assert.equal(check.disabled, false);
+    assert.match(check.getAttribute("aria-label"), /^My part complete/);
+    await act(async () => check.click());
+    assert.deepEqual(acted, ["complete"]);
   } finally {
     await list.close();
   }
 
-  const open = await render(
-    <TaskDetail task={each()} list={studio.lists[0]} space={studio} back={route.href} canWrite offline={false} act={onAct} />,
-  );
+  const submitted = {
+    ...each,
+    assignees: [each.assignees[0], { ...each.assignees[1], completedAt: "2026-11-24T10:00:00Z" }],
+  };
+  assertServerShape("WebTask", submitted);
+  const detail = await render(<TaskDetail task={submitted} list={studio.lists[0]} space={studio} back={route.href} canWrite act={onAct} />);
   try {
-    assert.match(open.host.querySelector(".task-actions .inline-hint").textContent, /Each assignee completes their part on desktop/);
-    const [myDay] = open.host.querySelectorAll(".task-actions button");
-    assert.equal(myDay.textContent, "Add to My Day");
-    assert.equal(myDay.disabled, false);
-    await act(async () => {
-      myDay.click();
-    });
-    assert.deepEqual(acted, ["add-to-my-day"]);
+    assert.match(detail.host.textContent, /Waiting for Omar/);
+    assert.doesNotMatch(detail.host.textContent, /My part complete/);
   } finally {
-    await open.close();
+    await detail.close();
   }
 
-  const done = await render(
-    <TaskDetail
-      task={each({ status: 4, isTerminal: true })}
-      list={studio.lists[0]}
-      space={studio}
-      back={route.href}
-      canWrite
-      offline={false}
-      act={onAct}
-    />,
-  );
+  const viewer = await render(<TaskList tasks={[{ ...each, canChange: false }]} route={route} canWrite act={onAct} />);
   try {
-    assert.equal(done.host.querySelector(".task-actions .inline-hint"), null);
-    const [reopen] = done.host.querySelectorAll(".task-actions button");
-    assert.equal(reopen.textContent, "Reopen task");
-    assert.equal(reopen.disabled, false);
-    await act(async () => {
-      reopen.click();
-    });
-    assert.deepEqual(acted, ["add-to-my-day", "reopen"]);
+    assert.equal(viewer.host.querySelector("button.task-check").disabled, true);
   } finally {
-    await done.close();
+    await viewer.close();
+  }
+});
+
+test("a recurring task can be completed and the next occurrence shows its date and host", async () => {
+  const acted = [];
+  const original = task({ isRecurring: true, canChange: true });
+  const view = await render(<TaskDetail task={original} back="#my-day" canWrite act={(_, action) => acted.push(action)} />);
+  try {
+    const complete = [...view.host.querySelectorAll("button")].find((button) => button.textContent === "Complete occurrence");
+    await act(async () => complete.click());
+    assert.deepEqual(acted, ["complete"]);
+  } finally {
+    await view.close();
+  }
+
+  const completed = {
+    ...original,
+    isTerminal: true,
+    status: 4,
+    nextOccurrence: { id: ids.entry, date: "2026-11-25", assignees: [person(ids.omar, "Omar")] },
+  };
+  assertServerShape("WebTask", completed);
+  const next = await render(<TaskDetail task={completed} back="#my-day" canWrite />);
+  try {
+    const link = next.host.querySelector(`a[href^="#task/${ids.entry}"]`);
+    assert.match(link.textContent, /Next occurrence/);
+    assert.match(link.parentElement.textContent, /Omar/);
+  } finally {
+    await next.close();
   }
 });
 
@@ -309,6 +322,63 @@ test("a personal task has no space or assignee row and can be completed", async 
       complete.click();
     });
     assert.deepEqual(acted, ["complete"]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("task editor keeps a failed draft and retries only edited fields", async () => {
+  const submissions = [];
+  let closed = 0;
+  const view = await render(
+    <TaskEditDialog
+      task={task({ notes: "Original notes", plannedDate: "2026-11-25", dueDate: "2026-11-26" })}
+      onCancel={() => closed++}
+      onSubmit={(body) => {
+        submissions.push(body);
+        return submissions.length === 2;
+      }}
+    />,
+  );
+  try {
+    const notes = view.host.querySelector("textarea");
+    await act(async () => {
+      const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+      set.call(notes, "Draft from phone");
+      notes.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      notes.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      [...view.host.querySelectorAll("button")].find((button) => button.textContent === "Plan tomorrow").click();
+    });
+    const form = view.host.querySelector("form");
+    await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.match(view.host.querySelector("[role=alert]").textContent, /Could not confirm the save/);
+    assert.equal(notes.value, "Draft from phone");
+    assert.equal(closed, 0);
+    await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(submissions, Array(2).fill({ notes: "Draft from phone", planOffset: 1 }));
+    assert.equal(closed, 1);
+  } finally {
+    await view.close();
+  }
+});
+
+test("a viewer can move a shared task in their own My Day", async () => {
+  const moves = [];
+  const view = await render(
+    <TaskList
+      tasks={[task(), task({ id: ids.omar, title: "Second task" })]}
+      route={{ kind: "today", href: "#my-day" }}
+      canWrite
+      move={(...args) => moves.push(args)}
+    />,
+  );
+  try {
+    const up = view.host.querySelector('button[aria-label="Move Book the studio up"]');
+    const down = view.host.querySelector('button[aria-label="Move Book the studio down"]');
+    assert.equal(up.disabled, true);
+    assert.equal(down.disabled, false);
+    await act(async () => down.click());
+    assert.deepEqual(moves, [[ids.task, ids.omar, false]]);
   } finally {
     await view.close();
   }

@@ -14,6 +14,10 @@
     "requestId": "guid?",
     "title": "string?"
   },
+  "WebCarryDayRequest": {
+    "date": "date",
+    "fromDate": "date"
+  },
   "WebDayMember": {
     "entity": "WebEntity?",
     "isActive": "boolean",
@@ -27,6 +31,16 @@
     "members": "list<WebDayMember>",
     "weekKey": "string?",
     "weekRevision": "number?"
+  },
+  "WebEditTaskRequest": {
+    "dueDate": "date?",
+    "notes": "string?",
+    "planOffset": "number?",
+    "plannedDate": "date?",
+    "setDueDate": "boolean",
+    "setPlannedDate": "boolean",
+    "status": "number?",
+    "title": "string?"
   },
   "WebList": {
     "id": "guid",
@@ -52,6 +66,17 @@
     "videoUrl": "string?",
     "webUrl": "string?"
   },
+  "WebMoveDayTaskRequest": {
+    "before": "boolean",
+    "date": "date",
+    "relativeTo": "guid",
+    "taskId": "guid"
+  },
+  "WebNextOccurrence": {
+    "assignees": "list<WebPerson>",
+    "date": "date",
+    "id": "guid"
+  },
   "WebNote": {
     "drawingHeight": "number?",
     "drawingWidth": "number?",
@@ -71,6 +96,7 @@
     "title": "string"
   },
   "WebPerson": {
+    "completedAt": "datetime?",
     "isMe": "boolean",
     "memberId": "guid",
     "name": "string"
@@ -78,6 +104,7 @@
   "WebSearchItem": {
     "detail": "string?",
     "id": "guid",
+    "isTerminal": "boolean?",
     "kind": "string",
     "snippet": "string?",
     "title": "string"
@@ -108,6 +135,7 @@
     "isRecurring": "boolean",
     "isTerminal": "boolean",
     "listId": "guid",
+    "nextOccurrence": "WebNextOccurrence?",
     "notes": "string?",
     "plannedDate": "date?",
     "plannedTime": "time?",
