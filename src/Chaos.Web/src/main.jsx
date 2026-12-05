@@ -428,12 +428,14 @@ function Screen({ route, view, canWrite, act, save, edit }) {
   if (route.kind === "lists")
     return (
       <>
-        <a className="back" href="#assigned">
-          Assigned to me
-        </a>
-        <a className="back" href="#views">
-          Saved views
-        </a>
+        <nav className="list-shortcuts" aria-label="List shortcuts">
+          <a className="back" href="#assigned">
+            Assigned to me
+          </a>
+          <a className="back" href="#views">
+            Saved views
+          </a>
+        </nav>
         <ListPicker spaces={data.spaces} />
       </>
     );
