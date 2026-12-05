@@ -7,6 +7,7 @@ using Chaos.Application.Boards;
 using Chaos.Application.Capture;
 using Chaos.Application.Containers;
 using Chaos.Application.Contracts;
+using Chaos.Application.Feeds;
 using Chaos.Application.GitHub;
 using Chaos.Application.History;
 using Chaos.Application.Pad;
@@ -20,11 +21,13 @@ using Chaos.Application.Tags;
 using Chaos.Application.Tasks;
 using Chaos.Application.Transfer;
 using Chaos.Domain.Capture;
+using Chaos.Domain.Feeds;
 using Chaos.Domain.Recurrence;
 using Chaos.Domain.Summaries;
 using Chaos.Domain.Tasks;
 using Chaos.Infrastructure.Sqlite;
 using Chaos.Infrastructure.Activity;
+using Chaos.Infrastructure.Feeds;
 using Chaos.Infrastructure.Sync;
 using Chaos.Infrastructure.Tests.DataProtection;
 using Chaos.Infrastructure.Tests.Testing;
@@ -51,6 +54,7 @@ public sealed class SyncCatalogFlushCoverageTests
     private const string GitHub = "github";
     private const string Board = "board";
     private const string Calendars = "calendars";
+    private const string Feeds = "feeds";
 
     /// <summary>Which scenario group produces each kind. Every non-LocalOnly catalog kind is
     /// either here or in <see cref="UnreachableKinds"/> (the guard test below enforces that).</summary>
@@ -122,6 +126,7 @@ public sealed class SyncCatalogFlushCoverageTests
         ["calendar_event_link"] = Calendars,
         ["google_account"] = Calendars,
         ["time_block_event"] = Calendars,
+        ["feed_subscription"] = Feeds,
 
         ["local_agent"] = "agents",
         ["local_agent_access"] = "agents",
@@ -261,6 +266,15 @@ public sealed class SyncCatalogFlushCoverageTests
             case Calendars:
                 await CalendarsScenarioAsync(host, expected);
                 break;
+            case Feeds:
+            {
+                using var search = new FeedSearchIndex(Path.Combine(host.Root, "feed-index"));
+                var commands = new FeedCommands(host.Store, new RocketOpmlReader(), search, host.Ids, host.Clock);
+                const string url = "https://example.com/feed.xml";
+                await commands.SubscribeAsync(url, CancellationToken.None);
+                expected["feed_subscription"] = FeedSubscription.Key(url);
+                break;
+            }
             default:
                 throw new InvalidOperationException($"Unknown scenario group: {group}");
         }
