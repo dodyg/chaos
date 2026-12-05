@@ -324,6 +324,98 @@ public sealed class SharingDesktopTests(PostgresServer postgres)
     }
 
     [Test]
+    public async Task PhoneCalendar_RespectsSpaceAndMeetingPrivacy_AndReschedulesThroughSync()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var now = new DateTimeOffset(2026, 11, 23, 22, 30, 0, TimeSpan.Zero);
+        world.Server.Clock.Advance(now - world.Server.Clock.GetUtcNow());
+        var owner = await world.AddPersonAsync("agenda-owner@example.com", "Ada");
+        var viewer = await world.AddPersonAsync("agenda-viewer@example.com", "Bo");
+        foreach (var person in new[] { owner, viewer })
+        {
+            await person.Desktop.ExecuteAsync("UPDATE Profiles SET ZoneId = 'Africa/Cairo';");
+            await person.Desktop.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        }
+        var (space, _, taskId) = await ShareAsync(world, owner, viewer);
+        await owner.Spaces().ChangeRoleAsync(space, viewer.ProfileId.ToString("D"), SpaceMember.ViewerRole);
+        var start = new DateOnly(2026, 11, 24);
+        var due = start.AddDays(13);
+        var task = (await owner.Desktop.Tasks.GetAsync(taskId))!;
+        await owner.Desktop.Tasks.UpdateDetailsAsync(new(Op(), taskId, task.Version, task.Title, task.Notes,
+            start, new TimeOnly(9, 0), "Africa/Cairo", due, null, null, TaskPriority.Normal, 45, CapacityCategory.Personal));
+
+        var personal = (await owner.Desktop.Tasks.CaptureAsync(new(Op(), "", "Private task", null))).Task;
+        await owner.Desktop.Tasks.UpdateDetailsAsync(new(Op(), personal.Id, personal.Version, personal.Title, personal.Notes,
+            start, null, null, null, null, null, TaskPriority.Normal, null, CapacityCategory.Personal));
+        await AddCalendarAsync(owner, "Ada meeting", now.AddHours(-1), now.AddHours(1));
+        await AddCalendarAsync(viewer, "Bo meeting", now.AddHours(2), now.AddHours(3));
+        await world.SettleAsync();
+
+        using var ownerPhone = world.Server.NewBrowser();
+        using var viewerPhone = world.Server.NewBrowser();
+        using var ownerSignIn = await WebFlow.SignInAsync(world.Server, ownerPhone, owner.Email);
+        using var viewerSignIn = await WebFlow.SignInAsync(world.Server, viewerPhone, viewer.Email);
+        var own = (await ownerPhone.GetFromJsonAsync<WebCalendar>("/v1/web/calendar"))!;
+        await Assert.That(own.Start).IsEqualTo(start);
+        await Assert.That(own.Days.Count).IsEqualTo(14);
+        await Assert.That(own.Days[0].Entries.Select(entry => entry.TaskId)).Contains(Guid.Parse(personal.Id));
+        await Assert.That(own.Days[0].Meetings.Single().Title).IsEqualTo("Ada meeting");
+        await Assert.That(own.Days[0].Meetings.Single().Start).IsEqualTo("00:00");
+        await Assert.That(own.Days[0].Meetings.Single().End).IsEqualTo("01:30");
+        await Assert.That(own.MeetingsAsOf).IsEqualTo(now);
+        var other = (await viewerPhone.GetFromJsonAsync<WebCalendar>("/v1/web/calendar"))!;
+        await Assert.That(other.Days[0].Entries.Single().TaskId).IsEqualTo(Guid.Parse(taskId));
+        await Assert.That(other.Days[0].Meetings.Single().Title).IsEqualTo("Bo meeting");
+
+        var sharedPath = $"/v1/web/calendar?space={space}";
+        var ownerShared = (await ownerPhone.GetFromJsonAsync<WebCalendar>(sharedPath))!;
+        var viewerShared = (await viewerPhone.GetFromJsonAsync<WebCalendar>(sharedPath))!;
+        await Assert.That(ownerShared.Days.SelectMany(day => day.Meetings).Count()).IsEqualTo(0);
+        await Assert.That(viewerShared.Days.SelectMany(day => day.Meetings).Count()).IsEqualTo(0);
+        var planned = ownerShared.Days[0].Entries.Single();
+        await Assert.That(planned).IsEqualTo(new WebCalendarEntry(Guid.Parse(taskId), task.Title, Guid.Parse(space), "planned", new TimeOnly(9, 0), 45));
+        await Assert.That(viewerShared.Days[0].Entries.Single()).IsEqualTo(planned);
+        await Assert.That(viewerShared.Days[^1].Entries.Single().Kind).IsEqualTo("due");
+        var personalPath = $"/v1/web/calendar?space={personal.SpaceId}";
+        var personalOnly = (await ownerPhone.GetFromJsonAsync<WebCalendar>(personalPath))!;
+        await Assert.That(personalOnly.Days[0].Entries.Single().TaskId).IsEqualTo(Guid.Parse(personal.Id));
+        await Assert.That(personalOnly.Days[0].Meetings.Single().Title).IsEqualTo("Ada meeting");
+        using var forbiddenSpace = await viewerPhone.GetAsync(personalPath);
+        await Assert.That(forbiddenSpace.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        var next = (await ownerPhone.GetFromJsonAsync<WebCalendar>($"/v1/web/calendar?start={start.AddDays(14):yyyy-MM-dd}"))!;
+        await Assert.That(next.Days.SelectMany(day => day.Entries).Count()).IsEqualTo(0);
+
+        var edit = new { setPlannedDate = true, plannedDate = start.AddDays(1) };
+        using var denied = await WebFlow.PostAsync(viewerPhone, await WebFlow.SessionAsync(viewerPhone), $"/v1/web/tasks/{taskId}/edit", edit);
+        await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        using var moved = await WebFlow.PostAsync(ownerPhone, await WebFlow.SessionAsync(ownerPhone), $"/v1/web/tasks/{taskId}/edit", edit);
+        moved.EnsureSuccessStatusCode();
+        await world.SettleAsync();
+        var desktopTask = (await owner.Desktop.Tasks.GetAsync(taskId))!;
+        await Assert.That(desktopTask.PlannedDate).IsEqualTo(edit.plannedDate);
+        await Assert.That(desktopTask.PlannedTime).IsEqualTo(planned.Time);
+        await Assert.That(desktopTask.DueDate).IsEqualTo(due);
+
+        async Task AddCalendarAsync(SharingPerson person, string title, DateTimeOffset begin, DateTimeOffset end)
+        {
+            var sourceId = Guid.NewGuid().ToString("D");
+            await person.Desktop.Store.ExecuteAsync(async (session, ct) =>
+            {
+                await session.Calendars.AddSourceAsync(new CalendarSourceRecord
+                {
+                    Id = sourceId, Version = 1, CreatedAtUtc = now, UpdatedAtUtc = now, Provider = CalendarProvider.Google,
+                    ExternalId = "primary", Name = "Calendar", Color = "#123456", CountsAsBusy = true, Enabled = true, Position = 0,
+                }, ct);
+                await session.Calendars.ReplaceEventsAsync(sourceId,
+                    [new CalendarEventRecord(sourceId, "meeting", begin, end, false, null, null,
+                        title, null, "https://example.com/join", null, true, now)], ct);
+                await session.Calendars.SaveStateAsync(new CalendarSourceState(sourceId, now, now, null, null, null), ct);
+                return 0;
+            }, CancellationToken.None);
+        }
+    }
+
+    [Test]
     public async Task Phase3_PhoneAgendaAndCapture_SyncDatesAndDeduplicateRetriedText()
     {
         await using var world = await SharingWorld.StartAsync(postgres);

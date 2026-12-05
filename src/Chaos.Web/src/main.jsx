@@ -20,6 +20,7 @@ import { canChangeIn, ListPicker, namesOf, roleSentence, spaceOf, TaskDetail, Ta
 import { usePwa } from "./usePwa.js";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
+import { CalendarAgenda, calendarHref } from "./CalendarAgenda.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
 import { FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
@@ -62,9 +63,19 @@ function getRoute(hash) {
     };
   }
   if (kind === "week") return { kind, path: "/week", href: "#week", tab: "today" };
+  if (kind === "calendar") {
+    const params = new URLSearchParams(query);
+    const start = params.get("start");
+    const space = params.get("space")?.toLowerCase();
+    const selectedSpace = guid.test(space) ? space : null;
+    const href = calendarHref(/^\d{4}-\d{2}-\d{2}$/.test(start ?? "") ? start : null, selectedSpace);
+    return { kind, path: `/${href.slice(1)}`, selectedSpace, tab: "today" };
+  }
   if (kind === "task" && guid.test(id)) {
     const from = new URLSearchParams(query).get("from");
+    const fromCalendar = /^#calendar(?:\?|$)/.test(from ?? "");
     const back =
+      fromCalendar ||
       from === "#week" ||
       from === "#assigned" ||
       /^#standard\/[a-z-]+\?offset=\d+$/.test(from ?? "") ||
@@ -75,7 +86,7 @@ function getRoute(hash) {
       (from?.startsWith("#list/") && guid.test(from.slice(6)))
         ? from
         : "#my-day";
-    return { kind, id, path: `/tasks/${id}`, back, tab: back === "#my-day" || back === "#week" ? "today" : "lists" };
+    return { kind, id, path: `/tasks/${id}`, back, tab: fromCalendar || back === "#my-day" || back === "#week" ? "today" : "lists" };
   }
   if (kind === "pad" || kind === "pages") {
     const from = new URLSearchParams(query).get("from");
@@ -370,7 +381,7 @@ function App() {
 
 function Screen({ route, view, canWrite, act, save, edit }) {
   const { mode, lists, spaces } = view;
-  const onlineReference = ["pad", "pages", "view", "views", "standard", "feeds"].includes(route.kind);
+  const onlineReference = ["pad", "pages", "view", "views", "standard", "feeds", "calendar"].includes(route.kind);
   const data = onlineReference && !view.connected ? null : view.data;
   if (route.kind === "search" && mode !== "loading" && mode !== "error")
     return (
@@ -398,6 +409,11 @@ function Screen({ route, view, canWrite, act, save, edit }) {
         <Button variant="outline" className="mobile-action" onClick={view.refresh}>
           Try again
         </Button>
+        {route.kind === "calendar" && route.path !== "/calendar" && (
+          <Button asChild variant="link" className="text-button">
+            <a href="#calendar">Open today’s calendar</a>
+          </Button>
+        )}
       </div>
     );
   if (!data)
@@ -407,6 +423,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
           {{
             today: "My Day",
             week: "My Week",
+            calendar: "Calendar",
             assigned: "Assigned to me",
             task: "Task",
             pad: "Personal pad",
@@ -414,7 +431,11 @@ function Screen({ route, view, canWrite, act, save, edit }) {
             feeds: "Feeds",
           }[route.kind] ?? "Lists"}
         </h1>
-        <p>This view has not been saved on this device. Reconnect to open it.</p>
+        <p>
+          {route.kind === "calendar"
+            ? "Reconnect to view your calendar."
+            : "This view has not been saved on this device. Reconnect to open it."}
+        </p>
         <Button asChild variant="link" className="text-button">
           <a href="#my-day">Back to My Day</a>
         </Button>
@@ -436,6 +457,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
     );
   }
   if (route.kind === "week") return <WeekAgenda week={data} />;
+  if (route.kind === "calendar") return <CalendarAgenda agenda={data} spaces={spaces} selectedSpace={route.selectedSpace} />;
   if (route.kind === "feeds") return <FeedViews feeds={data} id={route.id} session={view.session} loadArticles={readFeedArticles} />;
   if (route.kind === "standard-views") return <StandardViewPicker />;
   if (route.kind === "lists")
@@ -483,9 +505,14 @@ function Screen({ route, view, canWrite, act, save, edit }) {
         </Badge>
       </div>
       {today && (
-        <a className="back" href="#week">
-          My Week
-        </a>
+        <nav className="list-shortcuts" aria-label="Planning shortcuts">
+          <a className="back" href="#week">
+            My Week
+          </a>
+          <a className="back" href="#calendar">
+            Calendar
+          </a>
+        </nav>
       )}
       {space?.isShared && (
         <p className={viewer ? "notice" : "reading-meta"} role={viewer ? "status" : undefined}>

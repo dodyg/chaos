@@ -25,6 +25,11 @@ Task notes, saved view results, and reference material are fetched while connect
 the browser's offline task data. Lists of the shared spaces you belong to appear below Personal,
 grouped by space with your role there.
 
+Open **Calendar** from My Day to see 14 days of planned tasks, deadlines, and meetings. Use the
+space picker to narrow the agenda, and tap a task to edit its dates if you have permission.
+Meetings come from calendars synced by desktop and appear in All spaces and Personal for the
+signed-in user. The agenda requires a connection.
+
 ## Goal
 
 Open your tasks on a phone through a URL, with no app store. Installable with "Add to Home Screen".

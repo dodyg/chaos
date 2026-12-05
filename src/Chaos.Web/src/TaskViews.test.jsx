@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
 import { Capture } from "./Capture.jsx";
+import { CalendarAgenda } from "./CalendarAgenda.jsx";
 import { FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
@@ -383,6 +384,74 @@ test("a viewer can move a shared task in their own My Day", async () => {
     assert.equal(down.disabled, false);
     await act(async () => down.click());
     assert.deepEqual(moves, [[ids.task, ids.omar, false]]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("Calendar lists fourteen dates and keeps the selected range and space in navigation", async () => {
+  const start = "2026-12-29";
+  const selectedSpace = ids.studio;
+  const meeting = {
+    id: "meeting",
+    title: "Design review",
+    allDay: false,
+    startUtc: "2026-12-29T09:00:00Z",
+    endUtc: "2026-12-29T09:30:00Z",
+    start: "09:00",
+    end: "09:30",
+    videoUrl: "https://example.test/join",
+    webUrl: null,
+    color: null,
+    busy: true,
+  };
+  const planned = {
+    taskId: ids.task,
+    title: "Book the studio",
+    spaceId: ids.studio,
+    kind: "planned",
+    time: "11:30:00",
+    estimateMinutes: 45,
+  };
+  const days = Array.from({ length: 14 }, (_, offset) => ({
+    date: new Date(Date.UTC(2026, 11, 29 + offset)).toISOString().slice(0, 10),
+    entries: offset === 0 ? [planned] : offset === 13 ? [{ ...planned, kind: "due", time: null, estimateMinutes: null }] : [],
+    meetings: offset === 0 ? [meeting] : [],
+  }));
+  const agenda = {
+    start,
+    today: start,
+    previous: "2026-12-15",
+    next: "2027-01-12",
+    meetingsAsOf: null,
+    meetingsPending: false,
+    meetingsStale: false,
+    days,
+  };
+  assertServerShape("WebCalendar", agenda);
+  const view = await render(<CalendarAgenda agenda={agenda} spaces={spaces} selectedSpace={null} />);
+  try {
+    const sections = view.host.querySelectorAll(".calendar-day");
+    assert.equal(sections.length, 14);
+    assert.deepEqual(
+      [...sections[0].querySelectorAll(".row-title")].map((row) => row.textContent),
+      ["Design reviewMeeting · 09:00–09:30", "Book the studioPlanned · 11:30 · 45 min · Studio"],
+    );
+    assert.equal(sections[0].querySelector('[aria-label="Join Design review"]').href, meeting.videoUrl);
+    assert.match(sections[13].textContent, /Book the studioDue/);
+    const taskLink = sections[0].querySelector('a[href^="#task"]').getAttribute("href");
+    assert.equal(new URLSearchParams(taskLink.split("?")[1]).get("from"), `#calendar?start=${start}`);
+    assert.equal(view.host.querySelector('[aria-label="Next 14 days"]').getAttribute("href"), "#calendar?start=2027-01-12");
+    const select = view.host.querySelector("select");
+    assert.deepEqual(
+      [...select.options].map((option) => option.textContent),
+      ["All spaces", "Personal", "Studio"],
+    );
+    await act(async () => {
+      select.value = selectedSpace;
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    assert.equal(window.location.hash, `#calendar?start=${start}&space=${selectedSpace}`);
   } finally {
     await view.close();
   }

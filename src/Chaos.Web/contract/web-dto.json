@@ -13,6 +13,29 @@
     "sha256": "string",
     "streamId": "guid"
   },
+  "WebCalendar": {
+    "days": "list<WebCalendarDay>",
+    "meetingsAsOf": "datetime?",
+    "meetingsPending": "boolean",
+    "meetingsStale": "boolean",
+    "next": "date?",
+    "previous": "date?",
+    "start": "date",
+    "today": "date"
+  },
+  "WebCalendarDay": {
+    "date": "date",
+    "entries": "list<WebCalendarEntry>",
+    "meetings": "list<WebMeeting>"
+  },
+  "WebCalendarEntry": {
+    "estimateMinutes": "number?",
+    "kind": "string",
+    "spaceId": "guid",
+    "taskId": "guid",
+    "time": "time?",
+    "title": "string"
+  },
   "WebCaptureRequest": {
     "listId": "guid?",
     "plannedDate": "date?",

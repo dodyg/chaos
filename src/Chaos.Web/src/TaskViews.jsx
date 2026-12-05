@@ -207,9 +207,10 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
   const remaining = (task.assignees ?? []).filter((assignee) => !assignee.completedAt);
   const next = task.nextOccurrence;
   const updates = task.updates ?? [];
-  const backLabel =
-    { "#my-day": "My Day", "#week": "My Week", "#assigned": "Assigned to me" }[back] ??
-    (back.startsWith("#search") ? "Search" : back.startsWith("#view/") ? "Saved view" : (list?.name ?? "Lists"));
+  const backLabel = /^#calendar(?:\?|$)/.test(back)
+    ? "Calendar"
+    : ({ "#my-day": "My Day", "#week": "My Week", "#assigned": "Assigned to me" }[back] ??
+      (back.startsWith("#search") ? "Search" : back.startsWith("#view/") ? "Saved view" : (list?.name ?? "Lists")));
   return (
     <>
       <a className="back" href={back}>

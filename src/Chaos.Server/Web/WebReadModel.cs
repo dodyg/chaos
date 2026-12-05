@@ -225,7 +225,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     public async Task<WebToday> TodayAsync(ReadScope scope, CancellationToken ct)
     {
         var (today, zone) = await LocalDayAsync(scope.Account, clock.GetUtcNow(), ct);
-        var meetings = await MeetingsAsync(scope.Account, today, zone, ct);
+        var meetings = MeetingsOn(await MeetingCachesAsync(scope.Account, ct), today, zone);
         var plan = await DayPlanAsync(scope, today, ct);
         var members = plan is null ? [] : OrderedDayMembers(plan).ToArray();
         if (members.Length == 0)
@@ -252,24 +252,19 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
             .Select(task => task.Id.ToString("D")).ToHashSet();
     }
 
-    private async Task<IReadOnlyList<WebMeeting>> MeetingsAsync(Account account, DateOnly today, TimeZoneInfo zone, CancellationToken ct)
+    private sealed record MeetingCache(string SourceId, string? Color, bool CountsAsBusy, CalendarCacheSnapshot? Snapshot);
+
+    private async Task<IReadOnlyList<MeetingCache>> MeetingCachesAsync(Account account, CancellationToken ct)
     {
-        var sources = (await Rows(account.Id, "calendar_source").ToListAsync(ct)).ToDictionary(row => row.EntityKey, row => new WebEntity(row));
-        var caches = await Rows(account.Id, "calendar_cache").ToListAsync(ct);
-        var start = TimeZoneInfo.ConvertTimeToUtc(today.ToDateTime(TimeOnly.MinValue), zone);
-        var end = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
-        var meetings = new List<WebMeeting>();
-        foreach (var row in caches)
-        {
-            if (!sources.TryGetValue(row.EntityKey, out var source) || source.IsDeleted || source.Number("enabled", "Enabled") != 1) continue;
-            var cache = JsonSerializer.Deserialize<CalendarCacheSnapshot>(row.Groups);
-            if (cache is null) continue;
-            meetings.AddRange(cache.Events.Where(e => e.AllDay ? e.StartDate <= today && e.EndDate > today : e.StartUtc < end && e.EndUtc > start)
-                .Select(e => new WebMeeting(row.EntityKey + ":" + e.ExternalId, e.Title, e.AllDay, e.StartUtc, e.EndUtc,
-                    TimeZoneInfo.ConvertTime(e.StartUtc, zone).ToString("HH:mm", CultureInfo.InvariantCulture),
-                    TimeZoneInfo.ConvertTime(e.EndUtc, zone).ToString("HH:mm", CultureInfo.InvariantCulture), e.VideoUrl, e.WebUrl, source.Text("look", "Color"), e.Busy && source.Number("busy", "CountsAsBusy") == 1)));
-        }
-        return [.. meetings.OrderByDescending(m => m.AllDay).ThenBy(m => m.StartUtc).ThenBy(m => m.Title)];
+        var sources = (await Rows(account.Id, "calendar_source").ToListAsync(ct))
+            .Select(row => (row.EntityKey, Entity: new WebEntity(row)))
+            .Where(source => !source.Entity.IsDeleted && source.Entity.Number("enabled", "Enabled") == 1)
+            .ToArray();
+        if (sources.Length == 0) return [];
+        var caches = (await Rows(account.Id, "calendar_cache").ToListAsync(ct)).ToDictionary(row => row.EntityKey);
+        return [.. sources.Select(source => new MeetingCache(source.EntityKey, source.Entity.Text("look", "Color"),
+            source.Entity.Number("busy", "CountsAsBusy") == 1,
+            caches.TryGetValue(source.EntityKey, out var row) ? JsonSerializer.Deserialize<CalendarCacheSnapshot>(row.Groups) : null))];
     }
 
     /// <summary>The task with its diary, assignees and My Day membership, or null when the caller cannot read it or its list.</summary>

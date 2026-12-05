@@ -10,6 +10,7 @@ internal static class WebReadEndpoints
     public static RouteGroupBuilder MapWebReads(this RouteGroupBuilder web)
     {
         web.MapGet("/today", Today);
+        web.MapGet("/calendar", Calendar);
         web.MapGet("/week", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
             await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
                 ? Results.Ok(await model.WeekAsync(scope, ct)) : Results.Unauthorized());
@@ -54,6 +55,16 @@ internal static class WebReadEndpoints
         await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
             ? Results.Ok(await model.TodayAsync(scope, ct))
             : Results.Unauthorized();
+
+    private static async Task<IResult> Calendar(DateOnly? start, Guid? space, ClaimsPrincipal user, WebReadModel model, CancellationToken ct)
+    {
+        var scope = await model.ScopeAsync(WebCaller.From(user).AccountId, ct);
+        if (scope is null) return Results.Unauthorized();
+        if (space is { } id && id != scope.Account.PersonalSpaceId && scope.Space(id) is null) return Results.NotFound();
+        if (start is { } date && (date < WebReadModel.FirstCalendarStart || date > WebReadModel.LastCalendarStart))
+            return Results.BadRequest(new { Detail = "The 14-day range falls outside the supported calendar dates." });
+        return Results.Ok(await model.CalendarAsync(scope, start, space, ct));
+    }
 
     private static async Task<IResult> Lists(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
         await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope

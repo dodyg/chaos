@@ -12,6 +12,7 @@ const holders = {
   update: ["WebUpdate"],
   person: ["WebPerson"],
   meeting: ["WebMeeting"],
+  agenda: ["WebCalendar"],
   item: ["WebSearchItem", "WebPage", "WebNote", "WebList"],
   page: ["WebPage"],
   note: ["WebNote"],
@@ -19,7 +20,7 @@ const holders = {
   parent: ["WebPage"],
   appearance: ["WebAppearance"],
 };
-const files = ["main.jsx", "TaskViews.jsx", "SearchScreen.jsx", "mobileData.js", "pageContent.js"];
+const files = ["main.jsx", "CalendarAgenda.jsx", "TaskViews.jsx", "SearchScreen.jsx", "mobileData.js", "pageContent.js"];
 
 test("every property the PWA reads from a server record exists in the server contract", () => {
   const unknown = [];
