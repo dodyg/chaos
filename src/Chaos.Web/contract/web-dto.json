@@ -161,6 +161,11 @@
     "name": "string",
     "role": "number?"
   },
+  "WebStandardViewPage": {
+    "offset": "number",
+    "tasks": "list<WebTask>",
+    "total": "number"
+  },
   "WebTask": {
     "assignees": "list<WebPerson>",
     "canChange": "boolean",

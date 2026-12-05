@@ -1,5 +1,17 @@
 import React from "react";
-import { BookOpen, CalendarDays, ChevronLeft, ChevronRight, StickyNote } from "lucide-react";
+import {
+  AlarmClock,
+  BookOpen,
+  CalendarCheck,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  Handshake,
+  Hourglass,
+  StickyNote,
+  User,
+} from "lucide-react";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 import DrawingView from "./DrawingView.jsx";
 import { TaskList } from "./TaskViews.jsx";
@@ -8,6 +20,42 @@ import { pageContent } from "./pageContent.js";
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const readDate = (date) => shortDate.format(new Date(date + "T00:00:00Z"));
 const spaceName = (spaces, id) => spaces.find((space) => space.id === id)?.name ?? "Personal";
+
+export const standardViews = {
+  today: { title: "Today", icon: CalendarCheck },
+  upcoming: { title: "Upcoming", icon: CalendarDays },
+  overdue: { title: "Overdue", icon: AlarmClock },
+  waiting: { title: "Waiting", icon: Hourglass },
+  "recently-completed": { title: "Recently completed", icon: CircleCheck },
+  assigned: { title: "Assigned to me", icon: User },
+  delegated: { title: "Delegated by me", icon: Handshake },
+};
+
+export function StandardViewPicker() {
+  return (
+    <>
+      <a className="back" href="#lists">
+        Lists
+      </a>
+      <div className="screen-heading">
+        <h1>Standard views</h1>
+      </div>
+      <ul className="rows">
+        {Object.entries(standardViews).map(([name, { title, icon: Icon }]) => (
+          <li key={name}>
+            <a className="list-row" href={`#standard/${name}`}>
+              <span className="list-icon">
+                <Icon size={18} />
+              </span>
+              <span className="row-title">{title}</span>
+              <ChevronRight className="row-arrow" size={18} />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 function groupBySpace(items, spaces) {
   const groups = new Map();
@@ -50,14 +98,18 @@ export function ViewPicker({ views, spaces }) {
 }
 
 export function ViewResults({ data, route, canWrite, act }) {
-  const { view, tasks, offset, total } = data;
+  const standard = route.kind === "standard";
+  const title = standard ? standardViews[route.name].title : data.view.name;
+  const back = standard ? { href: "#standard-views", text: "Standard views" } : { href: "#views", text: "Saved views" };
+  const href = standard ? `#standard/${route.name}` : `#view/${data.view.id}`;
+  const { tasks, offset, total } = data;
   return (
     <>
-      <a className="back" href="#views">
-        Saved views
+      <a className="back" href={back.href}>
+        {back.text}
       </a>
       <div className="screen-heading">
-        <h1>{view.name}</h1>
+        <h1>{title}</h1>
       </div>
       {tasks.length ? (
         <TaskList tasks={tasks} route={route} canWrite={canWrite} act={act} />
@@ -65,14 +117,14 @@ export function ViewResults({ data, route, canWrite, act }) {
         <p className="reading-meta">{total ? "There are no results on this page." : "No tasks match this view."}</p>
       )}
       {(offset > 0 || offset + tasks.length < total) && (
-        <nav className="reference-pagination" aria-label="Saved view results">
+        <nav className="list-shortcuts" aria-label="Result pages">
           {offset > 0 && (
-            <a className="back" href={`#view/${view.id}?offset=${Math.max(0, offset - 100)}`}>
+            <a className="back" href={`${href}?offset=${Math.max(0, offset - 100)}`}>
               Previous
             </a>
           )}
           {offset + tasks.length < total && tasks.length > 0 && (
-            <a className="back" href={`#view/${view.id}?offset=${offset + tasks.length}`}>
+            <a className="back" href={`${href}?offset=${offset + tasks.length}`}>
               Next
             </a>
           )}

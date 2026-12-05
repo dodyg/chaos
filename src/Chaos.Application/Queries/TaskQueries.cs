@@ -148,7 +148,7 @@ public sealed class TaskQueries(IApplicationStore store, TimeProvider clock)
         DateTimeOffset? completedBefore = spec.Completed?.To is { } to ? StartOfLocalDayUtc(context.Zone, to.AddDays(1)) : null;
         if (spec.View == TaskView.RecentlyCompleted)
         {
-            var recent = StartOfLocalDayUtc(context.Zone, today.AddDays(-(spec.RecentDays - 1)));
+            var recent = StartOfLocalDayUtc(context.Zone, StandardViewDates.RecentFrom(today, spec.RecentDays));
             completedFrom = completedFrom is { } explicitFrom && explicitFrom > recent ? explicitFrom : recent;
         }
 

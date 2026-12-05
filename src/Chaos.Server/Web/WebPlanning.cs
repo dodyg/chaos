@@ -55,26 +55,6 @@ internal sealed partial class WebReadModel
         DateOnly? InWeek(DateOnly? date) => date >= start && date <= end ? date : null;
     }
 
-    public async Task<WebAssigned> AssignedAsync(ReadScope scope, CancellationToken ct)
-    {
-        if (scope.Account.ProfileId is not { } profile) return new([]);
-        var streams = scope.StreamIds;
-        var member = profile.ToString("D");
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities" WHERE "StreamId" = ANY({streams}) AND "Kind" = 'task_assignee'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND split_part("EntityKey", '|', 2) = {member}
-              AND "Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NULL
-            """).AsNoTracking().ToListAsync(ct);
-        var keys = rows.Select(row => row.EntityKey.Split('|')[0]).Distinct().ToArray();
-        if (keys.Length == 0) return new([]);
-        var assigned = rows.Select(row => (row.AccountId, row.EntityKey.Split('|')[0])).ToHashSet();
-        var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists).Select(list => list.Id).ToHashSet();
-        var tasks = (await TasksByKeyAsync(scope, keys, ct)).Where(task => !task.IsTerminal && lists.Contains(task.ListId)
-            && assigned.Contains((scope.StreamOf(task.SpaceId), task.Id.ToString("D"))))
-            .OrderBy(task => task.DueDate ?? DateOnly.MaxValue).ThenBy(task => task.Title, StringComparer.OrdinalIgnoreCase).ThenBy(task => task.Id).ToArray();
-        return new([.. TasksWithAssignees(scope, tasks, await AssigneesAsync(scope, tasks, ct))]);
-    }
-
     private async Task<WebDelegation?> TaskDelegationAsync(ReadScope scope, Guid stream, Guid task, CancellationToken ct)
     {
         var rows = await DelegationRowsAsync(stream, task, ct);

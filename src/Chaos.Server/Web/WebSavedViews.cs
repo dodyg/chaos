@@ -12,7 +12,7 @@ internal sealed record WebSavedViewPage(WebSavedView View, IReadOnlyList<WebTask
 
 internal sealed partial class WebReadModel
 {
-    private const int SavedViewPageSize = 100;
+    private const int ViewPageSize = 100;
 
     public async Task<IReadOnlyList<WebSavedView>> SavedViewsAsync(ReadScope scope, CancellationToken ct) =>
         [.. (await Rows(scope.StreamIds, "saved_view").ToListAsync(ct))
@@ -43,8 +43,6 @@ internal sealed partial class WebReadModel
         }
 
         var streams = row.AccountId == scope.AccountId ? scope.StreamIds : new[] { row.AccountId };
-        var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists)
-            .Where(list => !list.IsArchived).ToDictionary(list => list.Id);
         var conditions = ViewNodes(definition.Root).ToArray();
         var fields = conditions.Select(condition => condition.Field).ToHashSet(StringComparer.Ordinal);
         var overdue = conditions.Any(condition => condition.Date?.Relative == ViewRelative.Overdue);
@@ -53,22 +51,33 @@ internal sealed partial class WebReadModel
         var first = profile is not null && await Rows(scope.AccountId, "profile").FirstOrDefaultAsync(row => row.EntityKey == profile, ct) is { } profileRow
             ? new WebEntity(profileRow).Number("dates", "FirstWeekday") ?? 1L : 1L;
         var evaluator = await SavedViewMatch.LoadAsync(db, scope, streams, fields, overdue, today, zone, (DayOfWeek)first, clock.GetUtcNow(), ct);
-        var candidates = new List<SavedCandidate>();
+        var candidates = (await ViewCandidatesAsync(scope, streams, ct)).Where(candidate => evaluator.Matches(candidate, definition.Root)).ToArray();
+        var keys = ViewSortOrder.Keys(layout.SortField, layout.SortDescending);
+        var sorted = candidates.OrderBy(candidate => candidate,
+            Comparer<ViewCandidate>.Create((left, right) => CompareSaved(left, right, keys)));
+        offset = Math.Max(0, offset);
+        return Results.Ok(new WebSavedViewPage(view, await ViewPageAsync(scope, sorted, offset, ViewPageSize, ct), offset, candidates.Length));
+    }
+
+    private async Task<IReadOnlyList<ViewCandidate>> ViewCandidatesAsync(ReadScope scope, Guid[] streams, CancellationToken ct)
+    {
+        var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists)
+            .Where(list => !list.IsArchived).ToDictionary(list => list.Id);
+        var candidates = new List<ViewCandidate>();
         foreach (var taskRow in await Rows(streams, "task").ToListAsync(ct))
         {
             var entity = new WebEntity(taskRow);
             var task = ReadTask(taskRow.AccountId, taskRow.EntityKey, entity, scope, includeNotes: false);
-            if (task is null || !lists.TryGetValue(task.ListId, out var list)) continue;
-            var candidate = new SavedCandidate(task, entity, list.Position);
-            if (evaluator.Matches(candidate, definition.Root)) candidates.Add(candidate);
+            if (task is not null && lists.TryGetValue(task.ListId, out var list))
+                candidates.Add(new(task, entity, list.Position));
         }
+        return candidates;
+    }
 
-        var keys = ViewSortOrder.Keys(layout.SortField, layout.SortDescending);
-        var sorted = candidates.OrderBy(candidate => candidate,
-            Comparer<SavedCandidate>.Create((left, right) => CompareSaved(left, right, keys)));
-        offset = Math.Max(0, offset);
-        var page = sorted.Skip(offset).Take(SavedViewPageSize).Select(candidate => candidate.Task).ToArray();
-        return Results.Ok(new WebSavedViewPage(view, [.. TasksWithAssignees(scope, page, await AssigneesAsync(scope, page, ct))], offset, candidates.Count));
+    private async Task<IReadOnlyList<WebTask>> ViewPageAsync(ReadScope scope, IEnumerable<ViewCandidate> sorted, int offset, int limit, CancellationToken ct)
+    {
+        var tasks = sorted.Skip(offset).Take(limit).Select(candidate => candidate.Task).ToArray();
+        return [.. TasksWithAssignees(scope, tasks, await AssigneesAsync(scope, tasks, ct))];
     }
 
     private static WebSavedView? SavedView(ReadScope scope, SyncEntityRow row)
@@ -81,7 +90,7 @@ internal sealed partial class WebReadModel
     private static IEnumerable<ViewCondition> ViewNodes(ViewGroup group) =>
         group.Items.SelectMany(node => node is ViewGroup child ? ViewNodes(child) : [(ViewCondition)node]);
 
-    private static int CompareSaved(SavedCandidate a, SavedCandidate b, IReadOnlyList<(ViewSortValue Value, bool Descending)> keys)
+    private static int CompareSaved(ViewCandidate a, ViewCandidate b, IReadOnlyList<(ViewSortValue Value, bool Descending)> keys)
     {
         foreach (var (key, descending) in keys)
         {
@@ -106,7 +115,7 @@ internal sealed partial class WebReadModel
         return a.Task.Id.CompareTo(b.Task.Id);
     }
 
-    internal sealed record SavedCandidate(WebTask Task, WebEntity Entity, long ListPosition)
+    internal sealed record ViewCandidate(WebTask Task, WebEntity Entity, long ListPosition)
     {
         public string Key { get; } = Task.Id.ToString("D");
         public DateTimeOffset? Created { get; } = Entity.Instant("create", "CreatedAtUtc");

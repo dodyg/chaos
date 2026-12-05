@@ -20,7 +20,7 @@ import { usePwa } from "./usePwa.js";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
-import { ReadingView, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
+import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,18 +44,27 @@ function getRoute(hash) {
   if (kind === "search") return { kind, path: "/today", query: new URLSearchParams(query).get("q") ?? "", tab: "search" };
   if (kind === "list" && guid.test(id)) return { kind, id, path: `/lists/${id}/tasks`, href: `#list/${id}`, tab: "lists" };
   if (kind === "views") return { kind, path: "/views", tab: "lists" };
-  if (kind === "view" && guid.test(id)) {
+  if (kind === "standard-views") return { kind, path: "/lists", tab: "lists" };
+  if ((kind === "view" && guid.test(id)) || kind === "assigned" || (kind === "standard" && Object.hasOwn(standardViews, value))) {
     const requested = Number(new URLSearchParams(query).get("offset"));
     const offset = Number.isSafeInteger(requested) && requested > 0 && requested <= 2147483647 ? requested : 0;
-    return { kind, id, path: `/views/${id}?offset=${offset}`, href: `#view/${id}?offset=${offset}`, tab: "lists" };
+    if (kind === "view") return { kind, id, path: `/views/${id}?offset=${offset}`, href: `#view/${id}?offset=${offset}`, tab: "lists" };
+    const name = kind === "assigned" ? "assigned" : value;
+    return {
+      kind: "standard",
+      name,
+      path: `/standard-views/${name}?offset=${offset}`,
+      href: `#standard/${name}?offset=${offset}`,
+      tab: "lists",
+    };
   }
   if (kind === "week") return { kind, path: "/week", href: "#week", tab: "today" };
-  if (kind === "assigned") return { kind, path: "/assigned", href: "#assigned", tab: "lists" };
   if (kind === "task" && guid.test(id)) {
     const from = new URLSearchParams(query).get("from");
     const back =
       from === "#week" ||
       from === "#assigned" ||
+      /^#standard\/[a-z-]+\?offset=\d+$/.test(from ?? "") ||
       from === "#lists" ||
       /^#view\/[0-9a-f-]{36}\?offset=\d+$/.test(from ?? "") ||
       from?.startsWith("#search?") ||
@@ -349,7 +358,7 @@ function App() {
 
 function Screen({ route, view, canWrite, act, save, edit }) {
   const { mode, lists, spaces } = view;
-  const onlineReference = ["pad", "pages", "view", "views"].includes(route.kind);
+  const onlineReference = ["pad", "pages", "view", "views", "standard"].includes(route.kind);
   const data = onlineReference && !view.connected ? null : view.data;
   if (route.kind === "search" && mode !== "loading" && mode !== "error")
     return (
@@ -409,28 +418,13 @@ function Screen({ route, view, canWrite, act, save, edit }) {
     );
   }
   if (route.kind === "week") return <WeekAgenda week={data} />;
-  if (route.kind === "assigned")
-    return (
-      <>
-        <a className="back" href="#lists">
-          Lists
-        </a>
-        <div className="screen-heading">
-          <h1>Assigned to me</h1>
-        </div>
-        {data.tasks.length > 0 ? (
-          <TaskList tasks={data.tasks} route={route} canWrite={canWrite} act={act} />
-        ) : (
-          <p className="reading-meta">No open tasks are assigned to you.</p>
-        )}
-      </>
-    );
+  if (route.kind === "standard-views") return <StandardViewPicker />;
   if (route.kind === "lists")
     return (
       <>
         <nav className="list-shortcuts" aria-label="List shortcuts">
-          <a className="back" href="#assigned">
-            Assigned to me
+          <a className="back" href="#standard-views">
+            Standard views
           </a>
           <a className="back" href="#views">
             Saved views
@@ -440,7 +434,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
       </>
     );
   if (route.kind === "views") return <ViewPicker views={data} spaces={spaces} />;
-  if (route.kind === "view") return <ViewResults data={data} route={route} canWrite={canWrite} act={act} />;
+  if (route.kind === "view" || route.kind === "standard") return <ViewResults data={data} route={route} canWrite={canWrite} act={act} />;
   if (route.kind === "pad" || route.kind === "pages") return <ReadingView route={route} data={data} spaces={spaces} pages={view.pages} />;
 
   const today = route.kind === "today";

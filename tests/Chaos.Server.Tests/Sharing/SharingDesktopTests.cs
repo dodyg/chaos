@@ -457,6 +457,68 @@ public sealed class SharingDesktopTests(PostgresServer postgres)
     }
 
     [Test]
+    public async Task StandardViews_MatchDesktopForDatesStatusesAndDelegation()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var owner = await world.AddPersonAsync("standard-views-owner@example.com", "Ada");
+        var recipient = await world.AddPersonAsync("standard-views-recipient@example.com", "Bo");
+        var (_, list, sharedId) = await ShareAsync(world, owner, recipient);
+        var desktop = owner.Desktop;
+        desktop.Clock.Now = world.Server.Clock.GetUtcNow();
+        await desktop.ExecuteAsync("UPDATE Profiles SET ZoneId = 'Africa/Cairo';");
+        await desktop.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        var today = DateOnly.FromDateTime(desktop.Clock.Now.UtcDateTime.AddHours(2));
+
+        async Task<TaskRecord> Dated(string title, DateOnly? planned, DateOnly? due, string container = "")
+        {
+            var task = (await desktop.Tasks.CaptureAsync(new(Op(), container, title, null))).Task;
+            return (await desktop.Tasks.UpdateDetailsAsync(new(Op(), task.Id, task.Version, task.Title, null,
+                planned, null, null, due, null, null, TaskPriority.Normal, null, CapacityCategory.Personal))).Task;
+        }
+
+        var dueToday = await Dated("Due today", null, today);
+        var upcoming = await Dated("Earliest future date", today.AddDays(12), today.AddDays(2));
+        await Dated("Planned tomorrow", today.AddDays(1), null);
+        var overdue = await Dated("Past deadline", null, today.AddDays(-1));
+        await Dated("Past plan only", today.AddDays(-1), null);
+        var waiting = await Dated("Waiting", null, null);
+        var done = await Dated("Completed", today, null);
+        await desktop.Tasks.SetStatusAsync(new(Op(), waiting.Id, waiting.Version, TaskItemStatus.Waiting, null));
+        await desktop.Tasks.SetStatusAsync(new(Op(), done.Id, done.Version, TaskItemStatus.Done, null));
+        await Dated("Shared deadline", today, today.AddDays(-1), list);
+        var shared = (await desktop.Tasks.GetAsync(sharedId))!;
+        await new DelegationCommands(desktop.Store, desktop.Ids, desktop.Clock).DelegateAsync(
+            new(Op(), shared.Id, shared.Version, recipient.ProfileId.ToString("D"), "Please take this", null, null, false,
+                new FollowUpSpec(FollowUpKind.Fixed, desktop.Clock.Now.AddHours(2), null, null)));
+        await world.SettleAsync();
+
+        using var phone = world.Server.NewBrowser();
+        using var login = await WebFlow.SignInAsync(world.Server, phone, owner.Email);
+        var queries = new TaskQueries(desktop.Store, desktop.Clock);
+        foreach (var (name, view, expected) in new[]
+        {
+            ("today", TaskView.Today, dueToday.Id), ("upcoming", TaskView.Upcoming, upcoming.Id),
+            ("overdue", TaskView.Overdue, overdue.Id), ("waiting", TaskView.Waiting, waiting.Id),
+            ("recently-completed", TaskView.RecentlyCompleted, done.Id), ("assigned", TaskView.AssignedToMe, dueToday.Id),
+            ("delegated", TaskView.DelegatedByMe, sharedId),
+        })
+        {
+            var result = (await phone.GetFromJsonAsync<WebStandardViewPage>($"/v1/web/standard-views/{name}"))!;
+            var mobileIds = result.Tasks.Select(item => item.Id.ToString("D")).ToArray();
+            var desktopRows = await queries.RunAsync(new() { View = view });
+            await Assert.That(mobileIds).Contains(expected);
+            await Assert.That(string.Join(',', mobileIds)).IsEqualTo(string.Join(',', desktopRows.Rows.Select(row => row.Task.Id)));
+            await Assert.That(result.Total).IsEqualTo(mobileIds.Length);
+        }
+
+        var later = (await phone.GetFromJsonAsync<WebStandardViewPage>("/v1/web/standard-views/upcoming?offset=1"))!;
+        await Assert.That(later.Tasks.Single().Id.ToString("D")).IsEqualTo(upcoming.Id);
+        await Assert.That(later.Total).IsEqualTo(2);
+        using var unknown = await phone.GetAsync("/v1/web/standard-views/unknown");
+        await Assert.That(unknown.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task Phase4_SavedViewMatchesDesktopOrderAndOwningSpace()
     {
         await using var world = await SharingWorld.StartAsync(postgres);

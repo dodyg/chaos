@@ -3,6 +3,7 @@ using System.Text.Json;
 using Chaos.Domain.Tasks;
 using Chaos.Domain.Views;
 using Chaos.Server.Data;
+using Chaos.Sync;
 using Microsoft.EntityFrameworkCore;
 using static Chaos.Server.Web.WebReadModel;
 
@@ -10,14 +11,14 @@ namespace Chaos.Server.Web;
 
 /// <summary>Evaluates the shared saved-view definition against task groups and related synced records.</summary>
 internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneInfo zone, DayOfWeek first, DateTimeOffset now,
-    ILookup<(string Kind, string Parent), SavedViewMatch.Related> related, ILookup<Guid, Guid> members, HashSet<string> tagRoots, HashSet<string> overdueZones)
+    ILookup<(string Kind, string Parent), SavedViewMatch.Related> related, ILookup<Guid, SpaceMember> members, HashSet<string> tagRoots, HashSet<string> overdueZones)
 {
     internal sealed record Related(string Kind, string Key, WebEntity Entity)
     {
         public string? Parent => Kind switch
         {
             "task_history" => Entity.Text("record", "TaskId"),
-            "waiting_detail" or "subtask" => Entity.Text("create", "TaskId"),
+            "waiting_detail" or "follow_up" or "task_delegation" or "subtask" => Entity.Text("create", "TaskId"),
             "github_issue_link" => Entity.Text("state", "TaskId"),
             "recurrence_occurrence" => Entity.Text("task", "TaskId"),
             "tag" => Entity.Text("parent", "ParentTagId"),
@@ -34,6 +35,8 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         if (fields.Contains("tag")) kinds.UnionWith(["tag", "task_tag", "subtask", "subtask_tag"]);
         if (fields.Contains("assignee")) kinds.Add("task_assignee");
         if (fields.Contains("waiting")) kinds.Add("waiting_detail");
+        if (fields.Contains("follow_up")) kinds.Add("follow_up");
+        if (fields.Contains("task_delegation")) kinds.Add("task_delegation");
         if (fields.Contains("hasPadLink")) kinds.Add("scratch_task_link");
         if (fields.Contains("hasPageMention")) kinds.Add("page_task_link");
         if (fields.Contains("recurring") || overdue) kinds.Add("recurrence_occurrence");
@@ -44,15 +47,15 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         var readable = streams.Append(scope.AccountId).Distinct().ToArray();
         var rows = kinds.Count == 0 ? [] : await db.SyncEntities.AsNoTracking().Where(row => readable.Contains(row.AccountId)
             && kinds.Contains(row.Kind) && row.PurgedAt == null && row.MovedTo == null).ToListAsync(ct);
-        var people = !fields.Contains("assignee") ? [] : await db.SpaceMembers.AsNoTracking()
-            .Where(member => streams.Contains(member.SpaceId) && member.RemovedAt == null).ToListAsync(ct);
+        var people = !fields.Contains("assignee") && !fields.Contains("task_delegation") ? [] : await db.SpaceMembers.AsNoTracking()
+            .Where(member => streams.Contains(member.SpaceId)).ToListAsync(ct);
         var entities = rows.Select(row => new Related(row.Kind, row.EntityKey, new WebEntity(row)))
             .Where(row => !row.Entity.IsDeleted).ToArray();
         var roots = entities.Where(row => row.Kind == "tag" && row.Entity.Id("create", "OwnerProfileId") is { } owner && owner == scope.Account.ProfileId)
             .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
         var lookup = entities.Where(row => row.Parent is not null).ToLookup(row => (row.Kind, row.Parent!));
         var zones = overdue ? await OverdueZonesAsync(db, scope, lookup, ct) : [];
-        return new(scope, today, zone, first, now, lookup, people.ToLookup(member => member.SpaceId, member => member.MemberId), roots, zones);
+        return new(scope, today, zone, first, now, lookup, people.ToLookup(member => member.SpaceId), roots, zones);
     }
 
     // The desktop seeds its overdue cutoffs from the profile's open Personal work.
@@ -84,10 +87,10 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
             ? (occurrence, Payload(related[("recurrence_series", id)].FirstOrDefault()?.Entity.Text("rule", "RuleJson"))) : null;
     }
 
-    public bool Matches(SavedCandidate task, ViewGroup group) => group.Items.Count == 0 ||
+    public bool Matches(ViewCandidate task, ViewGroup group) => group.Items.Count == 0 ||
         (group.Match == ViewMatch.All ? group.Items.All(node => Match(task, node)) : group.Items.Any(node => Match(task, node)));
 
-    private bool MatchTask(SavedCandidate task, ViewCondition c)
+    private bool MatchTask(ViewCandidate task, ViewCondition c)
     {
         var row = task.Entity;
         return c.Field switch
@@ -119,23 +122,47 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         };
     }
 
-    private bool Match(SavedCandidate task, ViewNode node) =>
+    private bool Match(ViewCandidate task, ViewNode node) =>
         node is ViewGroup child ? Matches(task, child) : MatchTask(task, (ViewCondition)node);
 
-    private bool Assignee(SavedCandidate task, ViewCondition c)
+    private IEnumerable<Guid> AssignedMembers(ViewCandidate task) =>
+        from assignee in related[("task_assignee", task.Key)]
+        join member in members[task.Task.SpaceId] on assignee.Key.Split('|').Last() equals member.MemberId.ToString("D")
+        where member.RemovedAt == null
+        select member.MemberId;
+
+    public bool IsAssignedToMe(ViewCandidate task) => task.Task.SpaceId == scope.Account.PersonalSpaceId
+        || AssignedMembers(task).Any(member => member == scope.Account.ProfileId);
+
+    private bool Assignee(ViewCandidate task, ViewCondition c)
     {
         var personal = task.Task.SpaceId == scope.Account.PersonalSpaceId;
-        var assigned = related[("task_assignee", task.Key)].Select(row => row.Key.Split('|').Last())
-            .Where(key => Guid.TryParse(key, out var id) && members[task.Task.SpaceId].Contains(id)).ToArray();
         return c.Operator switch
         {
-            "isMe" => personal || assigned.Contains(scope.Account.ProfileId?.ToString("D")),
-            "isEmpty" => !personal && assigned.Length == 0,
-            _ => c.Values.Any(assigned.Contains),
+            "isMe" => IsAssignedToMe(task),
+            "isEmpty" => !personal && !AssignedMembers(task).Any(),
+            _ => AssignedMembers(task).Any(id => c.Values.Contains(id.ToString("D"))),
         };
     }
 
-    private bool Tag(SavedCandidate task, ViewCondition c)
+    public string? WaitingPerson(ViewCandidate task) =>
+        related[("waiting_detail", task.Key)].FirstOrDefault()?.Entity.Text("person", "PersonNormalized");
+
+    public DateTimeOffset? FollowUpDue(ViewCandidate task) => related[("follow_up", task.Key)]
+        .Where(row => row.Entity.Instant("resolved", "ResolvedAtUtc") is null)
+        .Select(row => row.Entity.Instant("schedule", "DueAtUtc")).Min();
+
+    public (bool IsMine, string Recipient) Delegation(ViewCandidate task)
+    {
+        var active = related[("task_delegation", task.Key)].FirstOrDefault(row =>
+            row.Entity.Id("create", "FromMemberId") == scope.Account.ProfileId
+            && row.Entity.Number("state", "State") is { } state && DelegationTransitions.IsActive((DelegationState)state));
+        if (active is null) return (false, "");
+        var recipient = active.Entity.Id("create", "ToMemberId");
+        return (true, members[task.Task.SpaceId].FirstOrDefault(member => member.MemberId == recipient)?.DisplayName ?? "");
+    }
+
+    private bool Tag(ViewCandidate task, ViewCondition c)
     {
         var tags = related[("task_tag", task.Key)].Concat(related[("subtask", task.Key)]
             .SelectMany(child => related[("subtask_tag", child.Key)])).Select(row => row.Key.Split('|').Last()).ToHashSet();
@@ -145,15 +172,15 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         return c.Operator switch { "hasAllOf" => c.Values.All(Has), "hasNone" => !c.Values.Any(Has), _ => c.Values.Any(Has) };
     }
 
-    private bool Waiting(SavedCandidate task, ViewCondition c)
+    private bool Waiting(ViewCandidate task, ViewCondition c)
     {
-        var waiting = related[("waiting_detail", task.Key)].FirstOrDefault()?.Entity.Text("person", "PersonNormalized");
+        var waiting = WaitingPerson(task);
         if (c.Operator == "isEmpty") return waiting is null;
         var words = ViewSearchText.Terms(ViewSearchText.Normalize(c.Text).ToLowerInvariant());
         return waiting is not null && words.Count > 0 && words.All(word => waiting.Contains(word, StringComparison.Ordinal));
     }
 
-    private bool Source(SavedCandidate task, string source)
+    private bool Source(ViewCandidate task, string source)
     {
         var github = related[("github_issue_link", task.Key)].Any();
         var agent = related[("task_history", task.Key)].Any(row => row.Entity.Text("record", "EventKind") == "task.created"
@@ -161,7 +188,7 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         return source switch { "GitHub" => github, "Agent" => agent, _ => !github && !agent };
     }
 
-    private bool IsOverdue(SavedCandidate task)
+    public bool IsOverdue(ViewCandidate task)
     {
         if (task.Task.DueDate is { } due)
             return task.Task.DueTime is not { } time ? due < today
@@ -181,7 +208,7 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         return local.AddTicks(-(local.Ticks % TimeSpan.TicksPerSecond));
     }
 
-    private bool GitHub(SavedCandidate task, ViewCondition c)
+    private bool GitHub(ViewCandidate task, ViewCondition c)
     {
         var link = related[("github_issue_link", task.Key)].FirstOrDefault();
         var repo = link?.Entity.Text("create", "RepositorySubscriptionId");

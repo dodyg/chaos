@@ -77,6 +77,9 @@ The app reads the account stream and the stream of every shared space the person
   open readers. An attachment is available while its owning content is available to the account.
 - **Saved views.** Lists links to desktop-authored saved views. A shared view runs in its owning
   space. A Personal view can include results from the spaces the member can read.
+- **Standard views.** Lists also opens Today, Upcoming, Overdue, Waiting, Recently completed,
+  Assigned to me, and Delegated by me. Today shows open work planned or due on the profile date.
+  My Day opens the personal day plan from the main navigation.
 - **Completion respects the task's rules.** Editors can complete a recurring occurrence. An assigned
   editor or owner can record their own completion on a task that requires each assignee to finish.
   The detail shows the remaining assignees and, when the series continues, the next occurrence and host.

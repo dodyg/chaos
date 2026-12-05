@@ -61,8 +61,8 @@ public sealed record TaskQuerySpec
     public bool IncludeCompleted { get; init; }
     /// <summary>Show tasks of archived lists/projects (they are hidden by default).</summary>
     public bool IncludeArchived { get; init; }
-    public int UpcomingDays { get; init; } = 14;
-    public int RecentDays { get; init; } = 30;
+    public int UpcomingDays { get; init; } = Chaos.Domain.Views.StandardViewDates.UpcomingDays;
+    public int RecentDays { get; init; } = Chaos.Domain.Views.StandardViewDates.RecentDays;
     /// <summary>My Day: the local date whose plan to show; null means the profile's today.</summary>
     public DateOnly? Day { get; init; }
     /// <summary>Custom view: the validated condition tree. Required when <see cref="View"/> is Custom.</summary>

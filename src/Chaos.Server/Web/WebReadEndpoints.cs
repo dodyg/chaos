@@ -15,7 +15,11 @@ internal static class WebReadEndpoints
                 ? Results.Ok(await model.WeekAsync(scope, ct)) : Results.Unauthorized());
         web.MapGet("/assigned", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
             await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
-                ? Results.Ok(await model.AssignedAsync(scope, ct)) : Results.Unauthorized());
+                ? Results.Ok(new WebAssigned((await model.StandardViewAsync(scope, WebStandardView.AssignedToMe, 0, ct, int.MaxValue)).Tasks)) : Results.Unauthorized());
+        web.MapGet("/standard-views/{name}", async (string name, int? offset, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is not { } scope ? Results.Unauthorized()
+                : WebReadModel.StandardView(name) is { } view ? Results.Ok(await model.StandardViewAsync(scope, view, offset ?? 0, ct))
+                : Results.NotFound());
         web.MapGet("/appearance", Appearance);
         web.MapGet("/lists", Lists);
         web.MapGet("/views", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>

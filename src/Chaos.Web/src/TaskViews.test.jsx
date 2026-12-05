@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
 import { Capture } from "./Capture.jsx";
-import { ReadingView, ViewResults } from "./ReferenceViews.jsx";
+import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
@@ -461,6 +461,30 @@ test("saved view results keep server order and link back to the same view page",
     assert.equal(links[0].getAttribute("href"), `#task/${first.id}?from=${encodeURIComponent(href)}`);
   } finally {
     await view.close();
+  }
+});
+
+test("standard views link to the seven task collections and retain paging when opening a task", async () => {
+  const picker = await render(<StandardViewPicker />);
+  try {
+    assert.deepEqual(
+      [...picker.host.querySelectorAll("a.list-row")].map((link) => link.textContent.trim()),
+      ["Today", "Upcoming", "Overdue", "Waiting", "Recently completed", "Assigned to me", "Delegated by me"],
+    );
+  } finally {
+    await picker.close();
+  }
+
+  const href = "#standard/delegated?offset=100";
+  const data = { tasks: [task()], offset: 100, total: 101 };
+  assertServerShape("WebStandardViewPage", data);
+  const result = await render(<ViewResults data={data} route={{ kind: "standard", name: "delegated", href }} />);
+  try {
+    assert.equal(result.host.querySelector("h1").textContent, "Delegated by me");
+    assert.equal(result.host.querySelector("a.task-link").getAttribute("href"), `#task/${ids.task}?from=${encodeURIComponent(href)}`);
+    assert.equal(result.host.querySelector("nav a").getAttribute("href"), "#standard/delegated?offset=0");
+  } finally {
+    await result.close();
   }
 });
 
