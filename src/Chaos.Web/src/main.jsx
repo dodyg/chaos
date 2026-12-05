@@ -439,7 +439,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
     );
   if (route.kind === "views") return <ViewPicker views={data} spaces={spaces} />;
   if (route.kind === "view") return <ViewResults data={data} route={route} canWrite={canWrite} act={act} />;
-  if (route.kind === "pad" || route.kind === "pages") return <ReadingView route={route} data={data} spaces={spaces} />;
+  if (route.kind === "pad" || route.kind === "pages") return <ReadingView route={route} data={data} spaces={spaces} pages={view.pages} />;
 
   const today = route.kind === "today";
   // A shared list carries its space and the caller's role there; a viewer reads it, as on the desktop.

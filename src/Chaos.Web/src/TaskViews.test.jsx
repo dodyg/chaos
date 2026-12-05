@@ -490,3 +490,50 @@ test("a shared reader shows its owner space and file links, and clears when the 
     await removed.close();
   }
 });
+
+test("Pages opens subpages in sibling order and keeps links to their parent", async () => {
+  const page = (id, title, parentId, options = {}) => ({ id, title, parentId, position: 0, spaceId: ids.studio, markdown: "", ...options });
+  const parent = page(ids.task, "Projects");
+  const child = page(ids.planning, "Zulu", parent.id);
+  const sibling = page(ids.entry, "Alpha", parent.id, { position: 1 });
+  const grandchild = page(ids.removed, "Draft", child.id);
+  const orphan = page(ids.me, "Recovered", ids.personal);
+  const foreign = page(ids.omar, "Personal reference", parent.id, { spaceId: ids.personal });
+  const daily = page(ids.inbox, "Daily log", parent.id, { dailyDate: "2026-12-05" });
+  const pages = [child, grandchild, parent, orphan, foreign, daily, sibling];
+  pages.forEach((item) => assertServerShape("WebPage", item));
+
+  const route = { kind: "pages" };
+  const links = (view, selector = "a.list-row") => [...view.host.querySelectorAll(selector)].map((link) => link.getAttribute("href"));
+  const href = (item) => `#pages/${item.id}`;
+  const index = await render(<ReadingView route={route} data={pages} spaces={spaces} />);
+  try {
+    assert.deepEqual(links(index), [href(foreign), href(parent), href(orphan), href(daily)]);
+    assert.match(index.host.textContent, /2 subpages/);
+    assert.match(index.host.textContent, /Daily pages/);
+  } finally {
+    await index.close();
+  }
+
+  const root = await render(<ReadingView route={{ ...route, id: parent.id }} data={parent} spaces={spaces} pages={pages} />);
+  try {
+    assert.deepEqual(links(root, 'section[aria-label="Subpages"] a'), [href(child), href(sibling)]);
+  } finally {
+    await root.close();
+  }
+
+  const nested = await render(<ReadingView route={{ ...route, id: child.id }} data={child} spaces={spaces} pages={pages} />);
+  try {
+    assert.deepEqual(links(nested, "a.back, a.list-row"), [href(parent), href(grandchild)]);
+  } finally {
+    await nested.close();
+  }
+
+  const fromSearch = { ...route, id: grandchild.id, back: "#search?q=draft" };
+  const found = await render(<ReadingView route={fromSearch} data={grandchild} spaces={spaces} pages={pages} />);
+  try {
+    assert.deepEqual(links(found, "a"), [fromSearch.back, href(child)]);
+  } finally {
+    await found.close();
+  }
+});

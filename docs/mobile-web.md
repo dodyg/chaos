@@ -72,7 +72,8 @@ The app reads the account stream and the stream of every shared space the person
   membership change, so a change in a shared list, or the person's removal from the space, refreshes the open
   view at once. After a removal, the space's lists and tasks answer 404.
 - **Search and readers.** Search includes tasks, pad notes, and pages from Personal and accessible
-  spaces. The Pad and Pages screens group entries by space. Membership changes refresh search and
+  spaces. The Pad and Pages screens group entries by space. Open a parent page to browse its subpages.
+  Daily pages have their own section. Membership changes refresh search and
   open readers. An attachment is available while its owning content is available to the account.
 - **Saved views.** Lists links to desktop-authored saved views. A shared view runs in its owning
   space. A Personal view can include results from the spaces the member can read.

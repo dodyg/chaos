@@ -82,11 +82,40 @@ export function ViewResults({ data, route, canWrite, act }) {
   );
 }
 
-export function ReadingView({ route, data, spaces }) {
+function pageHierarchy(pages) {
+  const byId = new Map(pages.map((page) => [page.id, page]));
+  const parents = new Map();
+  const children = new Map();
+  const directParent = (page) => {
+    const parent = byId.get(page.parentId);
+    return !page.dailyDate && parent && !parent.dailyDate && parent.spaceId === page.spaceId ? parent : undefined;
+  };
+  for (const page of pages) {
+    const parent = directParent(page);
+    if (!parent) continue;
+    const visited = new Set();
+    let ancestor = parent;
+    while (ancestor && ancestor.id !== page.id && !visited.has(ancestor.id)) {
+      visited.add(ancestor.id);
+      ancestor = directParent(ancestor);
+    }
+    // Keep pages in a broken loop reachable from the index.
+    if (ancestor?.id === page.id) continue;
+    parents.set(page.id, parent);
+    if (!children.has(parent.id)) children.set(parent.id, []);
+    children.get(parent.id).push(page);
+  }
+  return { parents, children };
+}
+
+export function ReadingView({ route, data, spaces, pages }) {
   const isPad = route.kind === "pad";
   const label = isPad ? "Pad" : "Pages";
   const selected = route.id ? data : null;
   const items = route.id ? [] : data;
+  const { parents, children } = pageHierarchy(isPad ? [] : route.id ? (pages ?? []) : items);
+  const parent = selected && parents.get(selected.id);
+  const subpages = (selected && children.get(selected.id)) ?? [];
   const markdown = selected ? (isPad ? selected.markdown : pageContent(selected.markdown).body) : "";
   const title = (item) =>
     isPad
@@ -98,12 +127,37 @@ export function ReadingView({ route, data, spaces }) {
             .find((line) => line.trim())
             ?.slice(0, 100) || "Empty note"
       : item.title || "Untitled";
+  const rows = (entries) =>
+    entries.length > 0 && (
+      <ul className="rows">
+        {entries.map((item) => {
+          const count = children.get(item.id)?.length;
+          const subtitle = isPad
+            ? item.isArchived && "Archived"
+            : item.dailyDate
+              ? readDate(item.dailyDate)
+              : count && (count === 1 ? "1 subpage" : `${count} subpages`);
+          return (
+            <li key={item.id}>
+              <a className="list-row" href={`#${route.kind}/${item.id}`}>
+                <span className="list-icon">{isPad ? <StickyNote /> : item.dailyDate ? <CalendarDays /> : <BookOpen />}</span>
+                <span className="row-title">
+                  {title(item)}
+                  {subtitle && <small>{subtitle}</small>}
+                </span>
+                <ChevronRight className="row-arrow" size={18} />
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    );
   if (route.id)
     return (
       <>
-        <a className="back" href={route.back ?? `#${route.kind}`}>
+        <a className="back" href={route.back ?? (parent ? `#pages/${parent.id}` : `#${route.kind}`)}>
           <ChevronLeft size={18} />
-          {route.back ? "Search" : label}
+          {route.back ? "Search" : parent ? title(parent) : label}
         </a>
         {selected ? (
           <>
@@ -111,6 +165,11 @@ export function ReadingView({ route, data, spaces }) {
               <h1>{title(selected)}</h1>
             </div>
             {selected.spaceId && <p className="reading-meta">{spaceName(spaces, selected.spaceId)}</p>}
+            {route.back && parent && (
+              <p className="reading-meta">
+                In <a href={`#pages/${parent.id}`}>{title(parent)}</a>
+              </p>
+            )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
             {isPad && selected.kind === 1 ? (
               selected.strokes ? (
@@ -137,6 +196,12 @@ export function ReadingView({ route, data, spaces }) {
                 </ul>
               </section>
             )}
+            {subpages.length > 0 && (
+              <section className="page-section" aria-label="Subpages">
+                <h2>Subpages</h2>
+                {rows(subpages)}
+              </section>
+            )}
           </>
         ) : (
           <div className="empty">
@@ -145,36 +210,6 @@ export function ReadingView({ route, data, spaces }) {
           </div>
         )}
       </>
-    );
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const location = (item) => {
-    if (item.dailyDate) return `Daily page - ${readDate(item.dailyDate)}`;
-    const parents = [],
-      seen = new Set([item.id]);
-    let parent = byId.get(item.parentId);
-    while (parent && !seen.has(parent.id)) {
-      seen.add(parent.id);
-      parents.unshift(parent.title || "Untitled");
-      parent = byId.get(parent.parentId);
-    }
-    return parents.join(" / ");
-  };
-  const rows = (entries) =>
-    entries.length > 0 && (
-      <ul className="rows">
-        {entries.map((item) => (
-          <li key={item.id}>
-            <a className="list-row" href={`#${route.kind}/${item.id}`}>
-              <span className="list-icon">{isPad ? <StickyNote /> : item.dailyDate ? <CalendarDays /> : <BookOpen />}</span>
-              <span className="row-title">
-                {title(item)}
-                {(isPad ? item.isArchived : location(item)) && <small>{isPad ? "Archived" : location(item)}</small>}
-              </span>
-              <ChevronRight className="row-arrow" size={18} />
-            </a>
-          </li>
-        ))}
-      </ul>
     );
   const groups = groupBySpace(items, spaces);
   return (
@@ -190,7 +225,7 @@ export function ReadingView({ route, data, spaces }) {
             rows(entries)
           ) : (
             <>
-              {rows(entries.filter((item) => !item.dailyDate))}
+              {rows(entries.filter((item) => !item.dailyDate && !parents.has(item.id)))}
               {entries.some((item) => item.dailyDate) && (
                 <>
                   <h3>Daily pages</h3>
