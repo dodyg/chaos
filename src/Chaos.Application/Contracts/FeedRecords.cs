@@ -1,6 +1,6 @@
 namespace Chaos.Application.Contracts;
 
-/// <summary>A subscribed RSS or Atom feed (device-local) with this device's last fetch.</summary>
+/// <summary>The local reader's copy of an RSS or Atom subscription and its last fetch.</summary>
 public sealed record FeedRecord(
     string Id,
     string Url,

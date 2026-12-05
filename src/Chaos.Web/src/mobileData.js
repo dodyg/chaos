@@ -276,3 +276,7 @@ export async function writeTask(session, path, body) {
 export async function searchContent(session, query, signal) {
   return request(`/search?q=${encodeURIComponent(query)}`, { session, signal });
 }
+
+export async function readFeedArticles(session, id, signal) {
+  return request(`/feeds/${id}/articles`, { session, signal });
+}

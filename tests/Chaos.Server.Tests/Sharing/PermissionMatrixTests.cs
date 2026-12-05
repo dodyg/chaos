@@ -72,6 +72,7 @@ public sealed class PermissionMatrixTests(PostgresServer postgres)
         page_task_link=anchor
         page_tag=deleted
         attachment=create,name,file,deleted
+        feed_subscription=create,title,deleted
         """);
 
     [Test]

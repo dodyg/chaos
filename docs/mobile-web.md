@@ -80,6 +80,10 @@ The app reads the account stream and the stream of every shared space the person
 - **Standard views.** Lists also opens Today, Upcoming, Overdue, Waiting, Recently completed,
   Assigned to me, and Delegated by me. Today shows open work planned or due on the profile date.
   My Day opens the personal day plan from the main navigation.
+- **Feeds.** Follow or unfollow RSS and Atom feeds on desktop. The subscription address and title
+  sync to your account. The PWA's Feeds tab requests recent articles from the publisher when you
+  open a feed. The desktop's downloaded articles, refresh settings, and fetch state stay on that
+  device. The PWA reader is online and supports feeds reachable on public HTTP or HTTPS addresses.
 - **Completion respects the task's rules.** Editors can complete a recurring occurrence. An assigned
   editor or owner can record their own completion on a task that requires each assignee to finish.
   The detail shows the remaining assignees and, when the series continues, the next occurrence and host.

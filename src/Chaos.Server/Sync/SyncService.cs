@@ -425,7 +425,7 @@ public sealed class SyncService(
 
         if (change.Op == SyncOp.Purge)
         {
-            return change.Groups.Count == 0 ? null : SyncRejection.Invalid;
+            return change.Groups.Count == 0 && change.Kind != "feed_subscription" ? null : SyncRejection.Invalid;
         }
 
         if (change.Groups.Count == 0)
@@ -447,7 +447,27 @@ public sealed class SyncService(
             }
         }
 
+        if (change.Kind == "feed_subscription" && !ValidFeedSubscription(change))
+            return SyncRejection.Invalid;
+
         return null;
+    }
+
+    private static bool ValidFeedSubscription(SyncChange change)
+    {
+        if (!Guid.TryParseExact(change.EntityKey, "D", out _)) return false;
+        return change.Groups.All(pair => pair.Key switch
+        {
+            "create" => pair.Value.Values.Values is { Count: 2 } create
+                && create.GetValueOrDefault("Url") is string { Length: > 0 } url
+                && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Length > 0
+                && Chaos.Domain.Feeds.FeedSubscription.Key(url) == change.EntityKey
+                && create.GetValueOrDefault("CreatedAtUtc") is string created && DateTimeOffset.TryParse(created, out _),
+            "title" => pair.Value.Values.Values is { Count: 1 } title && title.GetValueOrDefault("Title") is string { Length: <= 200 },
+            "deleted" => pair.Value.Values.Values is { Count: 1 } deleted && deleted.TryGetValue("DeletedAtUtc", out var deletedAt)
+                && (deletedAt is null || deletedAt is string at && DateTimeOffset.TryParse(at, out _)),
+            _ => false,
+        });
     }
 
     private async Task<(Guid StreamId, string? Rejection)> RouteAsync(Account account, SyncKindInfo kind, SyncChange change,
@@ -1134,6 +1154,9 @@ public sealed class SyncService(
         {
             return SyncRejection.Purged;
         }
+
+        if (entity is null && change.Kind == "feed_subscription" && !change.Groups.ContainsKey("create"))
+            return SyncRejection.Invalid;
 
         var merge = Merge.Apply(entity is null ? null : SyncJson.ReadGroups(entity.Groups), change);
         if (merge.Winners.Count == 0)

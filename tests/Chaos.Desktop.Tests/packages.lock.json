@@ -291,11 +291,19 @@
       "chaos.domain": {
         "type": "Project"
       },
+      "chaos.feedsources": {
+        "type": "Project",
+        "dependencies": {
+          "Chaos.Application": "[0.2.1, )",
+          "Rocket.Syndication": "[0.1.0, )"
+        }
+      },
       "chaos.infrastructure": {
         "type": "Project",
         "dependencies": {
           "Chaos.Application": "[0.2.1, )",
           "Chaos.Domain": "[0.2.1, )",
+          "Chaos.FeedSources": "[0.2.1, )",
           "Chaos.Sync": "[0.2.1, )",
           "Ical.Net": "[5.2.4, )",
           "LeanCorpus": "[4.0.2, )",

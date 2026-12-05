@@ -95,6 +95,7 @@ public static class SyncKinds
         new("page_task_link", 2, 420, false, ["anchor"]),
         new("page_tag", 2, 430, false, ["deleted"]),
         new("attachment", 1, 440, true, ["create", "name", "file", "deleted"]),
+        new("feed_subscription", 1, 546, false, new SyncGroupInfo[] { new("create", 17), new("title", 17), new("deleted", 17) }),
     ];
 
     public static readonly IReadOnlyList<SyncKindInfo> All = [.. Definitions.Select(Describe)];
@@ -104,6 +105,7 @@ public static class SyncKinds
         var route = kind.Kind switch
         {
             "profile" or "view_alert_setting" or "space_notification_setting" or "google_account" or "calendar_source" or "calendar_event_link" or "time_block_event" or "reminder_rule" or "reminder_acknowledgement" or "waiting_detail" or "follow_up" or "day_plan" or "day_plan_item" or "week_plan" or "week_goal" or "week_goal_task" or "week_assignment" or "availability_rule" or "week_availability_override" or "summary" or "import_batch" or "imported_item" or "local_agent" or "local_agent_access" => new SyncRoute(SyncRouteKind.Account),
+            "feed_subscription" => new SyncRoute(SyncRouteKind.Account),
             "space" => new SyncRoute(SyncRouteKind.OwnSpace, KeyPart: 0),
             "space_member" => new SyncRoute(SyncRouteKind.ServerOnly),
             "tag" => new SyncRoute(SyncRouteKind.OwnSpace, Column: "SpaceId", Group: "create"),

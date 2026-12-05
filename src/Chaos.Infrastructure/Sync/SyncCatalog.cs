@@ -246,7 +246,9 @@ public static class SyncCatalog
             ApplyOrder: 65),
         new SyncTable("CalendarEvents", "calendar_event", SyncMode.LocalOnly, ["SourceId", "ExternalId"], ApplyOrder: 532), // each device fetches its own cache (PLAN2 §10.2)
         new SyncTable("CalendarSourceState", "calendar_source_state", SyncMode.LocalOnly, ["SourceId"], ApplyOrder: 533), // this device's fetch state, ETag included
-        new SyncTable("Feeds", "feed", SyncMode.LocalOnly, ["Id"], ApplyOrder: 547), // RSS subscriptions are per device
+        new SyncTable("FeedSubscriptions", "feed_subscription", SyncMode.Merge, ["Id"],
+            Groups: [new("create", ["Url", "CreatedAtUtc"]), new("title", ["Title"]), new("deleted", ["DeletedAtUtc"])], ApplyOrder: 546),
+        new SyncTable("Feeds", "feed", SyncMode.LocalOnly, ["Id"], ApplyOrder: 547), // RSS fetch state stays per device
         new SyncTable("FeedItems", "feed_item", SyncMode.LocalOnly, ["FeedId", "ExternalId"], ApplyOrder: 548),
         new SyncTable("FeedSettings", "feed_setting", SyncMode.LocalOnly, ["Id"], ApplyOrder: 549),
         new SyncTable("GoogleAccountState", "google_account_state", SyncMode.LocalOnly, ["AccountId"], ApplyOrder: 534), // this device's sign-in problems (P6)

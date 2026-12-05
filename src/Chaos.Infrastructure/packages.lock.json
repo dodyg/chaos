@@ -218,6 +218,13 @@
       "chaos.domain": {
         "type": "Project"
       },
+      "chaos.feedsources": {
+        "type": "Project",
+        "dependencies": {
+          "Chaos.Application": "[0.2.1, )",
+          "Rocket.Syndication": "[0.1.0, )"
+        }
+      },
       "chaos.sync": {
         "type": "Project"
       },

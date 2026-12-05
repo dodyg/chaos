@@ -15,6 +15,9 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _http;
+    private readonly Func<Uri, bool> _allowAddress;
+    private readonly int _maxBytes;
+    private readonly TimeSpan _timeout;
 
     public HttpFeedFetcher()
         : this(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan })
@@ -22,12 +25,18 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
     }
 
     /// <summary>Tests pass a client over a fake handler; it must not follow redirects itself.</summary>
-    public HttpFeedFetcher(HttpClient http) => _http = http;
+    public HttpFeedFetcher(HttpClient http, Func<Uri, bool>? allowAddress = null, int maxBytes = MaxBytes, TimeSpan? timeout = null)
+    {
+        _http = http;
+        _allowAddress = allowAddress ?? (_ => true);
+        _maxBytes = maxBytes;
+        _timeout = timeout ?? Timeout;
+    }
 
     public async Task<FeedFetchResult> FetchAsync(Uri address, string? etag, string? lastModified, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(Timeout);
+        timeout.CancelAfter(_timeout);
         var current = address;
         try
         {
@@ -37,6 +46,8 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
                 {
                     throw new FeedReaderException("Feeds must use an http:// or https:// address.");
                 }
+                if (!_allowAddress(current))
+                    throw new FeedReaderException("That feed address is not available from the web reader.");
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, current);
                 request.Headers.UserAgent.ParseAdd("Chaos-FeedReader/1.0");
@@ -78,9 +89,9 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
                     });
                 }
 
-                if (response.Content.Headers.ContentLength is { } length && length > MaxBytes)
+                if (response.Content.Headers.ContentLength is { } length && length > _maxBytes)
                 {
-                    throw new FeedReaderException("The feed is larger than 10 MB, which is more than Chaos will download.");
+                    throw TooLarge();
                 }
 
                 var text = await ReadCappedAsync(response.Content, timeout.Token);
@@ -90,7 +101,7 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new FeedReaderException("The feed did not answer within 30 seconds.");
+            throw new FeedReaderException($"The feed did not answer within {_timeout.TotalSeconds:g} seconds.");
         }
         catch (HttpRequestException)
         {
@@ -98,7 +109,9 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
         }
     }
 
-    private static async Task<string> ReadCappedAsync(HttpContent content, CancellationToken ct)
+    private FeedReaderException TooLarge() => new($"The feed is larger than {_maxBytes / (1024 * 1024)} MB, which is more than Chaos will download.");
+
+    private async Task<string> ReadCappedAsync(HttpContent content, CancellationToken ct)
     {
         await using var stream = await content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream();
@@ -107,9 +120,9 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
         while ((read = await stream.ReadAsync(chunk, ct)) > 0)
         {
             buffer.Write(chunk, 0, read);
-            if (buffer.Length > MaxBytes)
+            if (buffer.Length > _maxBytes)
             {
-                throw new FeedReaderException("The feed is larger than 10 MB, which is more than Chaos will download.");
+                throw TooLarge();
             }
         }
 
@@ -122,7 +135,7 @@ public sealed class HttpFeedFetcher : IFeedFetcher, IDisposable
             }
             catch (ArgumentException)
             {
-                // An unknown charset name: UTF-8 is what nearly every feed uses.
+                encoding = Encoding.UTF8;
             }
         }
 

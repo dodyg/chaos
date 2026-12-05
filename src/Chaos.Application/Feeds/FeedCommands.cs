@@ -10,7 +10,7 @@ public sealed record ImportChoice(string FeedUrl, string? Title);
 
 public sealed record ImportResult(IReadOnlyList<FeedRecord> Added, int Skipped, int Invalid);
 
-/// <summary>Subscribing, unsubscribing, the refresh interval and OPML import (device-local).</summary>
+/// <summary>Subscribing, unsubscribing, OPML import and device-local reader settings.</summary>
 public sealed class FeedCommands(IApplicationStore store, IOpmlReader opml, IFeedSearch search, IIdGenerator ids, TimeProvider clock)
 {
     public const int MaxOpmlChars = 4 * 1024 * 1024;

@@ -10,16 +10,18 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Rss,
   Search,
   StickyNote,
   WifiOff,
 } from "lucide-react";
-import { forgetOfflineSession, useMobileData, writeTask } from "./mobileData.js";
+import { forgetOfflineSession, readFeedArticles, useMobileData, writeTask } from "./mobileData.js";
 import { canChangeIn, ListPicker, namesOf, roleSentence, spaceOf, TaskDetail, TaskList, VIEWER } from "./TaskViews.jsx";
 import { usePwa } from "./usePwa.js";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
+import { FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +44,7 @@ function getRoute(hash) {
   const [kind, value] = path.split("/");
   const id = value?.toLowerCase();
   if (kind === "search") return { kind, path: "/today", query: new URLSearchParams(query).get("q") ?? "", tab: "search" };
+  if (kind === "feeds") return { kind, id: guid.test(id) ? id : null, path: "/feeds", tab: "feeds" };
   if (kind === "list" && guid.test(id)) return { kind, id, path: `/lists/${id}/tasks`, href: `#list/${id}`, tab: "lists" };
   if (kind === "views") return { kind, path: "/views", tab: "lists" };
   if (kind === "standard-views") return { kind, path: "/lists", tab: "lists" };
@@ -321,10 +324,19 @@ function App() {
                 <BookOpen />
                 Pages
               </a>
+              <a href="#feeds" aria-current={route.tab === "feeds" ? "page" : undefined}>
+                <Rss />
+                Feeds
+              </a>
             </nav>
-            <Button className="mobile-action" disabled={!canWrite || busy} onClick={() => setComposer(view.session.deviceId)}>
+            <Button
+              className="mobile-action"
+              aria-label="Capture"
+              disabled={!canWrite || busy}
+              onClick={() => setComposer(view.session.deviceId)}
+            >
               <Plus size={21} />
-              Capture
+              <span className="dock-capture-label">Capture</span>
             </Button>
           </div>
         </footer>
@@ -358,7 +370,7 @@ function App() {
 
 function Screen({ route, view, canWrite, act, save, edit }) {
   const { mode, lists, spaces } = view;
-  const onlineReference = ["pad", "pages", "view", "views", "standard"].includes(route.kind);
+  const onlineReference = ["pad", "pages", "view", "views", "standard", "feeds"].includes(route.kind);
   const data = onlineReference && !view.connected ? null : view.data;
   if (route.kind === "search" && mode !== "loading" && mode !== "error")
     return (
@@ -392,9 +404,15 @@ function Screen({ route, view, canWrite, act, save, edit }) {
     return (
       <div className="empty">
         <h1>
-          {{ today: "My Day", week: "My Week", assigned: "Assigned to me", task: "Task", pad: "Personal pad", pages: "Pages" }[
-            route.kind
-          ] ?? "Lists"}
+          {{
+            today: "My Day",
+            week: "My Week",
+            assigned: "Assigned to me",
+            task: "Task",
+            pad: "Personal pad",
+            pages: "Pages",
+            feeds: "Feeds",
+          }[route.kind] ?? "Lists"}
         </h1>
         <p>This view has not been saved on this device. Reconnect to open it.</p>
         <Button asChild variant="link" className="text-button">
@@ -418,6 +436,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
     );
   }
   if (route.kind === "week") return <WeekAgenda week={data} />;
+  if (route.kind === "feeds") return <FeedViews feeds={data} id={route.id} session={view.session} loadArticles={readFeedArticles} />;
   if (route.kind === "standard-views") return <StandardViewPicker />;
   if (route.kind === "lists")
     return (

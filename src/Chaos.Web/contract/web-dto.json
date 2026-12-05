@@ -60,6 +60,20 @@
     "status": "number?",
     "title": "string?"
   },
+  "WebFeed": {
+    "id": "guid",
+    "title": "string"
+  },
+  "WebFeedArticle": {
+    "excerpt": "string?",
+    "id": "string",
+    "link": "string?",
+    "publishedAt": "datetime?",
+    "title": "string"
+  },
+  "WebFeedArticles": {
+    "articles": "list<WebFeedArticle>"
+  },
   "WebList": {
     "id": "guid",
     "isArchived": "boolean",

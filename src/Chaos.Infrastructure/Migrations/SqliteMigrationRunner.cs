@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Chaos.Application.Abstractions;
+using Chaos.Domain.Feeds;
 using Microsoft.Data.Sqlite;
 
 namespace Chaos.Infrastructure.Migrations;
@@ -13,7 +14,7 @@ namespace Chaos.Infrastructure.Migrations;
 public sealed class SqliteMigrationRunner
 {
     /// <summary>Highest schema version this build knows how to open.</summary>
-    public const int MaxKnownSchemaVersion = 55;
+    public const int MaxKnownSchemaVersion = 56;
 
     /// <param name="targetVersion">Stops after this version; null applies every pending migration. A JSON archive
     /// restore builds its staging database at the archive's version, loads the rows, then migrates the rest (PLAN §14).</param>
@@ -63,6 +64,9 @@ public sealed class SqliteMigrationRunner
 
     private static void Apply(SqliteConnection connection, EmbeddedMigration migration)
     {
+        if (migration.Version == 56)
+            connection.CreateFunction<string, string>("chaos_feed_subscription_key", FeedSubscription.Key, isDeterministic: true);
+
         // Rebuilding a referenced parent needs foreign keys disabled before BEGIN in SQLite.
         // Check the complete graph before committing and restore the connection's setting.
         var rebuildParents = migration.Version is 38 or 42 or 48;

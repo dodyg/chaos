@@ -3,6 +3,8 @@ using Chaos.Application.Contracts;
 using Chaos.Application.Feeds;
 using Chaos.Infrastructure.Bootstrap;
 using Chaos.Infrastructure.Feeds;
+using Chaos.Infrastructure.Migrations;
+using Chaos.Infrastructure.Sqlite;
 using Chaos.Infrastructure.Tests.Testing;
 
 namespace Chaos.Infrastructure.Tests;
@@ -115,6 +117,36 @@ public sealed class FeedReaderTests
         var clock = new FixedTimeProvider(Now);
         var storage = await StorageBootstrap.StartAsync(StorageOptions.FromDataRoot(TestPaths.NewDataRoot()), "0.1.0", new SequentialIdGenerator(), clock, CancellationToken.None);
         return new Host(storage, new Fetcher(feeds.ToDictionary(f => f.Url, f => f.Body)), clock);
+    }
+
+    [Test]
+    public async Task Upgrade_QueuesSubscriptionsWithoutChangingCachedArticles()
+    {
+        using var db = new SqliteConnectionSource(Path.Combine(TestPaths.NewDataRoot(), "feeds.db")).Open();
+        await SqliteMigrationRunner.MigrateAsync(db, CancellationToken.None, 55);
+        using var sql = db.CreateCommand();
+        sql.CommandText = """
+            UPDATE SyncState SET Enabled = 1, AccountId = 'account' WHERE Id = 1;
+            INSERT INTO SyncStreams (StreamId, Kind, Cursor, State) VALUES ('account', 'account', 25, 'active'), ('space', 'space', 10, 'active');
+            INSERT INTO Feeds (Id, Url, Title, CreatedAtUtc, ETag) VALUES ('local', 'https://example.com/rss', 'My feed', '2026-11-30T00:00:00Z', 'local-etag');
+            INSERT INTO FeedItems (FeedId, ExternalId, Title, PublishedUtc, FirstSeenUtc)
+            VALUES ('local', 'cached', 'Desktop article', '2026-11-30T00:00:00Z', '2026-11-30T00:00:00Z');
+            """;
+        await sql.ExecuteNonQueryAsync();
+        await SqliteMigrationRunner.MigrateAsync(db, CancellationToken.None);
+
+        sql.CommandText = "SELECT Id FROM FeedSubscriptions WHERE Url = 'https://example.com/rss';";
+        await Assert.That((string?)await sql.ExecuteScalarAsync()).IsEqualTo(Chaos.Domain.Feeds.FeedSubscription.Key("https://example.com/rss"));
+        sql.CommandText = "SELECT Title FROM FeedItems WHERE FeedId = 'local' AND ExternalId = 'cached';";
+        await Assert.That((string?)await sql.ExecuteScalarAsync()).IsEqualTo("Desktop article");
+        sql.CommandText = "SELECT ETag FROM Feeds WHERE Id = 'local';";
+        await Assert.That((string?)await sql.ExecuteScalarAsync()).IsEqualTo("local-etag");
+        sql.CommandText = "SELECT BackfillPending FROM SyncState WHERE Id = 1;";
+        await Assert.That((long?)await sql.ExecuteScalarAsync()).IsEqualTo(1L);
+        sql.CommandText = "SELECT Cursor FROM SyncStreams WHERE StreamId = 'account';";
+        await Assert.That((long?)await sql.ExecuteScalarAsync()).IsEqualTo(0L);
+        sql.CommandText = "SELECT Cursor FROM SyncStreams WHERE StreamId = 'space';";
+        await Assert.That((long?)await sql.ExecuteScalarAsync()).IsEqualTo(10L);
     }
 
     [Test]

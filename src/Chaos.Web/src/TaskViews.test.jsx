@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
 import { Capture } from "./Capture.jsx";
+import { FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
@@ -485,6 +486,36 @@ test("standard views link to the seven task collections and retain paging when o
     assert.equal(result.host.querySelector("nav a").getAttribute("href"), "#standard/delegated?offset=0");
   } finally {
     await result.close();
+  }
+});
+
+test("feeds load articles only when opened and render publisher excerpts as text", async () => {
+  const feed = { id: ids.task, title: "Publisher" };
+  const response = {
+    articles: [{ id: "fresh", title: "Fresh article", link: "https://example.test/article", publishedAt: null, excerpt: "<p>Excerpt</p>" }],
+  };
+  assertServerShape("WebFeed", feed);
+  assertServerShape("WebFeedArticles", response);
+  let requests = 0;
+  const loadArticles = async () => {
+    requests++;
+    return response;
+  };
+  const list = await render(<FeedViews feeds={[feed]} session={{ deviceId: "device" }} loadArticles={loadArticles} />);
+  try {
+    assert.equal(list.host.querySelector("a.list-row").getAttribute("href"), `#feeds/${feed.id}`);
+    assert.equal(requests, 0);
+  } finally {
+    await list.close();
+  }
+
+  const reader = await render(<FeedViews feeds={[feed]} id={feed.id} session={{ deviceId: "device" }} loadArticles={loadArticles} />);
+  try {
+    assert.equal(requests, 1);
+    assert.equal(reader.host.querySelector("article a").getAttribute("href"), response.articles[0].link);
+    assert.equal(reader.host.querySelector("article p").textContent, "<p>Excerpt</p>");
+  } finally {
+    await reader.close();
   }
 });
 

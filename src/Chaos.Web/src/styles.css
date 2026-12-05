@@ -170,6 +170,32 @@ h2 {
 .list-shortcuts .back {
   margin-top: 0;
 }
+.feed-refresh {
+  color: var(--primary);
+}
+.feed-articles > li + li {
+  border-top: 1px solid var(--border);
+}
+.feed-article {
+  padding: 14px 6px;
+  overflow-wrap: anywhere;
+}
+.feed-article h2 {
+  font-size: 1.05rem;
+  margin-bottom: 4px;
+}
+.feed-article h2 svg {
+  display: inline;
+  vertical-align: middle;
+}
+.feed-article time,
+.feed-article p {
+  color: var(--muted-foreground);
+  font-size: 0.87rem;
+}
+.feed-article p {
+  margin-top: 6px;
+}
 .count {
   padding: 6px 10px;
   font-size: 0.8rem;
@@ -784,6 +810,15 @@ h2 {
   }
   .dock .mobile-action {
     padding-inline: 10px;
+  }
+}
+
+@media (max-width: 390px) {
+  .dock nav a {
+    min-width: 44px;
+  }
+  .dock-capture-label {
+    display: none;
   }
 }
 
