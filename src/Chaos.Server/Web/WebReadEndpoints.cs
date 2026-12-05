@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Chaos.Server.Blobs;
 using Chaos.Server.Data;
+using Microsoft.Net.Http.Headers;
 
 namespace Chaos.Server.Web;
 
@@ -9,10 +10,30 @@ internal static class WebReadEndpoints
     public static RouteGroupBuilder MapWebReads(this RouteGroupBuilder web)
     {
         web.MapGet("/today", Today);
+        web.MapGet("/week", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+                ? Results.Ok(await model.WeekAsync(scope, ct)) : Results.Unauthorized());
+        web.MapGet("/assigned", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+                ? Results.Ok(await model.AssignedAsync(scope, ct)) : Results.Unauthorized());
         web.MapGet("/appearance", Appearance);
         web.MapGet("/lists", Lists);
+        web.MapGet("/views", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+                ? Results.Ok(await model.SavedViewsAsync(scope, ct)) : Results.Unauthorized());
+        web.MapGet("/views/{id:guid}", async (Guid id, int? offset, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+                ? await model.RunSavedViewAsync(scope, id, offset ?? 0, ct) : Results.Unauthorized());
         web.MapGet("/pad", Pad);
+        web.MapGet("/pad/{id:guid}", async (Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+                ? await model.PadItemAsync(scope, id, ct) is { } item ? Results.Ok(item) : Results.NotFound()
+                : Results.Unauthorized());
         web.MapGet("/pages", Pages);
+        web.MapGet("/pages/{id:guid}", async (Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
+            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+                ? await model.PageAsync(scope, id, ct) is { } page ? Results.Ok(page) : Results.NotFound()
+                : Results.Unauthorized());
         web.MapGet("/attachments/{id:guid}", Attachment);
         web.MapGet("/search", Search);
         web.MapGet("/lists/{id:guid}/tasks", ListTasks);
@@ -36,10 +57,10 @@ internal static class WebReadEndpoints
             : Results.Unauthorized();
 
     private static async Task<IResult> Pad(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.AccountAsync(WebCaller.From(user).AccountId, ct) is { } account
-            ? Results.Ok(await model.PadAsync(account, ct)) : Results.Unauthorized();
+        await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            ? Results.Ok(await model.PadAsync(scope, ct)) : Results.Unauthorized();
 
-    /// <summary>An image from a note or a task, served inline to the signed-in web session. The session cookie is only sent under /v1/web, so the PWA loads images from here.</summary>
+    /// <summary>Files from readable content. Safe raster images display inline and other files download.</summary>
     private static async Task<IResult> Attachment(Guid id, ClaimsPrincipal user, WebReadModel model, BlobService blobs, CancellationToken ct)
     {
         if (await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is not { } scope)
@@ -49,22 +70,24 @@ internal static class WebReadEndpoints
 
         // The blob is looked up the way the service's own download does: in the caller's account, or in the space stream
         // through the server-recorded attachment custody (PLAN3 Q3, Q6).
-        if (await model.ImageAttachmentAsync(scope, id, ct) is not { } image)
+        if (await model.AttachmentAsync(scope, id, ct) is not { } attachment)
         {
             return Results.NotFound();
         }
 
-        var blob = image.StreamId == scope.AccountId
-            ? await blobs.FindAsync(scope.AccountId, image.Sha256, ct)
-            : await blobs.FindReadableInStreamAsync(scope.AccountId, image.StreamId, image.Sha256, ct);
-        return blob is { State: BlobStates.Clean }
-            ? new BlobDownloadResult(blobs, blob, 0, Math.Max(blob.ByteSize - 1, 0), partial: false, image.MediaType, "inline")
-            : Results.NotFound();
+        var blob = attachment.StreamId == scope.AccountId
+            ? await blobs.FindAsync(scope.AccountId, attachment.Sha256, ct)
+            : await blobs.FindReadableInStreamAsync(scope.AccountId, attachment.StreamId, attachment.Sha256, ct);
+        if (blob is not { State: BlobStates.Clean }) return Results.NotFound();
+        var disposition = new ContentDispositionHeaderValue(attachment.Inline ? "inline" : "attachment");
+        disposition.SetHttpFileName(attachment.FileName);
+        return new BlobDownloadResult(blobs, blob, 0, Math.Max(blob.ByteSize - 1, 0), partial: false,
+            attachment.MediaType, disposition.ToString());
     }
 
     private static async Task<IResult> Pages(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.AccountAsync(WebCaller.From(user).AccountId, ct) is { } account
-            ? Results.Ok(await model.PagesAsync(account, ct)) : Results.Unauthorized();
+        await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            ? Results.Ok(await model.PagesAsync(scope, ct)) : Results.Unauthorized();
 
     private static async Task<IResult> Search(string? q, ClaimsPrincipal user, WebReadModel model, CancellationToken ct)
     {

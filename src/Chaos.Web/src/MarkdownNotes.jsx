@@ -95,6 +95,13 @@ const components = {
           {children}
         </span>
       );
+    const attachment = attachmentUrl(href);
+    if (attachment)
+      return (
+        <a href={attachment} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      );
     // Only http, https and mailto links are clickable, as in the desktop app; same-note anchors still work.
     if (!href || (!href.startsWith("#") && !isSafeExternalUrl(href))) return children;
     return (

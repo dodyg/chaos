@@ -265,7 +265,7 @@ export function useMobileData(path) {
     state.path === path
       ? state
       : { ...emptyView, lists: state.lists, spaces: state.spaces, session: state.session, appearance: state.appearance };
-  return { ...current, connected, refresh };
+  return { ...current, connected, refresh, revision };
 }
 
 export async function writeTask(session, path, body) {

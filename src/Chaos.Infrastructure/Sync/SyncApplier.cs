@@ -93,6 +93,7 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
             var schema = new SyncSchema(connection);
             var assignmentTasks = new HashSet<string>(StringComparer.Ordinal);
             var newOccurrences = new HashSet<string>(StringComparer.Ordinal);
+            var changedDelegations = new HashSet<string>(StringComparer.Ordinal);
             SyncSql.Execute(connection, "UPDATE SyncApplyState SET Applying = 1 WHERE Id = 1;");
             SyncSql.Execute(connection, "PRAGMA defer_foreign_keys = ON;");
             try
@@ -123,6 +124,8 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
                         assignmentTasks.Add(change.EntityKey.Split('|')[0]);
                     if (outcome == StepResult.Applied && change.Kind == "recurrence_occurrence" && change.Groups.ContainsKey("create"))
                         newOccurrences.Add(change.EntityKey);
+                    if (outcome == StepResult.Applied && change.Kind == "task_delegation" && change.Groups.ContainsKey("state"))
+                        changedDelegations.Add(change.EntityKey);
                     Count(outcome, change.ChangeId, ref applied, ref purged, ref skipped, parked);
                     if (outcome is StepResult.Parked)
                     {
@@ -167,6 +170,8 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
                             assignmentTasks.Add(change.EntityKey.Split('|')[0]);
                         if (outcome == StepResult.Applied && change.Kind == "recurrence_occurrence" && change.Groups.ContainsKey("create"))
                             newOccurrences.Add(change.EntityKey);
+                        if (outcome == StepResult.Applied && change.Kind == "task_delegation" && change.Groups.ContainsKey("state"))
+                            changedDelegations.Add(change.EntityKey);
                         parked.Remove(changeId);
                         Count(outcome, change.ChangeId, ref applied, ref purged, ref skipped, parked);
                         DeleteParked(connection, changeId);
@@ -196,6 +201,9 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
             {
                 SyncSql.Execute(connection, "UPDATE SyncApplyState SET Applying = 0 WHERE Id = 1;");
             }
+
+            foreach (var delegation in changedDelegations)
+                await DelegationCommands.ResolveSyncedDeclineAsync(session, delegation, token);
 
             foreach (var occurrence in newOccurrences)
             {

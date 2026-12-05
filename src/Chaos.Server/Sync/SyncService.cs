@@ -17,7 +17,8 @@ public sealed record PushOutcome(
     long LastSeq,
     IReadOnlyDictionary<string, Guid>? Streams = null);
 
-internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null, bool Atomic = false);
+internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null, bool Atomic = false,
+    IReadOnlySet<string>? DelegationReturnChanges = null);
 public sealed record PullPage(string Json);
 public sealed class AccountUnavailableException() : InvalidOperationException("The account is gone.");
 
@@ -262,7 +263,8 @@ public sealed class SyncService(
 
                 var permission = agent is not null
                     ? await AgentPermissionAsync(agent.Id, kind, change, route.StreamId, ct)
-                    : await PermissionAsync(account, kind, change, route.StreamId, readable.Roles, ct);
+                    : await PermissionAsync(account, kind, change, route.StreamId, readable.Roles, ct,
+                        returningDelegation: prepared.DelegationReturnChanges?.Contains(entry.ChangeId) == true);
                 if (permission is not null)
                 {
                     rejected.Add(new(entry.ChangeId, permission));
@@ -633,7 +635,7 @@ public sealed class SyncService(
     }
 
     private async Task<string?> PermissionAsync(Account account, SyncKindInfo kind, SyncChange change, Guid streamId,
-        IReadOnlyDictionary<Guid, short> roles, CancellationToken ct)
+        IReadOnlyDictionary<Guid, short> roles, CancellationToken ct, bool returningDelegation = false)
     {
         if (kind.Kind == "tag" && change.Groups.TryGetValue("create", out var tagCreate))
         {
@@ -718,7 +720,8 @@ public sealed class SyncService(
             var allowed = required switch
             {
                 SyncWrite.Owner => AllowsOwnerWrite(role),
-                SyncWrite.Editor => role is SpaceMember.OwnerRole or SpaceMember.EditorRole || viewerDiaryAttachment,
+                SyncWrite.Editor => role is SpaceMember.OwnerRole or SpaceMember.EditorRole || viewerDiaryAttachment
+                    || (returningDelegation && role == SpaceMember.ViewerRole && kind.Kind == "task_assignee"),
                 SyncWrite.Commenter => role is SpaceMember.OwnerRole or SpaceMember.EditorRole or SpaceMember.ViewerRole,
                 SyncWrite.Agent => role == SpaceMember.AgentRole, // a proposal is an agent's; a person cannot pose as one (12.6)
                 SyncWrite.Author => (group == "deleted" && role == SpaceMember.OwnerRole && Value(change, "deleted", "DeletedAtUtc") is not null)

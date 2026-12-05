@@ -10,6 +10,7 @@ using Chaos.Application.Contracts;
 using Chaos.Application.History;
 using Chaos.Application.Containers;
 using Chaos.Application.Planning;
+using Chaos.Application.Pages;
 using Chaos.Application.Queries;
 using Chaos.Application.Spaces;
 using Chaos.Application.Summaries;
@@ -320,6 +321,273 @@ public sealed class SharingDesktopTests(PostgresServer postgres)
         await using var db = ServerDatabase.Open(world.Server.ConnectionString);
         await Assert.That(await db.SyncChanges.CountAsync(row => row.AccountId == Guid.Parse(space) && row.Kind == "task_assignee"
             && row.EntityKey == taskId + "|" + owner.ProfileId.ToString("D") && row.OriginDevice == ownerSession.DeviceId)).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Phase3_PhoneAgendaAndCapture_SyncDatesAndDeduplicateRetriedText()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var target = new DateTimeOffset(2026, 11, 23, 21, 55, 0, TimeSpan.Zero);
+        world.Server.Clock.Advance(target - world.Server.Clock.GetUtcNow());
+        var person = await world.AddPersonAsync("mobile-planning@example.com", "Ada");
+        var device = person.Desktop;
+        device.Clock.Now = world.Server.Clock.GetUtcNow();
+        await device.ExecuteAsync("UPDATE Profiles SET ZoneId = 'Africa/Cairo';");
+        await device.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        var today = new DateOnly(2026, 11, 23);
+        var draftTask = (await device.Tasks.CaptureAsync(new(Op(), "", "Agenda task", null))).Task;
+        var week = new MyWeekCommands(device.Store, device.Ids, device.Clock);
+        var start = (await week.OpenAsync(today)).WeekStart;
+        var planned = today;
+        var due = start.AddDays(4);
+        await device.Tasks.UpdateDetailsAsync(new(Op(), draftTask.Id, draftTask.Version, draftTask.Title,
+            "", planned, null, null, due, null, null, TaskPriority.Normal, null, CapacityCategory.Personal));
+        var opened = (await week.StartDraftAsync(new(Op(), start))).Week;
+        var draft = WeekDraft.Empty with { Assignments = [new(draftTask.Id, planned)], Step = 3 };
+        var saved = (await week.SaveDraftAsync(new(Op(), start, opened.DraftRevision, draft))).Week;
+        await week.ConfirmAsync(new(Op(), start, saved.DraftRevision));
+
+        var pages = new PageCommands(device.Store, device.Ids, device.Clock);
+        await pages.AppendToDailyAsync(new(Op(), today, "Earlier desktop text"));
+        await world.SettleAsync();
+
+        using var phone = world.Server.NewBrowser();
+        using var signedIn = await WebFlow.SignInAsync(world.Server, phone, person.Email);
+        var session = await WebFlow.SessionAsync(phone);
+        var agenda = (await phone.GetFromJsonAsync<WebWeek>("/v1/web/week"))!;
+        var entry = agenda.Entries.Single(item => item.Task.Id.ToString("D") == draftTask.Id);
+        await Assert.That(agenda.Start).IsEqualTo(start);
+        await Assert.That(entry.PlannedDate).IsEqualTo(planned);
+        await Assert.That(entry.DueDate).IsEqualTo(due);
+
+        var rescheduled = today.AddDays(1);
+        using var edit = await WebFlow.PostAsync(phone, session, $"/v1/web/tasks/{draftTask.Id}/edit", new { setPlannedDate = true, plannedDate = rescheduled });
+        edit.EnsureSuccessStatusCode();
+        var next = (await phone.GetFromJsonAsync<WebWeek>("/v1/web/week"))!.Entries.Single(item => item.Task.Id.ToString("D") == draftTask.Id);
+        await Assert.That(next.PlannedDate).IsEqualTo(rescheduled);
+        await Assert.That(next.DueDate).IsEqualTo(due);
+
+        var note = new WebTextCapture("Phone pad note", Guid.NewGuid());
+        var append = new WebTextCapture("Phone daily entry", Guid.NewGuid());
+        async Task SubmitText()
+        {
+            using var captured = await WebFlow.PostAsync(phone, session, "/v1/web/pad", note);
+            using var appended = await WebFlow.PostAsync(phone, session, "/v1/web/pages/daily/append", append);
+            await Assert.That(captured.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+            await Assert.That(appended.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        }
+
+        await SubmitText();
+        // UTC still has the same date, while the profile date has rolled over.
+        world.Server.Clock.Advance(TimeSpan.FromMinutes(10));
+        await SubmitText();
+        await world.SettleAsync();
+
+        var task = (await device.Tasks.GetAsync(draftTask.Id))!;
+        await Assert.That(task.PlannedDate).IsEqualTo(rescheduled);
+        await Assert.That(task.DueDate).IsEqualTo(due);
+        var page = (await pages.GetDailyAsync(today))!.Page;
+        await Assert.That(page.RawMarkdown).IsEqualTo("Earlier desktop text\n\nPhone daily entry\n");
+        await Assert.That(await pages.GetDailyAsync(today.AddDays(1))).IsNull();
+        var pad = await device.Store.QueryAsync((store, ct) => store.Pad.ListBySpaceAsync(draftTask.SpaceId, false, ct));
+        await Assert.That(pad.Single().RawMarkdown).IsEqualTo("Phone pad note");
+    }
+
+    [Test]
+    public async Task Phase3_PhoneCollaboration_PreservesAuthorAndDelegationOutcomes()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var owner = await world.AddPersonAsync("mobile-work-owner@example.com", "Ada");
+        var recipient = await world.AddPersonAsync("mobile-work-recipient@example.com", "Bo");
+        var (space, list, firstId) = await ShareAsync(world, owner, recipient);
+        var first = (await owner.Desktop.Tasks.GetAsync(firstId))!;
+        var second = (await owner.Desktop.Tasks.CaptureAsync(new(Op(), list, "Second delegation", null))).Task;
+        var commands = new DelegationCommands(owner.Desktop.Store, owner.Desktop.Ids, owner.Desktop.Clock);
+        async Task<DelegationMutationResult> Delegate(TaskRecord task) =>
+            await commands.DelegateAsync(new(Op(), task.Id, task.Version, recipient.ProfileId.ToString("D"), "Please take this", null, null, false,
+                new FollowUpSpec(FollowUpKind.Fixed, owner.Desktop.Clock.Now.AddHours(2), null, null)));
+
+        var toAccept = await Delegate(first);
+        var toDecline = await Delegate(second);
+        await world.SettleAsync();
+
+        using var phone = world.Server.NewBrowser();
+        using var signedIn = await WebFlow.SignInAsync(world.Server, phone, recipient.Email);
+        var session = await WebFlow.SessionAsync(phone);
+        var assigned = (await phone.GetFromJsonAsync<WebAssigned>("/v1/web/assigned"))!;
+        await Assert.That(assigned.Tasks.Select(task => task.Id.ToString("D"))).IsEquivalentTo([first.Id, second.Id]);
+        var detail = (await phone.GetFromJsonAsync<WebTask>($"/v1/web/tasks/{first.Id}"))!;
+        await Assert.That(detail.Delegation!.CanRespond).IsTrue();
+
+        var reply = new WebTextCapture("I’ll start today.", Guid.NewGuid());
+        var replyPath = $"/v1/web/tasks/{first.Id}/reply";
+        using var posted = await WebFlow.PostAsync(phone, session, replyPath, reply);
+        posted.EnsureSuccessStatusCode();
+        using var retry = await WebFlow.PostAsync(phone, session, replyPath, reply);
+        retry.EnsureSuccessStatusCode();
+
+        using var accepted = await WebFlow.PostAsync(phone, session, $"/v1/web/tasks/{first.Id}/delegations/{toAccept.Delegation.Id}/respond",
+            new WebDelegationResponse(true, null, Guid.NewGuid()));
+        accepted.EnsureSuccessStatusCode();
+        await owner.Spaces().ChangeRoleAsync(space, recipient.ProfileId.ToString("D"), SpaceMember.ViewerRole);
+        using var forbiddenAccept = await WebFlow.PostAsync(phone, session, $"/v1/web/tasks/{second.Id}/delegations/{toDecline.Delegation.Id}/respond",
+            new WebDelegationResponse(true, null, Guid.NewGuid()));
+        await Assert.That(forbiddenAccept.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        using var declined = await WebFlow.PostAsync(phone, session, $"/v1/web/tasks/{second.Id}/delegations/{toDecline.Delegation.Id}/respond",
+            new WebDelegationResponse(false, "I am unavailable.", Guid.NewGuid()));
+        declined.EnsureSuccessStatusCode();
+        await world.SettleAsync();
+
+        await Assert.That((await commands.GetForTaskAsync(first.Id)).Live.Single().Delegation.State).IsEqualTo(DelegationState.Accepted);
+        var returned = (await commands.GetForTaskAsync(second.Id)).History.Single().Delegation;
+        await Assert.That(returned.State).IsEqualTo(DelegationState.Declined);
+        await Assert.That(returned.Response).IsEqualTo("I am unavailable.");
+        var followUp = await owner.Desktop.Store.QueryAsync((data, ct) => data.Waiting.FindActiveFollowUpAsync(second.Id, ct));
+        await Assert.That(followUp).IsNull();
+        var rows = await owner.Desktop.Tasks.ListAssigneesAsync(second.Id);
+        await Assert.That(rows.Single(row => row.DeletedAtUtc is null).MemberId).IsEqualTo(owner.ProfileId.ToString("D"));
+        var diary = await owner.Desktop.Store.QueryAsync((data, ct) => data.Diary.ListByTaskAsync(first.Id, false, ct));
+        await Assert.That(diary.Single(entry => entry.RawMarkdown == reply.Markdown).AuthorProfileId).IsEqualTo(recipient.ProfileId.ToString("D"));
+
+        await owner.Spaces().RemoveMemberAsync(space, recipient.ProfileId.ToString("D"));
+        var removed = (await phone.GetFromJsonAsync<WebAssigned>("/v1/web/assigned"))!;
+        await Assert.That(removed.Tasks).IsEmpty();
+        using var refused = await WebFlow.PostAsync(phone, session, replyPath, new WebTextCapture("After removal", Guid.NewGuid()));
+        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
+    public async Task Phase4_SavedViewMatchesDesktopOrderAndOwningSpace()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var owner = await world.AddPersonAsync("saved-view-owner@example.com", "Ada");
+        var editor = await world.AddPersonAsync("saved-view-editor@example.com", "Bo");
+        var (space, list, firstId) = await ShareAsync(world, owner, editor);
+        var tasks = owner.Desktop.Tasks;
+        await owner.Desktop.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        var first = (await tasks.GetAsync(firstId))!;
+        var second = (await tasks.CaptureAsync(new(Op(), list, "Alpha match", null))).Task;
+        var outside = (await tasks.CaptureAsync(new(Op(), "", "Zulu outside", null))).Task;
+        var excluded = (await tasks.CaptureAsync(new(Op(), list, "Tango excluded", null))).Task;
+        foreach (var task in new[] { first, second, outside })
+            await tasks.UpdateDetailsAsync(new(Op(), task.Id, task.Version, task.Title, task.Notes, null, null, null, null, null, null,
+                TaskPriority.High, null, CapacityCategory.Personal));
+
+        const string filter = """{"v":1,"match":"all","items":[{"field":"priority","op":"atLeast","value":"High"},{"field":"status","op":"in","value":["NotStarted"]}]}""";
+        const string layout = """{"v":1,"kind":"list","sort":{"field":"title","dir":"desc"}}""";
+        var commands = new SavedViewCommands(owner.Desktop.Store, owner.Desktop.Ids, owner.Desktop.Clock);
+        var personal = (await commands.SaveAsync(new(Op(), null, 0, "Priority work", null, null, filter, layout, false, false))).View;
+        var shared = (await commands.ShareAsync(Op(), personal.Id, space)).View;
+        await world.SettleAsync();
+        var desktop = await new SavedViewQueries(owner.Desktop.Store, new TaskQueries(owner.Desktop.Store, owner.Desktop.Clock), owner.Desktop.Clock)
+            .RunAsync(shared.Id, null, 100, null);
+        using var phone = world.Server.NewBrowser();
+        using var login = await WebFlow.SignInAsync(world.Server, phone, owner.Email);
+        var views = (await phone.GetFromJsonAsync<WebSavedView[]>("/v1/web/views"))!;
+        await Assert.That(views.Single(item => item.Id.ToString("D") == shared.Id).SpaceId.ToString("D")).IsEqualTo(space);
+        var acrossSpaces = (await phone.GetFromJsonAsync<WebSavedViewPage>($"/v1/web/views/{personal.Id}"))!;
+        await Assert.That(acrossSpaces.Tasks.Select(task => task.Id.ToString("D"))).Contains(outside.Id);
+        var result = (await phone.GetFromJsonAsync<WebSavedViewPage>($"/v1/web/views/{shared.Id}"))!;
+        var ids = result.Tasks.Select(task => task.Id.ToString("D")).ToArray();
+        await Assert.That(string.Join(",", ids)).IsEqualTo(string.Join(",", desktop.Page.Rows.Select(row => row.Task.Id)));
+        await Assert.That(string.Join(",", ids)).IsEqualTo($"{first.Id},{second.Id}");
+        await Assert.That(ids).DoesNotContain(outside.Id);
+        await Assert.That(ids).DoesNotContain(excluded.Id);
+        await Assert.That((await phone.GetFromJsonAsync<WebTask>($"/v1/web/tasks/{ids[0]}"))!.Title).IsEqualTo(first.Title);
+    }
+
+    [Test]
+    public async Task Phase4_SharedReferencesAndFilesRevokeWithMembershipAndSignOut()
+    {
+        await using var world = await SharingWorld.StartAsync(postgres);
+        var owner = await world.AddPersonAsync("shared-reference-owner@example.com", "Ada");
+        var reader = await world.AddPersonAsync("shared-reference-reader@example.com", "Bo");
+        var outsider = await world.AddPersonAsync("shared-reference-outsider@example.com", "Cy");
+        var (space, _, _) = await ShareAsync(world, owner, reader);
+        var padId = Op();
+        var pageId = Op();
+        var now = owner.Desktop.Clock.Now;
+        await owner.Desktop.Store.ExecuteAsync(async (session, ct) =>
+        {
+            await session.Pad.AddAsync(new PadItemRecord { Id = padId, SpaceId = space, RawMarkdown = "blueprint pad",
+                Position = 0, DraftVersion = 0, CreatedAtUtc = now, UpdatedAtUtc = now, Version = 1 }, ct);
+            await session.Pages.AddAsync(new PageRecord { Id = pageId, SpaceId = space, Title = "blueprint page", RawMarkdown = "Shared reference",
+                Position = 0, DraftVersion = 0, CreatedAtUtc = now, UpdatedAtUtc = now, Version = 1 }, ct);
+            return 0;
+        });
+
+        var files = AttachmentFileStoreFactory.Create(owner.Desktop.Storage.Options);
+        using var transfer = new AttachmentTransfer(owner.Desktop.Store, files, owner.Desktop.Client, owner.Desktop.Clock);
+        var attachments = new AttachmentCommands(owner.Desktop.Store, files, owner.Desktop.Ids, owner.Desktop.Clock,
+            new DirectoryUploadStaging(owner.Desktop.Storage.Options.UploadsDirectory), availability: transfer);
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGPQCFigEbCAAUIBABzOBGFvelvCAAAAAElFTkSuQmCC");
+        var text = "blueprint file"u8.ToArray();
+
+        async Task<string> Attach(AttachmentOwnerKind kind, string id, string name, byte[] bytes)
+        {
+            var staged = await attachments.BeginAsync(new BeginAttachmentUploadCommand(kind, id, name, bytes.Length));
+            await attachments.ChunkAsync(staged.UploadId, 0, bytes);
+            return (await attachments.CommitAsync(new CommitAttachmentCommand(Op(), staged.UploadId))).Attachment.Id;
+        }
+
+        var imageId = await Attach(AttachmentOwnerKind.Pad, padId, "image.png", png);
+        var fileId = await Attach(AttachmentOwnerKind.Page, pageId, "blueprint.txt", text);
+        await world.SettleAsync();
+        await Assert.That((await transfer.RunOnceAsync(CancellationToken.None)).Uploaded).IsEqualTo(2);
+        await world.SettleAsync();
+
+        using var phone = world.Server.NewBrowser();
+        using var login = await WebFlow.SignInAsync(world.Server, phone, reader.Email);
+        var session = await WebFlow.SessionAsync(phone);
+        var paths = new[] { $"/v1/web/pad/{padId}", $"/v1/web/pages/{pageId}", $"/v1/web/attachments/{imageId}", $"/v1/web/attachments/{fileId}" };
+        var found = (await phone.GetFromJsonAsync<WebSearchResult>("/v1/web/search?q=blueprint"))!;
+        await Assert.That(found.Items.Select(item => item.Id.ToString("D"))).IsEquivalentTo([padId, pageId]);
+        await Assert.That((await phone.GetFromJsonAsync<WebNote>(paths[0]))!.Attachments!.Single().Id.ToString("D")).IsEqualTo(imageId);
+        await Assert.That((await phone.GetFromJsonAsync<WebPage>(paths[1]))!.Attachments!.Single().Id.ToString("D")).IsEqualTo(fileId);
+        using var image = await phone.GetAsync(paths[2]);
+        using var download = await phone.GetAsync(paths[3]);
+        await Assert.That(image.Headers.CacheControl?.NoStore).IsTrue();
+        await Assert.That(download.Headers.CacheControl?.NoStore).IsTrue();
+        await Assert.That(image.Content.Headers.ContentDisposition!.DispositionType).IsEqualTo("inline");
+        await Assert.That(download.Content.Headers.ContentDisposition!.DispositionType).IsEqualTo("attachment");
+        await Assert.That((await image.Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(png)).IsTrue();
+        await Assert.That((await download.Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(text)).IsTrue();
+
+        await owner.Desktop.Store.ExecuteAsync(async (store, ct) =>
+        {
+            var page = (await store.Pages.GetAsync(pageId, ct))!;
+            await store.Pages.UpdateAsync(page with { DeletedAtUtc = now, UpdatedAtUtc = now, Version = page.Version + 1 }, page.Version, ct);
+            return 0;
+        });
+        await world.SettleAsync();
+        using var deletedOwnerFile = await phone.GetAsync(paths[3]);
+        await Assert.That(deletedOwnerFile.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var events = await phone.GetAsync($"/v1/web/events?device={session.DeviceId:D}", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var eventReader = new StreamReader(await events.Content.ReadAsStreamAsync(timeout.Token));
+        await Assert.That(await eventReader.ReadLineAsync(timeout.Token)).IsEqualTo("data: 0");
+        await eventReader.ReadLineAsync(timeout.Token);
+
+        await owner.Spaces().RemoveMemberAsync(space, reader.ProfileId.ToString("D"));
+        await Assert.That(await eventReader.ReadLineAsync(timeout.Token)).IsEqualTo("data: 1");
+        await VerifyNoReference();
+        using var signout = await WebFlow.PostAsync(phone, session, "/v1/web/signout");
+        signout.EnsureSuccessStatusCode();
+        using var otherLogin = await WebFlow.SignInAsync(world.Server, phone, outsider.Email);
+        await VerifyNoReference();
+
+        async Task VerifyNoReference()
+        {
+            await Assert.That((await phone.GetFromJsonAsync<WebSearchResult>("/v1/web/search?q=blueprint"))!.Items).IsEmpty();
+            foreach (var path in paths)
+            {
+                using var denied = await phone.GetAsync(path);
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            }
+            await Assert.That((await phone.GetFromJsonAsync<WebNote[]>("/v1/web/pad"))!.Any(note => note.Id.ToString("D") == padId)).IsFalse();
+            await Assert.That((await phone.GetFromJsonAsync<WebPage[]>("/v1/web/pages"))!.Any(page => page.Id.ToString("D") == pageId)).IsFalse();
+        }
     }
 
     [Test]

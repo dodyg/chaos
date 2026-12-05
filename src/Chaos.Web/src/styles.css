@@ -948,3 +948,25 @@ h2 {
 .editor-shortcuts {
   margin-top: 8px;
 }
+
+.task-conversation {
+  margin-block: 12px;
+}
+
+.task-conversation label {
+  display: block;
+  margin-block: 8px 4px;
+  font-weight: 650;
+}
+
+.task-conversation textarea,
+.capture-kind {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  font-size: 1rem;
+  margin-bottom: 8px;
+}

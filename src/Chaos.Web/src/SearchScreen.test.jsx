@@ -25,6 +25,9 @@ async function render(props) {
   });
   return {
     element,
+    refresh: async (revision) => {
+      await act(async () => root.render(<SearchScreen {...props} revision={revision} />));
+    },
     close: async () => {
       await act(async () => root.unmount());
       element.remove();
@@ -73,6 +76,39 @@ test("offline search explains that a connection is needed", async () => {
   const view = await render({ initialQuery: "hello", session: null, offline: true });
   try {
     assert.match(view.element.textContent, /Connect to search/);
+  } finally {
+    await view.close();
+  }
+});
+
+test("a membership refresh replaces search results in the open screen", async () => {
+  const seen = [];
+  const view = await render({
+    initialQuery: "blueprint",
+    session: { deviceId: "device" },
+    offline: false,
+    search: async () => {
+      seen.push(true);
+      return {
+        truncated: false,
+        items:
+          seen.length === 1
+            ? [{ kind: "page", id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Shared blueprint", spaceName: "Team" }]
+            : [],
+      };
+    },
+  });
+  try {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    assert.match(view.element.textContent, /Shared blueprint/);
+    await view.refresh(1);
+    assert.doesNotMatch(view.element.textContent, /Shared blueprint/);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    assert.match(view.element.textContent, /No results found/);
   } finally {
     await view.close();
   }

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TaskConversation } from "./PlanningViews.jsx";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 
 // The server's roles in a shared space (WebSpace.role): owner, editor, viewer. Personal has none.
@@ -199,14 +200,16 @@ export function TaskList({ tasks, route, canWrite, act, move }) {
 }
 
 /** One task: its fields, notes, updates with their authors, and the actions the person's role allows. */
-export function TaskDetail({ task, list, space, back, canWrite, offline, act, edit }) {
+export function TaskDetail({ task, list, space, back, canWrite, offline, act, edit, send }) {
   const shared = Boolean(space?.isShared);
   const viewer = shared && space.role === VIEWER;
   const readOnly = task.canChange === false || (shared && space.canChange === false);
   const remaining = (task.assignees ?? []).filter((assignee) => !assignee.completedAt);
   const next = task.nextOccurrence;
   const updates = task.updates ?? [];
-  const backLabel = back === "#my-day" ? "My Day" : back.startsWith("#search") ? "Search" : (list?.name ?? "Lists");
+  const backLabel =
+    { "#my-day": "My Day", "#week": "My Week", "#assigned": "Assigned to me" }[back] ??
+    (back.startsWith("#search") ? "Search" : back.startsWith("#view/") ? "Saved view" : (list?.name ?? "Lists"));
   return (
     <>
       <a className="back" href={back}>
@@ -279,6 +282,9 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
           </ol>
         )}
       </section>
+      {send && !offline && (task.delegation || shared) && (
+        <TaskConversation key={task.id} task={task} canWrite={canWrite} send={send} showReply={shared} />
+      )}
       {task.eachMustComplete && !task.isTerminal && remaining.length > 0 && (
         <p className="inline-hint">
           <UserCheck size={17} /> Waiting for {namesOf(remaining)}

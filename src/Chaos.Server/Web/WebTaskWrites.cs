@@ -30,7 +30,7 @@ internal enum WebTaskAction
 /// task in a shared space is routed to its space stream and checked against the member's role like any device's change
 /// (PLAN3 8.4). My Day membership is a personal overlay in the account stream whatever the task's space.
 /// </summary>
-internal sealed class WebTaskWrites(ChaosDbContext db, WebReadModel read, SyncService sync, ServerChangeWriter changes, TimeProvider time, WebRecurrence recurrence)
+internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read, SyncService sync, ServerChangeWriter changes, TimeProvider time, WebRecurrence recurrence)
 {
     public Task<IResult> CaptureAsync(WebCaller caller, WebCaptureRequest request, CancellationToken ct)
     {
@@ -473,6 +473,8 @@ internal sealed class WebTaskWrites(ChaosDbContext db, WebReadModel read, SyncSe
                 "not-assigned" => Results.Problem("Only an assignee can complete their part.", statusCode: StatusCodes.Status403Forbidden),
                 "each" => Conflict("Use My part complete to record your completion."),
                 "day-changed" => Conflict("My Day has changed. Refresh and try again."),
+                "delegation-changed" => Conflict("This delegation has changed. Open the task again to see its current state."),
+                "daily-page-full" => Conflict("This entry would exceed the daily page’s text limit."),
                 "task-closed" => Conflict("Reopen this task before updating it."),
                 "task-id-in-use" => Conflict("This task ID is already in use."),
                 SyncRejection.Forbidden => Results.Problem(ViewerMessage, statusCode: StatusCodes.Status403Forbidden),
@@ -529,6 +531,16 @@ internal static class WebWriteEndpoints
             writes.MoveAsync(WebCaller.From(user), request, ct)).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/today/carry", (ClaimsPrincipal user, WebCarryDayRequest request, WebTaskWrites writes, CancellationToken ct) =>
             writes.CarryAsync(WebCaller.From(user), request, ct)).AddEndpointFilter<WebAntiforgery>();
+
+        web.MapPost("/tasks/{id:guid}/reply", (Guid id, ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
+            writes.ReplyAsync(WebCaller.From(user), id, request, ct)).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/tasks/{id:guid}/delegations/{delegation:guid}/respond", (Guid id, Guid delegation, ClaimsPrincipal user,
+            WebDelegationResponse request, WebTaskWrites writes, CancellationToken ct) =>
+            writes.RespondAsync(WebCaller.From(user), id, delegation, request, ct)).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/pad", (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
+            writes.CaptureTextAsync(WebCaller.From(user), request, daily: false, ct)).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/pages/daily/append", (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
+            writes.CaptureTextAsync(WebCaller.From(user), request, daily: true, ct)).AddEndpointFilter<WebAntiforgery>();
 
         MapAction(web, "complete", WebTaskAction.Complete);
         MapAction(web, "reopen", WebTaskAction.Reopen);

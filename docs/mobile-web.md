@@ -1,6 +1,8 @@
 # Mobile web (PWA) plan
 
-The original PWA ships with Chaos.Server. Physical iPhone and Android acceptance is pending. The [phased implementation plan](#phased-implementation-plan) tracks follow-on work. The first two phases add editing, My Day planning, and shared completion rules. Physical-device acceptance is pending.
+The PWA ships with Chaos.Server. The first four phases cover editing, planning, completion,
+collaboration, capture, saved views, and shared reading. See the [phased implementation plan](#phased-implementation-plan)
+for scope and verification. Physical iPhone and Android acceptance is pending.
 
 ## Run and install
 
@@ -19,8 +21,9 @@ It also refreshes every ten seconds while visible as a fallback, and on reconnec
 foreground. Desktop clients receive sync events through the existing service. The app keeps My Day, the list picker and the last opened
 list in the browser. The active desktop appearance and My Day color or built-in scene sync to the
 web app and are cached for offline use. Custom desktop background images remain on that computer.
-Task notes are fetched while connected. Signing out clears the saved views. Lists of the shared spaces you belong
-to appear under Personal, grouped by space with your role there; see "Shared spaces" below.
+Task notes, saved view results, and reference material are fetched while connected. Signing out clears
+the browser's offline task data. Lists of the shared spaces you belong to appear below Personal,
+grouped by space with your role there.
 
 ## Goal
 
@@ -68,11 +71,15 @@ The app reads the account stream and the stream of every shared space the person
 - **Live changes and removal.** `/v1/web/events` wakes the app for any stream the person can read and for a
   membership change, so a change in a shared list, or the person's removal from the space, refreshes the open
   view at once. After a removal, the space's lists and tasks answer 404.
-- **Search** covers the tasks of shared lists. The pad and pages stay the Personal ones.
+- **Search and readers.** Search includes tasks, pad notes, and pages from Personal and accessible
+  spaces. The Pad and Pages screens group entries by space. Membership changes refresh search and
+  open readers. An attachment is available while its owning content is available to the account.
+- **Saved views.** Lists links to desktop-authored saved views. A shared view runs in its owning
+  space. A Personal view can include results from the spaces the member can read.
 - **Completion respects the task's rules.** Editors can complete a recurring occurrence. An assigned
   editor or owner can record their own completion on a task that requires each assignee to finish.
   The detail shows the remaining assignees and, when the series continues, the next occurrence and host.
-  Shared pads, pages, and task field history remain desktop workflows.
+  Shared pad and page editing and task field history remain desktop workflows.
 
 ## Sync mapping
 
@@ -105,7 +112,7 @@ lists, capture, ordinary completion and reopening, search, and reading personal 
 pages. Shared task details already show assignees and authored updates. Build on those screens first.
 
 Phase 1 is the first release cut. Phase 2 extends completion through shared rules callable from Chaos.Server.
-Phases 3 and 4 build on these workflows. Package numbers identify scope.
+Phase 3 adds a weekly agenda, shared-work responses, and quick capture. Phase 4 builds on the existing readers.
 
 ### Phase 1 — Edit tasks and run My Day
 
@@ -186,6 +193,18 @@ a direct **Add to My Day** action.
 
 ### Phase 3 — Plan the week, respond and capture
 
+Open **My Week** from My Day and **Assigned to me** from Lists. My Week shows the confirmed week
+with separate entries for planned dates and deadlines. A confirmed placement supplies the planned
+day when the task has no explicit planned date. Tap an entry to edit its dates or add it to My Day. Assigned to me shows open work across spaces the signed-in person can access.
+
+Task detail accepts authored updates, including comments from viewers. Delegation responses use the
+same transition rules as desktop. Declining returns the assignment and resolves the delegator's
+private follow-up when their desktop syncs.
+
+The **Capture** button offers tasks, personal pad notes, and entries on today's daily page. Chaos.Server
+uses the profile time zone when it first writes a daily entry. Retrying an unconfirmed append with the
+same submission ID uses the recorded change in the sync journal, including after midnight.
+
 - **W10 · My Week.** Show the confirmed week as a day-by-day agenda with distinct planned and due dates.
   Open task detail from the agenda and reuse the Phase 1 rescheduling and My Day actions.
 - **W11 · Shared work.** Add **Assigned to me** across accessible spaces. From task detail, post an update
@@ -203,6 +222,22 @@ a direct **Add to My Day** action.
 3. Capture a pad note and append to a daily page that already contains text. Retry after a lost response.
    Desktop shows one note and one append under the correct profile date, with the earlier text intact.
 
+**Verification on 2026-12-05**
+
+- Two PostgreSQL and desktop-sync tests covered the three acceptance scenarios. Rescheduling moved the
+  planned entry and preserved its deadline. Two accounts verified authorship, acceptance, decline,
+  return of the assignment after a role downgrade, and refusal of a reply after removal.
+- The pad and daily-page test retried both writes across midnight in `Africa/Cairo`. Desktop received one
+  note and one append on the original profile date with its earlier text intact.
+- PWA tests passed 27/27, including agenda dates and reuse of a daily draft's request ID after a failed
+  submission. Web lint and formatting checks passed. Physical iPhone and Android checks remain pending.
+
+- The full gate passed the Release build, Domain (337), Application (146), Infrastructure (875), and
+  Sync (85). Server finished 266/267 with the existing permission-matrix mismatch. Separate Desktop
+  runs passed 114/114 .NET tests and 402/402 frontend tests. On the final build, both Phase 3 acceptance
+  tests, 14 PostgreSQL web regression tests, and two sync permission tests passed. Slopwatch flagged
+  the existing feed-parser catch.
+
 ### Phase 4 — Use saved views and shared reference material
 
 - **W13 · Saved views.** Open desktop-authored views as phone lists, preserving their filters, ordering and
@@ -218,6 +253,36 @@ a direct **Add to My Day** action.
 2. A member can find a shared note or page and open its attachment. After removal, the open reader clears
    on membership refresh, search omits the content, and direct item and attachment requests deny access.
    Signing out and opening the PWA as another account exposes none of the first account's shared material.
+
+**Implementation**
+
+Saved views use the desktop's persisted filters and sort keys on synced records. The phone presents
+results as a paginated task list, including views whose desktop layout is a board or calendar.
+The Changed sort uses the latest synced task group clock. Only changes the desktop has synced are
+available to the phone.
+
+Pad and page readers use the same membership checks as search. An attachment must have a live owner in
+the same stream and pass the existing blob access and scan checks. Supported raster images can open
+inline. Other files are downloads. Reference material and saved view results are available online.
+
+**Verification on 2026-12-05**
+
+- A PostgreSQL integration test created a shared view on desktop and matched the desktop result IDs
+  and order on the web, with matching tasks in a second space and archived and completed tasks in the
+  fixture. It also opened the selected task.
+- A second PostgreSQL test opened a shared pad image and downloaded a shared page attachment. It
+  confirmed that deleting the owner removed file access, membership removal cleared subsequent
+  searches and denied direct reader and file requests, and a second account in the same browser
+  session received no shared content.
+- Both Phase 4 acceptance tests and all 14 web server regression tests passed against PostgreSQL.
+- PWA tests passed 30/30, including saved view order and navigation, attachment links, and removal of
+  content after a membership refresh. Web lint and formatting checks passed. Installed iPhone and
+  Android acceptance remains pending.
+- The Release build and Domain (337), Application (146), Infrastructure (875), and Sync (85) suites
+  passed. Server finished 268/269 with the existing permission-matrix mismatch in
+  `PermissionMatrix_EveryKindGroupHasARow`. The gate stopped before Desktop and Slopwatch. Separate
+  Desktop runs passed 114 .NET tests and 402 frontend tests. A separate Slopwatch run reported the
+  existing empty catch in the feed parser.
 
 ### Implementation and verification across phases
 

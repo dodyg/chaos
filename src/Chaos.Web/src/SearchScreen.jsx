@@ -5,11 +5,11 @@ import { searchContent } from "./mobileData.js";
 
 const groups = [
   { kind: "task", label: "Tasks", Icon: CheckSquare },
-  { kind: "pad", label: "Personal pad", Icon: StickyNote },
+  { kind: "pad", label: "Pad", Icon: StickyNote },
   { kind: "page", label: "Pages", Icon: BookOpen },
 ];
 
-export function SearchScreen({ initialQuery, session, offline, canWrite, dayTaskIds, addToDay, search = searchContent }) {
+export function SearchScreen({ initialQuery, session, revision, offline, canWrite, dayTaskIds, addToDay, search = searchContent }) {
   const [query, setQuery] = useState(initialQuery.slice(0, 200));
   const [result, setResult] = useState({ status: "idle", items: [] });
   const trimmed = query.trim();
@@ -34,7 +34,7 @@ export function SearchScreen({ initialQuery, session, offline, canWrite, dayTask
       clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmed, offline, deviceId, search]);
+  }, [trimmed, offline, deviceId, revision, search]);
 
   function change(event) {
     const value = event.target.value;
@@ -71,7 +71,7 @@ export function SearchScreen({ initialQuery, session, offline, canWrite, dayTask
           Connect to search your synced content.
         </p>
       ) : !trimmed ? (
-        <p className="search-status">Search titles and content across your tasks, Personal pad, and pages.</p>
+        <p className="search-status">Search titles and content across your tasks, pads, and pages.</p>
       ) : result.status === "loading" ? (
         <p className="search-status" role="status">
           Searching…
@@ -107,7 +107,7 @@ export function SearchScreen({ initialQuery, session, offline, canWrite, dayTask
                             <span className="list-icon">{item.detail?.startsWith("Daily page") ? <CalendarDays /> : <Icon />}</span>
                             <span className="row-title">
                               {item.title}
-                              <small>{[item.detail, item.snippet].filter(Boolean).join(" · ")}</small>
+                              <small>{[item.spaceName, item.detail, item.snippet].filter(Boolean).join(" · ")}</small>
                             </span>
                             <ChevronRight className="row-arrow" size={18} />
                           </a>

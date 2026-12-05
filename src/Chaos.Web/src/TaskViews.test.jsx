@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
+import { Capture } from "./Capture.jsx";
+import { ReadingView, ViewResults } from "./ReferenceViews.jsx";
+import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { assertServerShape } from "./contractSupport.js";
@@ -381,5 +384,109 @@ test("a viewer can move a shared task in their own My Day", async () => {
     assert.deepEqual(moves, [[ids.task, ids.omar, false]]);
   } finally {
     await view.close();
+  }
+});
+
+test("the weekly agenda shows a planned entry and its separate deadline", async () => {
+  const week = {
+    start: "2026-11-23",
+    entries: [{ task: task(), plannedDate: "2026-11-24", dueDate: "2026-11-26" }],
+  };
+  assertServerShape("WebWeek", week);
+  const view = await render(<WeekAgenda week={week} />);
+  try {
+    const entries = [...view.host.querySelectorAll("li a")];
+    assert.equal(entries.length, 2);
+    assert.match(entries[0].textContent, /Planned/);
+    assert.match(entries[1].textContent, /Due/);
+    assert.equal(entries[1].getAttribute("href"), `#task/${ids.task}?from=%23week`);
+  } finally {
+    await view.close();
+  }
+});
+
+test("quick capture keeps a daily draft and its request ID while retrying", async () => {
+  const requests = [];
+  const view = await render(
+    <Capture
+      lists={[]}
+      spaces={[]}
+      hasWritableList={false}
+      onCancel={() => {}}
+      onSubmit={(kind, input) => {
+        requests.push({ kind, ...input });
+        return requests.length > 1;
+      }}
+    />,
+  );
+  try {
+    const select = view.host.querySelector("#capture-kind");
+    await act(async () => {
+      select.value = "daily";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    const field = view.host.querySelector("textarea");
+    await act(async () => {
+      const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+      set.call(field, "A note for today");
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    const submit = () => view.host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => submit());
+    assert.equal(field.value, "A note for today");
+    assert.match(view.host.querySelector("[role=alert]").textContent, /Could not confirm/);
+    await act(async () => submit());
+    assert.equal(requests[0].kind, "daily");
+    assert.equal(requests[0].markdown, "A note for today");
+    assert.deepEqual(requests[1], requests[0]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("saved view results keep server order and link back to the same view page", async () => {
+  const viewRow = { id: ids.planning, spaceId: ids.studio, name: "Priority work" };
+  const first = task({ title: "Zulu" });
+  const second = task({ id: ids.entry, title: "Alpha" });
+  const href = `#view/${viewRow.id}?offset=0`;
+  const data = { view: viewRow, tasks: [first, second], offset: 0, total: 2 };
+  assertServerShape("WebSavedViewPage", data);
+  const view = await render(<ViewResults data={data} route={{ kind: "view", href }} />);
+  try {
+    const links = [...view.host.querySelectorAll("a.task-link")];
+    assert.deepEqual(
+      links.map((link) => link.textContent.trim()),
+      ["Zulu", "Alpha"],
+    );
+    assert.equal(links[0].getAttribute("href"), `#task/${first.id}?from=${encodeURIComponent(href)}`);
+  } finally {
+    await view.close();
+  }
+});
+
+test("a shared reader shows its owner space and file links, and clears when the item is gone", async () => {
+  const page = {
+    id: ids.task,
+    title: "Shared reference",
+    spaceId: ids.studio,
+    markdown: "Body",
+    position: 0,
+    attachments: [{ id: ids.entry, name: "Reference file" }],
+  };
+  assertServerShape("WebPage", page);
+  const route = { kind: "pages", id: page.id };
+  const visible = await render(<ReadingView route={route} data={page} spaces={spaces} />);
+  try {
+    assert.match(visible.host.textContent, /Studio/);
+    assert.equal(visible.host.querySelector(`a[href="/v1/web/attachments/${ids.entry}"]`).textContent, "Reference file");
+  } finally {
+    await visible.close();
+  }
+  const removed = await render(<ReadingView route={route} data={null} spaces={spaces.slice(0, 1)} />);
+  try {
+    assert.match(removed.host.textContent, /Item unavailable/);
+    assert.doesNotMatch(removed.host.textContent, /Shared reference|Reference file|Body/);
+  } finally {
+    await removed.close();
   }
 });
