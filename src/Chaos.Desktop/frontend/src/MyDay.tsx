@@ -2,9 +2,7 @@ import React from "react";
 import { DateText } from "./dates";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TaskStaleness } from "./TaskStaleness";
-import { ContextMenu } from "radix-ui";
-import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
-import { TaskSubmenu } from "./TaskSubmenu";
+import { TaskContextMenu } from "./TaskContextMenu";
 import {
   myDayRpc,
   queryRpc,
@@ -41,7 +39,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Count, EmptyState, InlineError, PageHeader, PriorityBadge, StatusBadge, isFinished, label, statuses } from "@/components/common";
+import { Count, EmptyState, InlineError, PageHeader, PriorityBadge, StatusBadge, isFinished, label } from "@/components/common";
 import { createLatestRequest } from "./latestRequest";
 import { useDragReorder } from "./dragReorder";
 import { taskDragType } from "./tags";
@@ -58,17 +56,7 @@ import {
   type DaySection,
   type SectionGroup,
 } from "./daySections";
-import {
-  CategoryEdge,
-  CategoryMenuItems,
-  asCategory,
-  categories,
-  categoryIcon,
-  categoryTone,
-  laneTotals,
-  type Category,
-  type Focus,
-} from "./category";
+import { CategoryEdge, asCategory, categories, categoryIcon, categoryTone, laneTotals, type Category, type Focus } from "./category";
 
 const operationId = () => crypto.randomUUID();
 
@@ -1004,133 +992,92 @@ function DayRow({
 }) {
   const task = row.task;
   const done = task.status === "Done" || task.status === "Cancelled";
-  const [diaryOpen, setDiaryOpen] = React.useState(false);
   return (
     <li data-task-row={task.id}>
-      {diaryOpen && <QuickDiaryDialog task={task} onClose={() => setDiaryOpen(false)} />}
-      <ContextMenu.Root>
-        <ContextMenu.Trigger asChild>
-          <div
-            {...reorderTarget}
-            draggable={!busy}
-            onDragStart={(event) => {
-              event.dataTransfer.effectAllowed = "copy";
-              event.dataTransfer.setData(taskDragType, task.id);
-              event.dataTransfer.setData("text/plain", task.title);
-            }}
-            className={cn(
-              "flex min-h-11 items-center gap-2 rounded-lg border bg-card py-1.5 pr-2 pl-1.5 shadow-xs hover:border-input",
-              selected && "border-primary ring-1 ring-primary",
-              done && "[&_[data-slot=row-title]]:text-muted-foreground [&_[data-slot=row-title]]:line-through",
-            )}
-          >
-            <CategoryEdge category={task.category} />
-            {onSetStatus && (
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-primary"
-                aria-label={`Mark ${task.title} as done`}
-                checked={task.status === "Done"}
-                disabled={busy}
-                onChange={(e) => onSetStatus(task, e.target.checked ? "Done" : "NotStarted")}
-              />
-            )}
-            {dragHandle}
-            <div className="grid min-w-0 flex-1 gap-1">
-              <div className="flex min-w-0 items-center gap-1">
-                <button
-                  type="button"
-                  data-slot="row-title"
-                  className="w-fit rounded-sm px-1 py-0.5 text-left font-medium [overflow-wrap:anywhere] outline-none hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  disabled={busy}
-                  onClick={() => onOpen(task)}
-                >
-                  {task.title}
-                </button>
-                <GitHubTaskMark taskId={task.id} version={task.version} revision={revision} />
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
-                {badge}
-                <span className="inline-flex items-center gap-1">
-                  <FolderKanban className="size-3.5" />
-                  {row.containerName}
-                </span>
-                {task.dueDate && <DateText kind="due" date={task.dueDate} time={task.dueTime} />}
-                {task.plannedDate && <DateText kind="planned" date={task.plannedDate} time={task.plannedTime} />}
-                {task.estimateMinutes !== null && (
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="size-3.5" />
-                    {task.estimateMinutes} min
-                  </span>
-                )}
-                <StatusBadge status={task.status} />
-                <TaskStaleness task={task} lastActivityAtUtc={row.lastActivityAtUtc} revision={revision} />
-                <PriorityBadge priority={task.priority} />
-              </div>
-            </div>
-            {onView && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
-                disabled={busy}
-                aria-label={`View ${task.title}`}
-                title="View"
-                onClick={() => onView(task)}
-              >
-                <Eye />
-              </Button>
-            )}
-            {children}
-          </div>
-        </ContextMenu.Trigger>
-        <ContextMenu.Portal>
-          <ContextMenu.Content
-            aria-label={`Actions for ${task.title}`}
-            className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-          >
-            <QuickDiaryMenuItem
-              busy={busy}
-              separator={!!(onSetStatus || onSetCategory || sections?.length)}
-              onSelect={() => setDiaryOpen(true)}
+      <TaskContextMenu
+        task={task}
+        busy={busy}
+        onSetStatus={onSetStatus}
+        onSetCategory={onSetCategory}
+        sections={sections}
+        sectionId={sectionId}
+        onSetSection={onSetSection}
+      >
+        <div
+          {...reorderTarget}
+          draggable={!busy}
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = "copy";
+            event.dataTransfer.setData(taskDragType, task.id);
+            event.dataTransfer.setData("text/plain", task.title);
+          }}
+          className={cn(
+            "flex min-h-11 items-center gap-2 rounded-lg border bg-card py-1.5 pr-2 pl-1.5 shadow-xs hover:border-input",
+            selected && "border-primary ring-1 ring-primary",
+            done && "[&_[data-slot=row-title]]:text-muted-foreground [&_[data-slot=row-title]]:line-through",
+          )}
+        >
+          <CategoryEdge category={task.category} />
+          {onSetStatus && (
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              aria-label={`Mark ${task.title} as done`}
+              checked={task.status === "Done"}
+              disabled={busy}
+              onChange={(e) => onSetStatus(task, e.target.checked ? "Done" : "NotStarted")}
             />
-            {onSetStatus && (
-              <TaskSubmenu label="Set status" disabled={busy}>
-                {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
-                  <ContextMenu.Item
-                    key={status}
-                    disabled={busy || status === task.status}
-                    className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
-                    onSelect={() => onSetStatus(task, status)}
-                  >
-                    {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
-                  </ContextMenu.Item>
-                ))}
-              </TaskSubmenu>
-            )}
-            {onSetCategory && (
-              <TaskSubmenu label="Category" disabled={busy}>
-                <CategoryMenuItems category={task.category} busy={busy} onSelect={(category) => onSetCategory(task, category)} />
-              </TaskSubmenu>
-            )}
-            {sections && sections.length > 0 && onSetSection && (
-              <TaskSubmenu label="Move to section" disabled={busy}>
-                {[{ id: null, name: "No section" }, ...sections].map((section) => (
-                  <ContextMenu.Item
-                    key={section.id ?? "none"}
-                    disabled={busy || section.id === sectionId}
-                    className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
-                    onSelect={() => onSetSection(task.id, section.id)}
-                  >
-                    {section.name}
-                  </ContextMenu.Item>
-                ))}
-              </TaskSubmenu>
-            )}
-          </ContextMenu.Content>
-        </ContextMenu.Portal>
-      </ContextMenu.Root>
+          )}
+          {dragHandle}
+          <div className="grid min-w-0 flex-1 gap-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                data-slot="row-title"
+                className="w-fit rounded-sm px-1 py-0.5 text-left font-medium [overflow-wrap:anywhere] outline-none hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                disabled={busy}
+                onClick={() => onOpen(task)}
+              >
+                {task.title}
+              </button>
+              <GitHubTaskMark taskId={task.id} version={task.version} revision={revision} />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
+              {badge}
+              <span className="inline-flex items-center gap-1">
+                <FolderKanban className="size-3.5" />
+                {row.containerName}
+              </span>
+              {task.dueDate && <DateText kind="due" date={task.dueDate} time={task.dueTime} />}
+              {task.plannedDate && <DateText kind="planned" date={task.plannedDate} time={task.plannedTime} />}
+              {task.estimateMinutes !== null && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="size-3.5" />
+                  {task.estimateMinutes} min
+                </span>
+              )}
+              <StatusBadge status={task.status} />
+              <TaskStaleness task={task} lastActivityAtUtc={row.lastActivityAtUtc} revision={revision} />
+              <PriorityBadge priority={task.priority} />
+            </div>
+          </div>
+          {onView && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              disabled={busy}
+              aria-label={`View ${task.title}`}
+              title="View"
+              onClick={() => onView(task)}
+            >
+              <Eye />
+            </Button>
+          )}
+          {children}
+        </div>
+      </TaskContextMenu>
     </li>
   );
 }

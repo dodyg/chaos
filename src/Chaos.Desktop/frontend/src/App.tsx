@@ -2706,6 +2706,7 @@ export function App({
                   }}
                   header={queryHeader}
                   focus={focus}
+                  onSetStatus={setTaskStatus}
                   onSetCategory={setTaskCategory}
                   containers={containers.filter((c) => !c.archived)}
                 />

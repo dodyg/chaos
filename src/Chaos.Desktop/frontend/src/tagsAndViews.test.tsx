@@ -345,6 +345,55 @@ test("a temporary status filter is sent with the view and can be cleared", async
   cleanup();
 });
 
+test("a built-in view offers the shared task actions menu", async () => {
+  const item = task("overdue", "Send overdue invoice");
+  const requests: Parameters<typeof taskRpc.setStatus>[0][] = [];
+  const base = api({
+    queryRpc: { run: async () => ({ ok: true, rows: [resultRow(item)], totalCount: 1, nextCursor: null, error: null }) },
+  });
+  const user = userEvent.setup({ document: dom.window.document });
+  render(
+    <App
+      initialView="tasks"
+      templates={<></>}
+      api={{
+        ...base,
+        taskRpc: {
+          ...base.taskRpc,
+          setStatus: async (request) => {
+            requests.push(request);
+            return { ok: true, task: { ...item, status: request.status }, warning: null, error: null, operationId: request.operationId };
+          },
+        },
+      }}
+    />,
+    { container: dom.window.document.body },
+  );
+  try {
+    await user.click(await screen.findByRole("button", { name: /Overdue/ }));
+    const row = await screen.findByRole("button", { name: item.title });
+    fireEvent.contextMenu(row);
+    const menu = await screen.findByRole("menu", { name: `Actions for ${item.title}` });
+    assert.ok(within(menu).getByRole("menuitem", { name: "Add Diary" }));
+    assert.equal(within(menu).getByRole("menuitem", { name: "Category" }).getAttribute("aria-haspopup"), "menu");
+    fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Set status" }), { key: "ArrowRight" });
+    const statusMenu = await screen.findByRole("menu", { name: "Set status" });
+    fireEvent.click(within(statusMenu).getByRole("menuitem", { name: "In Progress" }));
+    await waitFor(() => assert.equal(requests.length, 1));
+    assert.equal(requests[0].taskId, item.id);
+    assert.equal(requests[0].expectedVersion, item.version);
+    assert.equal(requests[0].status, "InProgress");
+
+    const refreshed = await screen.findByRole("button", { name: item.title });
+    await waitFor(() => assert.equal((refreshed as HTMLButtonElement).disabled, false));
+    fireEvent.contextMenu(refreshed);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add Diary" }));
+    assert.ok(await screen.findByRole("dialog", { name: `Add diary entry to “${item.title}”` }));
+  } finally {
+    cleanup();
+  }
+});
+
 test("dropping a task on a tag tags it without moving it", async () => {
   const linked: Parameters<typeof tagRpc.link>[0][] = [];
   let moved = false;

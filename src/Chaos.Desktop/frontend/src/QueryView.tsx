@@ -26,8 +26,8 @@ import { EmptyState, Field, InlineError, PriorityBadge, StatusBadge, isFinished,
 import { createLatestRequest } from "./latestRequest";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TagChip, taskDragType } from "./tags";
-import { CategoryEdge, CategoryMenuItems, type Category, type Focus } from "./category";
-import { ContextMenu } from "radix-ui";
+import { CategoryEdge, type Category, type Focus } from "./category";
+import { TaskContextMenu } from "./TaskContextMenu";
 import { ViewTable, type TableTaskApi } from "./ViewTable";
 import { Board } from "./Board";
 import { Calendar } from "./Calendar";
@@ -110,6 +110,7 @@ export function QueryView({
   onOpen,
   header,
   focus = null,
+  onSetStatus,
   onSetCategory,
   containers,
   calendarApi,
@@ -133,6 +134,7 @@ export function QueryView({
   header: React.ReactNode;
   /** Work/Personal focus; null shows both. */
   focus?: Focus;
+  onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
   /** The calendar layout of a view filters by list and reads through the calendar service. */
   containers?: ContainerResponse[];
@@ -434,104 +436,90 @@ export function QueryView({
                   </li>
                 )}
                 <li data-task-row={task.id}>
-                  <ContextMenu.Root>
-                    <ContextMenu.Trigger asChild>
-                      <div
-                        draggable={!busy}
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "copy";
-                          event.dataTransfer.setData(taskDragType, task.id);
-                          event.dataTransfer.setData("text/plain", task.title);
-                        }}
-                        className={cn(
-                          "flex min-h-11 items-center gap-2 rounded-lg border bg-card py-1.5 pr-2 pl-1.5 shadow-xs hover:border-input",
-                          selectedTaskId === task.id && "border-primary ring-1 ring-primary",
-                          isFinished(task.status) &&
-                            "[&_[data-slot=row-title]]:text-muted-foreground [&_[data-slot=row-title]]:line-through",
-                        )}
-                      >
-                        <CategoryEdge category={task.category} />
-                        <div className="grid min-w-0 flex-1 gap-1">
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              data-slot="row-title"
-                              className="w-fit min-w-0 rounded-sm px-1 py-0.5 text-left font-medium [overflow-wrap:anywhere] outline-none hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                              disabled={busy}
-                              onClick={() => onOpen(task)}
-                            >
-                              {task.title}
-                            </button>
-                            <GitHubTaskMark taskId={task.id} version={task.version} revision={revision} />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
-                            <span className="inline-flex items-center gap-1">
-                              <FolderKanban className="size-3.5" />
-                              {row.containerName}
-                              {row.containerArchived && " · archived"}
-                            </span>
-                            {task.dueDate && <DateText kind="due" date={task.dueDate} time={task.dueTime} />}
-                            {task.plannedDate && <DateText kind="planned" date={task.plannedDate} time={task.plannedTime} />}
-                            {query.view === "Overdue" && !task.dueDate && <Badge variant="outline">Missed recurrence</Badge>}
-                            {row.waitingPerson && query.view !== "Waiting" && (
-                              <span className="inline-flex items-center gap-1">
-                                <UserRound className="size-3.5" />
-                                Waiting on <bdi>{row.waitingPerson}</bdi>
-                              </span>
-                            )}
-                            {row.delegatedTo && query.view !== "DelegatedByMe" && (
-                              <span className="inline-flex items-center gap-1">
-                                <Handshake className="size-3.5" />
-                                Delegated to <bdi>{row.delegatedTo}</bdi>
-                              </span>
-                            )}
-                            {task.agentReady && <Badge variant="outline">Ready for agent</Badge>}
-                            {task.claimedById && <ClaimedLine task={task} />}
-                            {row.nextFollowUpAtUtc && (
-                              <Badge variant="outline">
-                                Follow up{" "}
-                                {new Date(row.nextFollowUpAtUtc).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
-                              </Badge>
-                            )}
-                            <StatusBadge status={task.status} />
-                            <TaskStaleness task={task} lastActivityAtUtc={row.lastActivityAtUtc} revision={revision} />
-                            <PriorityBadge priority={task.priority} />
-                            <AssigneeChips people={assignmentInfo.chips[task.id]} />
-                            {assignmentInfo.error && <span>Assignees unavailable</span>}
-                            {row.matches
-                              .filter((match) => match !== "Task")
-                              .map((match) => (
-                                <Badge key={match} variant="outline">
-                                  {match === "WaitingPerson"
-                                    ? "Matched the waiting person"
-                                    : match === "Assignee"
-                                      ? "Matched an assignee"
-                                      : `Matched in ${match === "Subtask" ? "a subtask" : "the diary"}`}
-                                </Badge>
-                              ))}
-                            {row.tagIds
-                              .map((id) => byId.get(id))
-                              .filter((tag): tag is TagResponse => tag !== undefined)
-                              .map((tag) => (
-                                <TagChip key={tag.id} tag={tag} />
-                              ))}
-                          </div>
+                  <TaskContextMenu task={task} busy={busy} onSetStatus={onSetStatus} onSetCategory={onSetCategory} onDiaryAdded={onChanged}>
+                    <div
+                      draggable={!busy}
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "copy";
+                        event.dataTransfer.setData(taskDragType, task.id);
+                        event.dataTransfer.setData("text/plain", task.title);
+                      }}
+                      className={cn(
+                        "flex min-h-11 items-center gap-2 rounded-lg border bg-card py-1.5 pr-2 pl-1.5 shadow-xs hover:border-input",
+                        selectedTaskId === task.id && "border-primary ring-1 ring-primary",
+                        isFinished(task.status) && "[&_[data-slot=row-title]]:text-muted-foreground [&_[data-slot=row-title]]:line-through",
+                      )}
+                    >
+                      <CategoryEdge category={task.category} />
+                      <div className="grid min-w-0 flex-1 gap-1">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-slot="row-title"
+                            className="w-fit min-w-0 rounded-sm px-1 py-0.5 text-left font-medium [overflow-wrap:anywhere] outline-none hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            disabled={busy}
+                            onClick={() => onOpen(task)}
+                          >
+                            {task.title}
+                          </button>
+                          <GitHubTaskMark taskId={task.id} version={task.version} revision={revision} />
                         </div>
-                        <TaskViewAction task={task} title={task.title} disabled={busy} />
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <FolderKanban className="size-3.5" />
+                            {row.containerName}
+                            {row.containerArchived && " · archived"}
+                          </span>
+                          {task.dueDate && <DateText kind="due" date={task.dueDate} time={task.dueTime} />}
+                          {task.plannedDate && <DateText kind="planned" date={task.plannedDate} time={task.plannedTime} />}
+                          {query.view === "Overdue" && !task.dueDate && <Badge variant="outline">Missed recurrence</Badge>}
+                          {row.waitingPerson && query.view !== "Waiting" && (
+                            <span className="inline-flex items-center gap-1">
+                              <UserRound className="size-3.5" />
+                              Waiting on <bdi>{row.waitingPerson}</bdi>
+                            </span>
+                          )}
+                          {row.delegatedTo && query.view !== "DelegatedByMe" && (
+                            <span className="inline-flex items-center gap-1">
+                              <Handshake className="size-3.5" />
+                              Delegated to <bdi>{row.delegatedTo}</bdi>
+                            </span>
+                          )}
+                          {task.agentReady && <Badge variant="outline">Ready for agent</Badge>}
+                          {task.claimedById && <ClaimedLine task={task} />}
+                          {row.nextFollowUpAtUtc && (
+                            <Badge variant="outline">
+                              Follow up{" "}
+                              {new Date(row.nextFollowUpAtUtc).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                            </Badge>
+                          )}
+                          <StatusBadge status={task.status} />
+                          <TaskStaleness task={task} lastActivityAtUtc={row.lastActivityAtUtc} revision={revision} />
+                          <PriorityBadge priority={task.priority} />
+                          <AssigneeChips people={assignmentInfo.chips[task.id]} />
+                          {assignmentInfo.error && <span>Assignees unavailable</span>}
+                          {row.matches
+                            .filter((match) => match !== "Task")
+                            .map((match) => (
+                              <Badge key={match} variant="outline">
+                                {match === "WaitingPerson"
+                                  ? "Matched the waiting person"
+                                  : match === "Assignee"
+                                    ? "Matched an assignee"
+                                    : `Matched in ${match === "Subtask" ? "a subtask" : "the diary"}`}
+                              </Badge>
+                            ))}
+                          {row.tagIds
+                            .map((id) => byId.get(id))
+                            .filter((tag): tag is TagResponse => tag !== undefined)
+                            .map((tag) => (
+                              <TagChip key={tag.id} tag={tag} />
+                            ))}
+                        </div>
                       </div>
-                    </ContextMenu.Trigger>
-                    {onSetCategory && (
-                      <ContextMenu.Portal>
-                        <ContextMenu.Content
-                          aria-label={`Category for ${task.title}`}
-                          className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-                        >
-                          <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Category</ContextMenu.Label>
-                          <CategoryMenuItems category={task.category} busy={busy} onSelect={(category) => onSetCategory(task, category)} />
-                        </ContextMenu.Content>
-                      </ContextMenu.Portal>
-                    )}
-                  </ContextMenu.Root>
+                      <TaskViewAction task={task} title={task.title} disabled={busy} />
+                    </div>
+                  </TaskContextMenu>
                 </li>
               </React.Fragment>
             );
