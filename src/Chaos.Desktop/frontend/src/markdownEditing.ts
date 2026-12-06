@@ -31,6 +31,25 @@ const linePrefixes: Partial<Record<FormatAction, (index: number) => string>> = {
   quote: () => "> ",
 };
 
+const checklistLine = /^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+)(\[[ xX\t]\](?:[ \t]+|(?=\r?$)))?/;
+
+function formatChecklist(lines: string[]) {
+  const markers = lines.map((line) => checklistLine.exec(line));
+  const nonblank = lines.filter((line) => line.trim());
+  const remove = nonblank.length > 0 && markers.filter((marker) => marker?.[4]).length === nonblank.length;
+  return lines.map((line, index) => {
+    if (lines.length > 1 && !line.trim()) return line;
+    const marker = markers[index];
+    if (marker) {
+      const [, indent, bullet, space, checkbox] = marker;
+      if (checkbox && !remove) return line;
+      return indent + bullet + space + (remove ? "" : "[ ] ") + line.slice(marker[0].length);
+    }
+    const indent = /^[ \t]*/.exec(line)![0];
+    return indent + "- [ ] " + line.slice(indent.length);
+  });
+}
+
 export function formatEdit(text: string, selectionStart: number, selectionEnd: number, action: FormatAction): TextEdit {
   const start = Math.min(selectionStart, selectionEnd);
   const end = Math.max(selectionStart, selectionEnd);
@@ -62,9 +81,15 @@ export function formatEdit(text: string, selectionStart: number, selectionEnd: n
     const lines = text.slice(lineStart, lineEnd).split("\n");
     const prefixes = lines.map((_, index) => prefix(index));
     const allPrefixed = lines.every((line, index) => line.startsWith(prefixes[index]));
-    const replaced = lines
-      .map((line, index) => (allPrefixed ? line.slice(prefixes[index].length) : `${prefixes[index]}${line}`))
-      .join("\n");
+    const replaced = (
+      action === "checklist"
+        ? formatChecklist(lines)
+        : lines.map((line, index) => (allPrefixed ? line.slice(prefixes[index].length) : `${prefixes[index]}${line}`))
+    ).join("\n");
+    if (action === "checklist" && start === end) {
+      const caret = Math.max(lineStart, start + replaced.length - (lineEnd - lineStart));
+      return { start: lineStart, end: lineEnd, insert: replaced, selectionStart: caret, selectionEnd: caret };
+    }
     return { start: lineStart, end: lineEnd, insert: replaced, selectionStart: lineStart, selectionEnd: lineStart + replaced.length };
   }
 

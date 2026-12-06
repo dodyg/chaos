@@ -582,7 +582,7 @@ export function MarkdownEditor({
             expanded ? "row-span-2 min-h-0 overflow-y-auto" : areaClassName,
           )}
         >
-          <MarkdownPreview source={value} links={previewLinks} />
+          <MarkdownPreview source={value} links={previewLinks} onChecklistChange={disabled ? undefined : onChange} />
         </div>
       )}
       {attachmentOwner && (

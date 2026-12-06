@@ -201,6 +201,21 @@ test("the tree nests pages; front matter shows as properties and the body alone 
   cleanup();
 });
 
+test("page read mode saves checklist changes without changing page properties", async () => {
+  const source = "---\nbackground: clouds\n---\n# Plan\n\n- [ ] Order tiles\n- [x] Measure";
+  const { api, saves } = pageApi([page(kitchenId, "Kitchen", source)]);
+  renderPages(api, { key: 1, kind: "page", pageId: kitchenId });
+  try {
+    const order = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Order tiles" });
+    assert.equal(order.checked, false);
+    fireEvent.click(order);
+    assert.equal(order.checked, true);
+    await waitFor(() => assert.equal(saves.at(-1)?.markdown, source.replace("[ ] Order tiles", "[x] Order tiles")));
+  } finally {
+    cleanup();
+  }
+});
+
 test("today's page is stored only once something is written on it", async () => {
   const rows: PageResponse[] = [];
   const { api, dailyCreates, saves } = pageApi(rows);

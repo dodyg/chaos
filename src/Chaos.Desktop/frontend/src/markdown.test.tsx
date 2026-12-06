@@ -276,6 +276,11 @@ test("toolbar transforms act on the selection and toggle off", () => {
   assert.equal(formatEdit("- one\n- two", 0, 11, "bullets").insert, "one\ntwo");
   assert.equal(formatEdit("a\nb", 0, 3, "numbers").insert, "1. a\n2. b");
   assert.equal(formatEdit("buy", 0, 3, "checklist").insert, "- [ ] buy");
+  assert.deepEqual(formatEdit("", 0, 0, "checklist"), { start: 0, end: 0, insert: "- [ ] ", selectionStart: 6, selectionEnd: 6 });
+  const bullets = "- Item\n  - [x] Nested\n\n2. Numbered";
+  const checklist = "- [ ] Item\n  - [x] Nested\n\n2. [ ] Numbered";
+  assert.equal(formatEdit(bullets, 0, bullets.length, "checklist").insert, checklist);
+  assert.equal(formatEdit(checklist, 0, checklist.length, "checklist").insert, "- Item\n  - Nested\n\n2. Numbered");
   const link = formatEdit("docs", 0, 4, "link");
   assert.equal(link.insert, "[docs](https://)");
   assert.equal("[docs](https://)".slice(link.selectionStart, link.selectionEnd), "https://");
@@ -296,8 +301,14 @@ test("rich HTML paste becomes GFM without script content", () => {
   assert.doesNotMatch(markdown, /steal/);
 });
 
-function Harness({ search }: { search?: (query: string) => Promise<{ id: string; title: string }[]> }) {
-  const [value, setValue] = React.useState("say hello");
+function Harness({
+  search,
+  initialValue = "say hello",
+}: {
+  search?: (query: string) => Promise<{ id: string; title: string }[]>;
+  initialValue?: string;
+}) {
+  const [value, setValue] = React.useState(initialValue);
   return (
     <>
       <MarkdownEditor id="notes" label="Notes" value={value} onChange={setValue} searchLinks={search} />
@@ -305,6 +316,33 @@ function Harness({ search }: { search?: (query: string) => Promise<{ id: string;
     </>
   );
 }
+
+test("editor preview checks nested and quoted GFM tasks by updating only the source markers", async () => {
+  const source = "- [X] Parent\n  - [ ] **Child**\n  - Ordinary bullet\n\n> 2.\n>    [ ] Quoted\n\n```md\n- [ ] Example\n```";
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<Harness initialValue={source} />);
+  try {
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Preview" }));
+    const parent = screen.getByRole<HTMLInputElement>("checkbox", { name: "Parent" });
+    const child = screen.getByRole<HTMLInputElement>("checkbox", { name: "Child" });
+    assert.equal(parent.checked, true);
+    assert.equal(child.checked, false);
+    assert.ok(screen.getByText("Ordinary bullet").closest("ul")?.classList.contains("list-disc"));
+    assert.equal(child.closest(".line-through"), null);
+    await user.click(child);
+    await user.click(screen.getByRole("checkbox", { name: "Quoted" }));
+    await user.click(parent);
+    const expected = source
+      .replace("[X] Parent", "[ ] Parent")
+      .replace("[ ] **Child**", "[x] **Child**")
+      .replace("[ ] Quoted", "[x] Quoted");
+    assert.equal(screen.getByTestId("value").textContent, expected);
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Write" }));
+    assert.equal((screen.getByLabelText("Notes") as HTMLTextAreaElement).value, expected);
+  } finally {
+    cleanup();
+  }
+});
 
 test("the editor applies Ctrl+B to the selection, converts pasted HTML and completes [[ task links", async () => {
   const user = userEvent.setup({ document: dom.window.document });

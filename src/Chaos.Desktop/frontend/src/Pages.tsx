@@ -1095,7 +1095,7 @@ function PageEditor({
         />
       ) : body.trim() ? (
         <div className="min-h-24 py-2 text-sm">
-          <MarkdownPreview source={body} links={pageLinks} />
+          <MarkdownPreview source={body} links={pageLinks} onChecklistChange={editBody} />
         </div>
       ) : (
         <p className="py-2 text-sm text-muted-foreground">This page is empty. Select Edit to start writing.</p>
