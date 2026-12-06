@@ -19,7 +19,7 @@ internal sealed class WebFeedSource(IFeedFetcher fetcher, IFeedParser parser)
         UseCookies = false,
         UseProxy = false,
         ConnectCallback = ConnectAsync,
-    }), IsFeedAddress, maxBytes: 2 * 1024 * 1024, timeout: TimeSpan.FromSeconds(6));
+    }), IsFeedAddress, maxBytes: 5 * 1024 * 1024, timeout: TimeSpan.FromSeconds(6));
 
     public async Task<IReadOnlyList<WebFeedArticle>> ReadAsync(Uri url, CancellationToken ct)
     {
