@@ -173,6 +173,35 @@ h2 {
 .feed-refresh {
   color: var(--primary);
 }
+.feed-manage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--primary);
+  font-size: 0.875rem;
+}
+.feed-subscribe {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.feed-subscribe > div,
+.feed-subscription {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.feed-subscribe input {
+  min-width: 0;
+}
+.feed-subscription .list-row {
+  flex: 1;
+  min-width: 0;
+}
+.feed-show-more {
+  margin-top: 16px;
+}
 .feed-articles > li + li {
   border-top: 1px solid var(--border);
 }
@@ -188,10 +217,22 @@ h2 {
   display: inline;
   vertical-align: middle;
 }
-.feed-article time,
+.feed-article-meta,
 .feed-article p {
   color: var(--muted-foreground);
   font-size: 0.87rem;
+}
+.feed-article-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.feed-article-meta:not(:empty) {
+  margin-bottom: 4px;
+}
+.feed-article-meta a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .feed-article p {
   margin-top: 6px;

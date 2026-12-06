@@ -69,6 +69,53 @@ public sealed class WebFeedTests(PostgresServer postgres)
     }
 
     [Test]
+    public async Task WebSubscriptionsSyncToDesktopAndCanBeFollowedAgain()
+    {
+        await using var world = new SharingWorld { Server = await TestServer.StartAsync(postgres) };
+        var account = await world.AddPersonAsync("web-feed-owner@example.com", "Ada");
+        var outsider = await world.AddPersonAsync("web-feed-outsider@example.com", "Bo");
+        using var phone = world.Server.NewBrowser();
+        using var login = await WebFlow.SignInAsync(world.Server, phone, account.Email);
+        var session = await WebFlow.SessionAsync(phone);
+        const string feeds = "/v1/web/feeds";
+        var follow = new WebFollowFeed("publisher.example/rss");
+
+        using var withoutToken = await phone.PostAsJsonAsync(feeds + "/follow", follow);
+        await Assert.That(withoutToken.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        using var invalid = await WebFlow.PostAsync(phone, session, feeds + "/follow", new WebFollowFeed("file:///feed"));
+        await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var followed = await WebFlow.PostAsync(phone, session, feeds + "/follow", follow);
+            await Assert.That(followed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        }
+
+        var subscription = (await phone.GetFromJsonAsync<WebFeed[]>(feeds))!.Single();
+        await Assert.That(subscription.Url).IsEqualTo("https://publisher.example/rss");
+        await world.SettleAsync();
+        await Assert.That((await account.Desktop.Store.QueryAsync((data, ct) => data.Feeds.ListFeedsAsync(ct))).Single().Url)
+            .IsEqualTo(subscription.Url);
+
+        var unfollow = $"{feeds}/{subscription.Id:D}/unfollow";
+        using var otherPhone = world.Server.NewBrowser();
+        using var otherLogin = await WebFlow.SignInAsync(world.Server, otherPhone, outsider.Email);
+        using var forbidden = await WebFlow.PostAsync(otherPhone, await WebFlow.SessionAsync(otherPhone), unfollow);
+        await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using var removed = await WebFlow.PostAsync(phone, session, unfollow);
+        await Assert.That(removed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await world.SettleAsync();
+        await Assert.That((await account.Desktop.Store.QueryAsync((data, ct) => data.Feeds.ListFeedsAsync(ct))).Count).IsEqualTo(0);
+        await Assert.That((await phone.GetFromJsonAsync<WebFeed[]>(feeds))!.Length).IsEqualTo(0);
+
+        using var restored = await WebFlow.PostAsync(phone, session, feeds + "/follow", follow);
+        await Assert.That(restored.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await phone.GetFromJsonAsync<WebFeed[]>(feeds))!.Single()).IsEqualTo(subscription);
+        await world.SettleAsync();
+        await Assert.That((await account.Desktop.Store.QueryAsync((data, ct) => data.Feeds.ListFeedsAsync(ct))).Single().Url)
+            .IsEqualTo(subscription.Url);
+    }
+
+    [Test]
     [Arguments("127.0.0.1", false)]
     [Arguments("10.0.0.1", false)]
     [Arguments("169.254.169.254", false)]

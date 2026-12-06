@@ -85,7 +85,8 @@
   },
   "WebFeed": {
     "id": "guid",
-    "title": "string"
+    "title": "string",
+    "url": "string"
   },
   "WebFeedArticle": {
     "excerpt": "string?",
@@ -96,6 +97,9 @@
   },
   "WebFeedArticles": {
     "articles": "list<WebFeedArticle>"
+  },
+  "WebFollowFeed": {
+    "url": "string?"
   },
   "WebList": {
     "id": "guid",

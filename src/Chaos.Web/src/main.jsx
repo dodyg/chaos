@@ -22,7 +22,7 @@ import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { CalendarAgenda, calendarHref } from "./CalendarAgenda.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
-import { FeedViews } from "./FeedViews.jsx";
+import { FeedManagement, FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,7 +45,7 @@ function getRoute(hash) {
   const [kind, value] = path.split("/");
   const id = value?.toLowerCase();
   if (kind === "search") return { kind, path: "/today", query: new URLSearchParams(query).get("q") ?? "", tab: "search" };
-  if (kind === "feeds") return { kind, id: guid.test(id) ? id : null, path: "/feeds", tab: "feeds" };
+  if (kind === "feeds") return { kind, manage: value === "manage", id: guid.test(id) ? id : null, path: "/feeds", tab: "feeds" };
   if (kind === "list" && guid.test(id)) return { kind, id, path: `/lists/${id}/tasks`, href: `#list/${id}`, tab: "lists" };
   if (kind === "views") return { kind, path: "/views", tab: "lists" };
   if (kind === "standard-views") return { kind, path: "/lists", tab: "lists" };
@@ -458,7 +458,12 @@ function Screen({ route, view, canWrite, act, save, edit }) {
   }
   if (route.kind === "week") return <WeekAgenda week={data} />;
   if (route.kind === "calendar") return <CalendarAgenda agenda={data} spaces={spaces} selectedSpace={route.selectedSpace} />;
-  if (route.kind === "feeds") return <FeedViews feeds={data} id={route.id} session={view.session} loadArticles={readFeedArticles} />;
+  if (route.kind === "feeds")
+    return route.manage ? (
+      <FeedManagement key={view.session.deviceId} feeds={data} canWrite={canWrite} save={save} />
+    ) : (
+      <FeedViews feeds={data} id={route.id} session={view.session} loadArticles={readFeedArticles} />
+    );
   if (route.kind === "standard-views") return <StandardViewPicker />;
   if (route.kind === "lists")
     return (

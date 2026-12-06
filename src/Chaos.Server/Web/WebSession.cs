@@ -56,7 +56,7 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
     public const string ApiPath = "/v1/web";
     public const string Scheme = "chaos-web";
     public const string Platform = "web";
-    public const int ClientSchema = 10;
+    public const int ClientSchema = 17;
     public const string DeviceHeader = "Chaos-Web-Device";
     private const string OfflineMarker = "chaos.web-offline";
     internal static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);

@@ -5,7 +5,7 @@ import React, { act } from "react";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
 import { Capture } from "./Capture.jsx";
 import { CalendarAgenda } from "./CalendarAgenda.jsx";
-import { FeedViews } from "./FeedViews.jsx";
+import { FeedManagement, FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
@@ -558,8 +558,8 @@ test("standard views link to the seven task collections and retain paging when o
   }
 });
 
-test("feeds load articles only when opened and render publisher excerpts as text", async () => {
-  const feed = { id: ids.task, title: "Publisher" };
+test("feed management opens individual feeds and can follow and unfollow subscriptions", async () => {
+  const feed = { id: ids.task, title: "Publisher", url: "https://example.test/rss" };
   const response = {
     articles: [{ id: "fresh", title: "Fresh article", link: "https://example.test/article", publishedAt: null, excerpt: "<p>Excerpt</p>" }],
   };
@@ -570,10 +570,28 @@ test("feeds load articles only when opened and render publisher excerpts as text
     requests++;
     return response;
   };
-  const list = await render(<FeedViews feeds={[feed]} session={{ deviceId: "device" }} loadArticles={loadArticles} />);
+  const changes = [];
+  const save = async (path, body) => {
+    changes.push({ path, body });
+    return true;
+  };
+  const list = await render(<FeedManagement feeds={[feed]} canWrite save={save} />);
   try {
     assert.equal(list.host.querySelector("a.list-row").getAttribute("href"), `#feeds/${feed.id}`);
-    assert.equal(requests, 0);
+    const field = list.host.querySelector("#feed-url");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(field, " https://new.example/rss ");
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      list.host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await act(async () => list.host.querySelector('button[aria-label="Unfollow Publisher"]').click());
+    assert.deepEqual(changes, [
+      { path: "/feeds/follow", body: { url: "https://new.example/rss" } },
+      { path: `/feeds/${feed.id}/unfollow`, body: null },
+    ]);
+    assert.equal(field.value, "");
   } finally {
     await list.close();
   }
