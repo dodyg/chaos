@@ -4,6 +4,7 @@ import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TaskStaleness } from "./TaskStaleness";
 import { ContextMenu } from "radix-ui";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
+import { TaskSubmenu } from "./TaskSubmenu";
 import {
   myDayRpc,
   queryRpc,
@@ -1086,13 +1087,16 @@ function DayRow({
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
           <ContextMenu.Content
-            aria-label={`Status for ${task.title}`}
+            aria-label={`Actions for ${task.title}`}
             className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
           >
-            <QuickDiaryMenuItem busy={busy} separator={!!(onSetStatus || onSetCategory)} onSelect={() => setDiaryOpen(true)} />
+            <QuickDiaryMenuItem
+              busy={busy}
+              separator={!!(onSetStatus || onSetCategory || sections?.length)}
+              onSelect={() => setDiaryOpen(true)}
+            />
             {onSetStatus && (
-              <>
-                <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Set status</ContextMenu.Label>
+              <TaskSubmenu label="Set status" disabled={busy}>
                 {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
                   <ContextMenu.Item
                     key={status}
@@ -1103,20 +1107,15 @@ function DayRow({
                     {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
                   </ContextMenu.Item>
                 ))}
-              </>
+              </TaskSubmenu>
             )}
             {onSetCategory && (
-              <CategoryMenuItems
-                category={task.category}
-                busy={busy}
-                separator={!!onSetStatus}
-                onSelect={(category) => onSetCategory(task, category)}
-              />
+              <TaskSubmenu label="Category" disabled={busy}>
+                <CategoryMenuItems category={task.category} busy={busy} onSelect={(category) => onSetCategory(task, category)} />
+              </TaskSubmenu>
             )}
             {sections && sections.length > 0 && onSetSection && (
-              <>
-                <ContextMenu.Separator className="my-1 h-px bg-border" />
-                <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Move to section</ContextMenu.Label>
+              <TaskSubmenu label="Move to section" disabled={busy}>
                 {[{ id: null, name: "No section" }, ...sections].map((section) => (
                   <ContextMenu.Item
                     key={section.id ?? "none"}
@@ -1127,7 +1126,7 @@ function DayRow({
                     {section.name}
                   </ContextMenu.Item>
                 ))}
-              </>
+              </TaskSubmenu>
             )}
           </ContextMenu.Content>
         </ContextMenu.Portal>

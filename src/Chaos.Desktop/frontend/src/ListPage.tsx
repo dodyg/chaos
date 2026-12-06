@@ -54,6 +54,7 @@ import { taskDragType } from "./tags";
 import { rowClass } from "./taskRow";
 import { useSpaceRole } from "./Sharing";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
+import { TaskSubmenu } from "./TaskSubmenu";
 import { AssigneeChips, useAssigneeChips } from "./assignees";
 import { BulkBar } from "./BulkBar";
 import { CategoryEdge, CategoryMenuItems, asCategory, categoryIcon, categoryTone, type Category, type Focus } from "./category";
@@ -470,33 +471,36 @@ export function ListPage({
                     </ContextMenu.Item>
                   )}
                   <QuickDiaryMenuItem busy={locked} onSelect={() => setDiaryTask(task)} />
-                  <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Set status</ContextMenu.Label>
-                  {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
-                    <ContextMenu.Item
-                      key={status}
-                      disabled={locked || status === task.status}
-                      className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
-                      onSelect={() =>
-                        void run(
-                          () =>
-                            taskApi.setStatus({
-                              operationId: operationId(),
-                              taskId: task.id,
-                              expectedVersion: task.version,
-                              status,
-                              subtaskChoice: null,
-                            }),
-                          (saved) =>
-                            setEditing((current) =>
-                              current?.id === saved.id ? { ...current, status: saved.status, version: saved.version } : current,
-                            ),
-                        )
-                      }
-                    >
-                      {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
-                    </ContextMenu.Item>
-                  ))}
-                  <CategoryMenuItems category={task.category} busy={locked} onSelect={(category) => onSetCategory(task, category)} />
+                  <TaskSubmenu label="Set status" disabled={locked}>
+                    {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
+                      <ContextMenu.Item
+                        key={status}
+                        disabled={locked || status === task.status}
+                        className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+                        onSelect={() =>
+                          void run(
+                            () =>
+                              taskApi.setStatus({
+                                operationId: operationId(),
+                                taskId: task.id,
+                                expectedVersion: task.version,
+                                status,
+                                subtaskChoice: null,
+                              }),
+                            (saved) =>
+                              setEditing((current) =>
+                                current?.id === saved.id ? { ...current, status: saved.status, version: saved.version } : current,
+                              ),
+                          )
+                        }
+                      >
+                        {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
+                      </ContextMenu.Item>
+                    ))}
+                  </TaskSubmenu>
+                  <TaskSubmenu label="Category" disabled={locked}>
+                    <CategoryMenuItems category={task.category} busy={locked} onSelect={(category) => onSetCategory(task, category)} />
+                  </TaskSubmenu>
                 </ContextMenu.Content>
               </ContextMenu.Portal>
             </ContextMenu.Root>

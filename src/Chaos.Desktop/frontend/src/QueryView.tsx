@@ -526,12 +526,8 @@ export function QueryView({
                           aria-label={`Category for ${task.title}`}
                           className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
                         >
-                          <CategoryMenuItems
-                            category={task.category}
-                            busy={busy}
-                            separator={false}
-                            onSelect={(category) => onSetCategory(task, category)}
-                          />
+                          <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Category</ContextMenu.Label>
+                          <CategoryMenuItems category={task.category} busy={busy} onSelect={(category) => onSetCategory(task, category)} />
                         </ContextMenu.Content>
                       </ContextMenu.Portal>
                     )}

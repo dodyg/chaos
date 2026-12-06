@@ -360,10 +360,11 @@ test("chosen tasks can be reordered with a drag handle or keyboard and removed f
   cleanup();
 });
 
-test("chosen tasks offer completion and a status menu while earlier days remain read-only", async () => {
+test("chosen tasks offer completion and status and category submenus while earlier days remain read-only", async () => {
   const item = task("a", "Plan the meeting");
   const { api, query } = fakes("2026-11-10", { "2026-11-10": [item], "2026-11-09": [item] });
   const changes: string[] = [];
+  const categories: string[] = [];
   const user = userEvent.setup({ document: dom.window.document });
   render(
     <MyDay
@@ -376,16 +377,25 @@ test("chosen tasks offer completion and a status menu while earlier days remain 
       onOpen={() => {}}
       onChanged={() => {}}
       onSetStatus={(_, status) => changes.push(status)}
+      onSetCategory={(_, category) => categories.push(category)}
     />,
     { container: dom.window.document.body },
   );
   await user.click(await screen.findByRole("checkbox", { name: "Mark Plan the meeting as done" }));
   assert.deepEqual(changes, ["Done"]);
   fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
-  const menu = await screen.findByRole("menu", { name: "Status for Plan the meeting" });
-  assert.equal(within(menu).queryByRole("menuitem", { name: "Done" }), null);
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "In Progress" }));
+  const menu = await screen.findByRole("menu", { name: "Actions for Plan the meeting" });
+  assert.equal(within(menu).queryByRole("menuitem", { name: "In Progress" }), null);
+  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Set status" }), { key: "ArrowRight" });
+  const statusMenu = await screen.findByRole("menu", { name: "Set status" });
+  assert.equal(within(statusMenu).queryByRole("menuitem", { name: "Done" }), null);
+  fireEvent.click(within(statusMenu).getByRole("menuitem", { name: "In Progress" }));
   assert.deepEqual(changes, ["Done", "InProgress"]);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
+  assert.equal(screen.queryByRole("menuitem", { name: "Work" }), null);
+  fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Category" }), { key: "ArrowRight" });
+  fireEvent.click(within(await screen.findByRole("menu", { name: "Category" })).getByRole("menuitem", { name: "Work" }));
+  assert.deepEqual(categories, ["Work"]);
   await user.click(screen.getByRole("button", { name: "Previous day" }));
   await screen.findByRole("heading", { name: "Yesterday" });
   await screen.findByRole("button", { name: "Plan the meeting" });
@@ -563,6 +573,16 @@ test("tasks can be organized under sections that are saved with the day", async 
   );
   const sectionId = (calls[0].request as { sections: { id: string }[] }).sections[0].id;
   assert.deepEqual({ ...(calls[1].request as object), operationId: "" }, { operationId: "", date: "2026-11-10", taskId: "b", sectionId });
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: "First" }));
+  assert.equal(screen.queryByRole("menuitem", { name: "Morning" }), null);
+  fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Move to section" }), { key: "ArrowRight" });
+  const moveMenu = await screen.findByRole("menu", { name: "Move to section" });
+  assert.equal(within(moveMenu).getByRole("menuitem", { name: "No section" }).getAttribute("aria-disabled"), "true");
+  fireEvent.click(within(moveMenu).getByRole("menuitem", { name: "Morning" }));
+  await waitFor(() => assert.ok(within(screen.getByRole("list", { name: "Morning tasks" })).getByText("First")));
+  assert.equal(calls[2].method, "assignSection");
+  assert.deepEqual({ ...(calls[2].request as object), operationId: "" }, { operationId: "", date: "2026-11-10", taskId: "a", sectionId });
 
   await user.click(screen.getByRole("button", { name: "Delete section Morning" }));
   await waitFor(() => assert.equal(screen.queryByRole("region", { name: "Morning section" }), null));

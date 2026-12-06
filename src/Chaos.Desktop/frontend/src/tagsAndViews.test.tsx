@@ -141,8 +141,11 @@ test("a task context menu changes its status without offering Done", async () =>
   render(<App initialView="tasks" templates={<></>} api={appApi} />, { container: dom.window.document.body });
   fireEvent.contextMenu(await screen.findByRole("button", { name: item.title }));
   const menu = await screen.findByRole("menu", { name: `Actions for ${item.title}` });
-  assert.equal(within(menu).queryByRole("menuitem", { name: "Done" }), null);
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "In Progress" }));
+  assert.equal(within(menu).queryByRole("menuitem", { name: "In Progress" }), null);
+  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Set status" }), { key: "ArrowRight" });
+  const statusMenu = await screen.findByRole("menu", { name: "Set status" });
+  assert.equal(within(statusMenu).queryByRole("menuitem", { name: "Done" }), null);
+  fireEvent.click(within(statusMenu).getByRole("menuitem", { name: "In Progress" }));
   await waitFor(() => assert.equal(requests.length, 1));
   assert.equal(requests[0].taskId, item.id);
   assert.equal(requests[0].expectedVersion, item.version);
