@@ -22,6 +22,9 @@ Object.defineProperties(globalThis, {
   document: { value: dom.window.document, configurable: true },
   navigator: { value: dom.window.navigator, configurable: true },
   HTMLElement: { value: dom.window.HTMLElement, configurable: true },
+  HTMLInputElement: { value: dom.window.HTMLInputElement, configurable: true },
+  Element: { value: dom.window.Element, configurable: true },
+  Node: { value: dom.window.Node, configurable: true },
   MutationObserver: { value: dom.window.MutationObserver, configurable: true },
   CustomEvent: { value: dom.window.CustomEvent, configurable: true },
   NodeFilter: { value: dom.window.NodeFilter, configurable: true },
@@ -339,6 +342,30 @@ test("editor preview checks nested and quoted GFM tasks by updating only the sou
     assert.equal(screen.getByTestId("value").textContent, expected);
     await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Write" }));
     assert.equal((screen.getByLabelText("Notes") as HTMLTextAreaElement).value, expected);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the editor inserts emoji at the caret and previews shortcodes outside code", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  const { container } = render(<Harness initialValue="Start end" />);
+  try {
+    const area = screen.getByLabelText("Notes") as HTMLTextAreaElement;
+    area.focus();
+    area.setSelectionRange(6, 6);
+    await user.click(screen.getByRole("button", { name: "Insert emoji" }));
+    await user.type(screen.getByRole("textbox", { name: "Search emoji" }), ":rocket:");
+    await user.click(screen.getByRole("button", { name: "rocket" }));
+    assert.equal(area.value, "Start 🚀end");
+    assert.equal(area.selectionStart, 8);
+    assert.equal(dom.window.document.activeElement, area);
+
+    fireEvent.change(area, { target: { value: "Start 🚀 **:sparkles:** `:smile:` :unknown_emoji:" } });
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Preview" }));
+    assert.equal(container.querySelector("strong")?.textContent, "✨");
+    assert.equal(container.querySelector("code")?.textContent, ":smile:");
+    assert.match(container.querySelector('[data-slot="markdown"]')?.textContent ?? "", /🚀.*:unknown_emoji:/);
   } finally {
     cleanup();
   }

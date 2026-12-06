@@ -37,6 +37,7 @@ import {
   type TextEdit,
 } from "./markdownEditing";
 import { continueList, indentItem, moveItem, outdentItem } from "./outline";
+import { MarkdownEmojiPicker } from "./MarkdownEmojiPicker";
 
 /** A `[[` autocomplete target: a task (default), a pad note, a page, a list or project, or a page to create. */
 export type LinkCandidate = {
@@ -279,6 +280,14 @@ export function MarkdownEditor({
     apply(formatEdit(value, element.selectionStart, element.selectionEnd, action));
   }
 
+  function insertEmoji(emoji: string) {
+    const element = area.current;
+    if (!element || disabled) return;
+    const { selectionStart: start, selectionEnd: end } = element;
+    const caret = start + emoji.length;
+    apply({ start, end, insert: emoji, selectionStart: caret, selectionEnd: caret });
+  }
+
   function trackLinkQuery(text: string, caret: number) {
     const mention = mentionMembers.length ? mentionQueryAt(text, caret) : null;
     setLinkQuery(mention ? { ...mention, mention: true } : searchLinks ? linkQueryAt(text, caret) : null);
@@ -498,6 +507,7 @@ export function MarkdownEditor({
                 {tool.icon}
               </Button>
             ))}
+            <MarkdownEmojiPicker disabled={disabled} onPick={insertEmoji} />
           </div>
           <div className={cn("relative", expanded && "min-h-0")}>
             <Textarea

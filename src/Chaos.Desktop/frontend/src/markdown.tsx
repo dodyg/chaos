@@ -3,6 +3,7 @@ import { Dialog } from "radix-ui";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { nameToEmoji } from "gemoji";
 import { common, createLowlight } from "lowlight";
 import { mount, type Mounted } from "pele";
 import TurndownService from "turndown";
@@ -417,18 +418,24 @@ function FoldListItem({ head, nested, className }: { head: React.ReactNode; nest
   );
 }
 
-/** Text with `[[Name]]` and `[[Name|label]]` page links rendered as links. */
+function renderEmojiText(value: string): string {
+  return value.replace(/:([a-z0-9_+-]+):/g, (shortcode, name: string) =>
+    Object.hasOwn(nameToEmoji, name) ? nameToEmoji[name] : shortcode,
+  );
+}
+
+/** Ordinary text renders emoji shortcodes and wiki links. */
 function renderWikiText(value: string, links: MarkdownLinks, key: number): React.ReactNode {
-  if (!value.includes("[[")) return <React.Fragment key={key}>{value}</React.Fragment>;
+  if (!value.includes("[[")) return <React.Fragment key={key}>{renderEmojiText(value)}</React.Fragment>;
   const parts: React.ReactNode[] = [];
   let last = 0;
   for (const match of value.matchAll(wikiLinkPattern)) {
     const at = match.index ?? 0;
-    if (at > last) parts.push(value.slice(last, at));
+    if (at > last) parts.push(renderEmojiText(value.slice(last, at)));
     parts.push(<WikiLink key={at} name={match[1].trim()} label={match[2]?.trim() ?? null} links={links} />);
     last = at + match[0].length;
   }
-  if (last < value.length) parts.push(value.slice(last));
+  if (last < value.length) parts.push(renderEmojiText(value.slice(last)));
   return <React.Fragment key={key}>{parts}</React.Fragment>;
 }
 
