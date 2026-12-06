@@ -615,13 +615,14 @@ function PreviewImage({
   );
 }
 
-const markdownAlerts = {
+export const markdownAlerts = {
   note: { title: "Note", Icon: Info, color: "text-blue-700 dark:text-blue-400" },
   tip: { title: "Tip", Icon: Lightbulb, color: "text-green-700 dark:text-green-400" },
   important: { title: "Important", Icon: CircleAlert, color: "text-purple-700 dark:text-purple-400" },
   warning: { title: "Warning", Icon: TriangleAlert, color: "text-amber-700 dark:text-amber-400" },
   caution: { title: "Caution", Icon: OctagonAlert, color: "text-red-700 dark:text-red-400" },
 };
+export type MarkdownAlertType = keyof typeof markdownAlerts;
 const alertMarker = /^\[!(note|tip|important|warning|caution)\][\t ]*(?:\r\n?|\n|$)/i;
 
 function renderDocumentBlock(node: RootContent, links: RenderLinks, key: number, source: string): React.ReactNode {
@@ -635,7 +636,7 @@ function renderDocumentBlock(node: RootContent, links: RenderLinks, key: number,
   // Match the source line so escaped markers and markers followed by inline formatting stay ordinary quotes.
   const match = alertMarker.exec(source.slice(offset));
   if (!match) return renderBlock(node, links, key);
-  const { title, Icon, color } = markdownAlerts[match[1].toLowerCase() as keyof typeof markdownAlerts];
+  const { title, Icon, color } = markdownAlerts[match[1].toLowerCase() as MarkdownAlertType];
   const remainingText = firstInline.value.replace(alertMarker, "");
   if (inlines[0]?.type === "break" && !remainingText) inlines.shift();
   if (remainingText) inlines.unshift({ ...firstInline, value: remainingText });

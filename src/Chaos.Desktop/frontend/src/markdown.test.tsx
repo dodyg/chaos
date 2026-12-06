@@ -368,6 +368,37 @@ function Harness({
   );
 }
 
+test("editor alert icons insert alert blocks and can wrap selected Markdown", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<Harness initialValue={"Before\n**Selected**\nSecond line\nAfter"} />);
+  try {
+    const group = screen.getByRole("group", { name: "Markdown alerts" });
+    for (const title of ["Note", "Tip", "Important", "Warning", "Caution"]) {
+      assert.ok(
+        within(group)
+          .getByRole("button", { name: `Insert ${title} alert` })
+          .querySelector("svg"),
+      );
+    }
+
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" });
+    editor.setSelectionRange("Before\n".length, "Before\n**Selected**\nSecond line".length);
+    await user.click(within(group).getByRole("button", { name: "Insert Warning alert" }));
+    assert.equal(editor.value, "Before\n\n> [!WARNING]\n> **Selected**\n> Second line\n\nAfter");
+
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+    await user.click(within(group).getByRole("button", { name: "Insert Tip alert" }));
+    assert.ok(editor.value.endsWith("After\n\n> [!TIP]\n> Alert text"));
+    assert.equal(editor.value.slice(editor.selectionStart, editor.selectionEnd), "Alert text");
+
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Preview" }));
+    assert.equal(screen.getByRole("complementary", { name: "Warning" }).querySelector("strong")?.textContent, "Selected");
+    assert.ok(within(screen.getByRole("complementary", { name: "Tip" })).getByText("Alert text"));
+  } finally {
+    cleanup();
+  }
+});
+
 test("editor preview checks nested GFM tasks and tasks inside alerts by updating only the source markers", async () => {
   const source = "- [X] Parent\n  - [ ] **Child**\n  - Ordinary bullet\n\n> [!TIP]\n>\n> 2.\n>    [ ] Quoted\n\n```md\n- [ ] Example\n```";
   const user = userEvent.setup({ document: dom.window.document });

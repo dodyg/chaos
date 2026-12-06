@@ -21,10 +21,11 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { MarkdownPreview, htmlToMarkdown, type MarkdownLinks } from "./markdown";
+import { MarkdownPreview, htmlToMarkdown, markdownAlerts, type MarkdownAlertType, type MarkdownLinks } from "./markdown";
 import { attachmentRpc, peopleRpc } from "#neoastra";
 import { AttachmentPanel, attachmentMarkdown, uploadFile, type AttachmentApi, type AttachmentOwnerKind } from "./attachments";
 import {
+  alertEdit,
   formatEdit,
   linkQueryAt,
   mentionQueryAt,
@@ -100,6 +101,7 @@ const tools: { action: FormatAction; label: string; icon: React.ReactNode; short
   { action: "codeBlock", label: "Code block", icon: <SquareCode /> },
   { action: "table", label: "Table", icon: <Table /> },
 ];
+const alertTypes = Object.keys(markdownAlerts) as MarkdownAlertType[];
 
 /**
  * The one Markdown editor for task notes, subtask notes and diary entries (PLAN §9): a
@@ -295,6 +297,12 @@ export function MarkdownEditor({
     const element = area.current;
     if (!element || disabled) return;
     apply(formatEdit(value, element.selectionStart, element.selectionEnd, action));
+  }
+
+  function insertAlert(type: MarkdownAlertType) {
+    const element = area.current;
+    if (!element || disabled) return;
+    apply(alertEdit(value, element.selectionStart, element.selectionEnd, type));
   }
 
   function insertEmoji(emoji: string) {
@@ -534,6 +542,28 @@ export function MarkdownEditor({
               </Button>
             ))}
             <MarkdownEmojiPicker disabled={disabled} onPick={insertEmoji} />
+            <div role="group" aria-label="Markdown alerts" className="ml-1 flex gap-0.5 border-l pl-1">
+              {alertTypes.map((type) => {
+                const { title, Icon, color } = markdownAlerts[type];
+                const label = `Insert ${title} alert`;
+                return (
+                  <Button
+                    key={type}
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className={color}
+                    disabled={disabled}
+                    aria-label={label}
+                    title={label}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertAlert(type)}
+                  >
+                    <Icon aria-hidden="true" />
+                  </Button>
+                );
+              })}
+            </div>
           </div>
           <div className={cn("relative", expanded && "min-h-0")}>
             <Textarea

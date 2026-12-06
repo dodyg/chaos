@@ -1,3 +1,5 @@
+import type { MarkdownAlertType } from "./markdown";
+
 /**
  * Pure text transforms behind the Markdown toolbar (PLAN §9): each acts on the actual
  * selection and returns the replaced range plus the selection to restore, so the editor can
@@ -15,6 +17,26 @@ export type TextEdit = {
   selectionStart: number;
   selectionEnd: number;
 };
+
+export function alertEdit(text: string, start: number, end: number, type: MarkdownAlertType): TextEdit {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const leading = before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : "";
+  const trailing = after && !after.startsWith("\n\n") ? (after.startsWith("\n") ? "\n" : "\n\n") : "";
+  const marker = `> [!${type.toUpperCase()}]\n`;
+  const body = (text.slice(start, end).replace(/\n$/, "") || "Alert text")
+    .split("\n")
+    .map((line) => (line ? `> ${line}` : ">"))
+    .join("\n");
+  const bodyStart = start + leading.length + marker.length;
+  return {
+    start,
+    end,
+    insert: leading + marker + body + trailing,
+    selectionStart: bodyStart + (body.startsWith("> ") ? 2 : 1),
+    selectionEnd: bodyStart + body.length,
+  };
+}
 
 const wrappers: Partial<Record<FormatAction, [string, string, string]>> = {
   bold: ["**", "**", "bold text"],
