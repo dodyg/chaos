@@ -54,7 +54,7 @@ import { taskDragType } from "./tags";
 import { rowClass } from "./taskRow";
 import { useSpaceRole } from "./Sharing";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
-import { PrioritySubmenu, TaskSubmenu } from "./TaskSubmenu";
+import { PrioritySubmenu, SectionSubmenu, TaskSubmenu } from "./TaskSubmenu";
 import { AssigneeChips, useAssigneeChips } from "./assignees";
 import { BulkBar } from "./BulkBar";
 import { CategoryEdge, CategoryMenuItems, asCategory, categoryIcon, categoryTone, type Category, type Focus } from "./category";
@@ -218,6 +218,7 @@ export function ListPage({
   const sectionedTasks = completionFilter === "all" ? visibleTasks.filter((task) => !isFinished(task.status)) : visibleTasks;
   const finishedTasks = completionFilter === "all" ? visibleTasks.filter((task) => isFinished(task.status)) : [];
   const unsectioned = sectionedTasks.filter((task) => task.sectionId === null);
+  const sectionChoices = sections.map((section) => ({ id: section.id, name: section.title }));
   const knownSectionIds = new Set(sections.map((section) => section.id));
   const unknownSections = [
     ...new Set(sectionedTasks.map((task) => task.sectionId).filter((id): id is string => id !== null && !knownSectionIds.has(id))),
@@ -294,6 +295,15 @@ export function ListPage({
   function reorderTask(task: TaskResponse, insertionIndex: number) {
     void run(() => taskApi.reorder({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, insertionIndex }));
   }
+  function moveTaskToSection(task: TaskResponse, sectionId: string | null) {
+    if (locked || !containerId || task.containerId !== containerId || task.sectionId === sectionId) return false;
+    void run(
+      () => containerApi.moveTask({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, containerId, sectionId }),
+      (saved) =>
+        setEditing((current) => (current?.id === saved.id ? { ...current, sectionId: saved.sectionId, version: saved.version } : current)),
+    );
+    return true;
+  }
   function sectionDropTarget(sectionId: string | null) {
     const key = sectionId ?? "";
     return {
@@ -311,16 +321,7 @@ export function ListPage({
         setSectionDrop(null);
         if (event.defaultPrevented || locked || !containerId || !Array.from(event.dataTransfer.types ?? []).includes(taskDragType)) return;
         const task = tasks.find((item) => item.id === event.dataTransfer.getData(taskDragType));
-        if (!task || task.containerId !== containerId || task.sectionId === sectionId) return;
-        event.preventDefault();
-        void run(
-          () =>
-            containerApi.moveTask({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, containerId, sectionId }),
-          (saved) =>
-            setEditing((current) =>
-              current?.id === saved.id ? { ...current, sectionId: saved.sectionId, version: saved.version } : current,
-            ),
-        );
+        if (task && moveTaskToSection(task, sectionId)) event.preventDefault();
       },
     };
   }
@@ -504,6 +505,14 @@ export function ListPage({
                   <TaskSubmenu label="Category" disabled={locked}>
                     <CategoryMenuItems category={task.category} busy={locked} onSelect={(category) => onSetCategory(task, category)} />
                   </TaskSubmenu>
+                  {boardable && sectionChoices.length > 0 && (
+                    <SectionSubmenu
+                      sections={sectionChoices}
+                      sectionId={task.sectionId}
+                      disabled={locked}
+                      onSelect={(sectionId) => moveTaskToSection(task, sectionId)}
+                    />
+                  )}
                 </ContextMenu.Content>
               </ContextMenu.Portal>
             </ContextMenu.Root>

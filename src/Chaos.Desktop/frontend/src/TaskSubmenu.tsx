@@ -46,3 +46,30 @@ export function PrioritySubmenu({
     </TaskSubmenu>
   );
 }
+
+export function SectionSubmenu({
+  sections,
+  sectionId,
+  disabled,
+  onSelect,
+}: {
+  sections: readonly { id: string; name: string }[];
+  sectionId: string | null;
+  disabled: boolean;
+  onSelect: (sectionId: string | null) => void;
+}) {
+  return (
+    <TaskSubmenu label="Move to section" disabled={disabled}>
+      {[{ id: null, name: "No section" }, ...sections].map((section) => (
+        <ContextMenu.Item
+          key={section.id ?? "none"}
+          disabled={disabled || section.id === sectionId}
+          className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+          onSelect={() => onSelect(section.id)}
+        >
+          {section.name}
+        </ContextMenu.Item>
+      ))}
+    </TaskSubmenu>
+  );
+}

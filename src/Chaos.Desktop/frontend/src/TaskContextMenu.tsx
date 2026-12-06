@@ -6,7 +6,7 @@ import { CategoryMenuItems, type Category } from "./category";
 import type { DaySection } from "./daySections";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
 import { useSpaceRole } from "./Sharing";
-import { PrioritySubmenu, TaskSubmenu } from "./TaskSubmenu";
+import { PrioritySubmenu, SectionSubmenu, TaskSubmenu } from "./TaskSubmenu";
 
 const itemClass = "cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50";
 
@@ -83,18 +83,7 @@ export function TaskContextMenu({
               </TaskSubmenu>
             )}
             {canMove && (
-              <TaskSubmenu label="Move to section" disabled={busy}>
-                {[{ id: null, name: "No section" }, ...sections].map((section) => (
-                  <ContextMenu.Item
-                    key={section.id ?? "none"}
-                    disabled={busy || section.id === sectionId}
-                    className={itemClass}
-                    onSelect={() => onSetSection(task.id, section.id)}
-                  >
-                    {section.name}
-                  </ContextMenu.Item>
-                ))}
-              </TaskSubmenu>
+              <SectionSubmenu sections={sections} sectionId={sectionId} disabled={busy} onSelect={(id) => onSetSection(task.id, id)} />
             )}
           </ContextMenu.Content>
         </ContextMenu.Portal>
