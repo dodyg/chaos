@@ -184,9 +184,12 @@ function App() {
   const busyLabel = busy ? "Saving…" : feedback?.text;
   const page = view.connected && route.kind === "pages" && route.id ? view.data : null;
   const pageBackground = page ? sceneBackgroundStyle(pageContent(page.markdown).background) : undefined;
-  const background = route.kind === "today" ? dayBackgroundStyle(view.appearance?.background) : pageBackground;
+  const personalBackground = route.kind === "today" || route.kind === "feeds" ? dayBackgroundStyle(view.appearance?.background) : undefined;
+  const feedBackground = route.kind === "feeds" ? personalBackground : undefined;
+  const contentBackground = route.kind === "today" ? personalBackground : pageBackground;
   return (
     <>
+      {feedBackground && <div className="feed-backdrop" aria-hidden="true" style={feedBackground} />}
       <a
         className="skip"
         href="#content"
@@ -255,8 +258,8 @@ function App() {
 
       <main
         id="content"
-        className={`content ${background ? (page ? "page-content" : "day-content") : ""}`}
-        style={background}
+        className={`content ${feedBackground ? "feed-content" : contentBackground ? (page ? "page-content" : "day-content") : ""}`}
+        style={contentBackground}
         tabIndex={-1}
       >
         {pwa.reloadForUpdate && (
