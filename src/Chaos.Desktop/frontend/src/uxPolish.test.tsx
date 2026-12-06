@@ -98,6 +98,13 @@ test("J/K move between task rows, X toggles done, M adds to My Day and folded ro
             </button>
           </div>
         ))}
+        <div hidden>
+          <div data-task-row="hidden">
+            <button type="button" data-slot="row-title">
+              Hidden task
+            </button>
+          </div>
+        </div>
         <details>
           <summary>Finished</summary>
           <div data-task-row="c">
@@ -115,7 +122,7 @@ test("J/K move between task rows, X toggles done, M adds to My Day and folded ro
   fireEvent.keyDown(first, { key: "j" });
   assert.equal(dom.window.document.activeElement?.textContent, "Task b");
   fireEvent.keyDown(dom.window.document.activeElement!, { key: "j" });
-  assert.equal(dom.window.document.activeElement?.textContent, "Task b", "the folded Finished row is not reached");
+  assert.equal(dom.window.document.activeElement?.textContent, "Task b", "folded sections and Finished rows are skipped");
   fireEvent.keyDown(dom.window.document.activeElement!, { key: "x" });
   fireEvent.keyDown(dom.window.document.activeElement!, { key: "m" });
   fireEvent.keyDown(dom.window.document.activeElement!, { key: "k" });

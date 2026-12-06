@@ -761,11 +761,26 @@ test("tasks can be organized under sections that are saved with the day", async 
   await user.click(screen.getByRole("button", { name: "Add section" }));
   const morning = await screen.findByRole("region", { name: "Morning section" });
   assert.ok(within(morning).getByText("Nothing here yet.", { exact: false }));
-  assert.ok(within(screen.getByRole("region", { name: "Tasks without a section" })).getByText("Second"));
+  const unsectioned = within(screen.getByRole("region", { name: "Tasks without a section" }));
+  const noSectionToggle = unsectioned.getByRole("button", { name: /No section/ });
+  assert.equal(noSectionToggle.getAttribute("aria-expanded"), "true");
+  await user.click(noSectionToggle);
+  assert.equal(noSectionToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(unsectioned.queryByRole("list"), null);
+  assert.ok(within(morning).getByText("Nothing here yet.", { exact: false }));
+  await user.keyboard("{Enter}");
+  assert.ok(unsectioned.getByRole("button", { name: "Second" }));
+
+  const morningToggle = within(morning).getByRole("button", { name: /^Morning/ });
+  await user.click(morningToggle);
+  assert.equal(morningToggle.getAttribute("aria-expanded"), "false");
 
   const dataTransfer = { types: [taskDragType], dropEffect: "", getData: () => "b" };
   fireEvent.dragOver(morning, { dataTransfer });
   fireEvent.drop(morning, { dataTransfer });
+  await waitFor(() => assert.match(morningToggle.textContent ?? "", /1$/));
+  assert.equal(within(morning).queryByRole("list"), null);
+  await user.click(morningToggle);
   await waitFor(() => assert.ok(within(screen.getByRole("list", { name: "Morning tasks" })).getByText("Second")));
   assert.ok(within(screen.getByRole("list", { name: "Tasks without a section" })).getByText("First"));
   assert.deepEqual(

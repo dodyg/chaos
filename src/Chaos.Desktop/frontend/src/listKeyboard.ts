@@ -16,7 +16,7 @@ const titleSelector = "[data-slot=row-title]";
 /** Row titles in reading order, skipping rows inside a folded section. */
 function rowTitles(root: HTMLElement) {
   return Array.from(root.querySelectorAll<HTMLElement>(`${rowSelector} ${titleSelector}`)).filter(
-    (title) => !title.closest("details:not([open])"),
+    (title) => !title.closest("details:not([open]), [hidden]"),
   );
 }
 

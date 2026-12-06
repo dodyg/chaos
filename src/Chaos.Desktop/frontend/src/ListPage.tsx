@@ -17,6 +17,7 @@ import {
   Archive,
   ArchiveRestore,
   CalendarDays,
+  ChevronDown,
   ChevronRight,
   Clock,
   Eye,
@@ -184,6 +185,8 @@ export function ListPage({
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
   const [bulkNotice, setBulkNotice] = React.useState<string | null>(null);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
+  const [collapsedSections, setCollapsedSections] = React.useState(() => new Set<string>());
+  const sectionBodyId = React.useId();
   const [sectionTitle, setSectionTitle] = React.useState("");
   const drag = useDragReorder();
   const today = useToday();
@@ -223,13 +226,18 @@ export function ListPage({
   const unknownSections = [
     ...new Set(sectionedTasks.map((task) => task.sectionId).filter((id): id is string => id !== null && !knownSectionIds.has(id))),
   ];
+  const sectionKey = (id: string | null) => `${containerId}|${id ?? ""}`;
+  const isSectionCollapsed = (id: string | null) => (id !== null || sections.length > 0) && collapsedSections.has(sectionKey(id));
+  const shownTasks = visibleTasks.filter(
+    (task) => (completionFilter === "all" && isFinished(task.status)) || !isSectionCollapsed(task.sectionId),
+  );
   // Select mode ends when another list opens, and only tasks that are shown count.
   React.useEffect(() => {
     setSelecting(false);
     setPicked(new Set());
     setBulkNotice(null);
   }, [containerId]);
-  const chosen = visibleTasks.filter((task) => picked.has(task.id));
+  const chosen = shownTasks.filter((task) => picked.has(task.id));
   function togglePicked(id: string) {
     setBulkNotice(null);
     setPicked((current) => {
@@ -521,12 +529,40 @@ export function ListPage({
       </ol>
     );
   }
-  function groupHeading(text: string, count?: number) {
+  function collapsibleSection(id: string | null, title: string | null, count: number, children: React.ReactNode) {
+    if (title === null) return children;
+    const expanded = !isSectionCollapsed(id);
+    const bodyId = `${sectionBodyId}-${encodeURIComponent(id ?? "")}`;
     return (
-      <h3 className="flex items-center border-b px-1 pt-3 pb-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-        {text}
-        {count !== undefined && <Count>{count}</Count>}
-      </h3>
+      <>
+        <h3 className="border-b px-1 pt-3 pb-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+          <button
+            type="button"
+            className="flex w-full items-center gap-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            aria-expanded={expanded}
+            aria-controls={bodyId}
+            onClick={() =>
+              setCollapsedSections((current) => {
+                const next = new Set(current);
+                const key = sectionKey(id);
+                if (!next.delete(key)) next.add(key);
+                return next;
+              })
+            }
+          >
+            {expanded ? (
+              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+            ) : (
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+            )}
+            <span className="[overflow-wrap:anywhere]">{title}</span>
+            <Count>{count}</Count>
+          </button>
+        </h3>
+        <div id={bodyId} hidden={!expanded} className="[&[hidden]]:hidden">
+          {children}
+        </div>
+      </>
     );
   }
 
@@ -700,7 +736,7 @@ export function ListPage({
           </div>
         )}
         <p role="status" className="text-xs text-muted-foreground">
-          Showing {boardShown ? focusedTasks.length : visibleTasks.length} of {tasks.length} tasks
+          Showing {boardShown ? focusedTasks.length : shownTasks.length} of {tasks.length} tasks
           {hiddenByFocus > 0 && ` · ${hiddenByFocus} ${focus === "Work" ? "personal" : "work"} hidden by focus`}
         </p>
         {hiddenByFocus > 0 && (
@@ -712,7 +748,7 @@ export function ListPage({
       {selecting && !boardShown && (
         <BulkBar
           count={chosen.length}
-          shown={visibleTasks.length}
+          shown={shownTasks.length}
           busy={busy}
           notice={bulkNotice}
           onCategory={(category) =>
@@ -736,7 +772,7 @@ export function ListPage({
           }
           onSelectAll={() => {
             setBulkNotice(null);
-            setPicked(new Set(visibleTasks.map((task) => task.id)));
+            setPicked(new Set(shownTasks.map((task) => task.id)));
           }}
           onClear={() => {
             setBulkNotice(null);
@@ -788,11 +824,15 @@ export function ListPage({
               aria-label="Unsectioned tasks"
               {...sectionDropTarget(null)}
             >
-              {sections.length > 0 && groupHeading("Unsectioned")}
-              {unsectioned.length > 0 ? (
-                taskList(unsectioned, "Unsectioned tasks")
-              ) : (
-                <p className="px-2 py-1 text-muted-foreground italic">No unsectioned tasks.</p>
+              {collapsibleSection(
+                null,
+                sections.length > 0 ? "Unsectioned" : null,
+                unsectioned.length,
+                unsectioned.length > 0 ? (
+                  taskList(unsectioned, "Unsectioned tasks")
+                ) : (
+                  <p className="px-2 py-1 text-muted-foreground italic">No unsectioned tasks.</p>
+                ),
               )}
             </section>
           )}
@@ -805,26 +845,29 @@ export function ListPage({
                 aria-label={`${section.title} tasks`}
                 {...sectionDropTarget(section.id)}
               >
-                {groupHeading(section.title, rows.length)}
-                {rows.length === 0 ? (
-                  <p className="px-2 py-1 text-muted-foreground italic">
-                    {completionFilter === "all" ? "No tasks in this section." : `No ${completionFilter} tasks in this section.`}
-                  </p>
-                ) : (
-                  taskList(rows, `${section.title} tasks`)
+                {collapsibleSection(
+                  section.id,
+                  section.title,
+                  rows.length,
+                  rows.length === 0 ? (
+                    <p className="px-2 py-1 text-muted-foreground italic">
+                      {completionFilter === "all" ? "No tasks in this section." : `No ${completionFilter} tasks in this section.`}
+                    </p>
+                  ) : (
+                    taskList(rows, `${section.title} tasks`)
+                  ),
                 )}
               </section>
             );
           })}
-          {unknownSections.map((id) => (
-            <section key={id} className="grid gap-1.5" aria-label="Other section tasks">
-              {groupHeading("Other section")}
-              {taskList(
-                sectionedTasks.filter((task) => task.sectionId === id),
-                "Other section tasks",
-              )}
-            </section>
-          ))}
+          {unknownSections.map((id) => {
+            const rows = sectionedTasks.filter((task) => task.sectionId === id);
+            return (
+              <section key={id} className="grid gap-1.5" aria-label="Other section tasks">
+                {collapsibleSection(id, "Other section", rows.length, taskList(rows, "Other section tasks"))}
+              </section>
+            );
+          })}
           {finishedTasks.length > 0 && (
             <details className="group/done grid gap-1">
               <summary className="flex cursor-pointer list-none items-center border-b px-1 pt-3 pb-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase select-none [&::-webkit-details-marker]:hidden">

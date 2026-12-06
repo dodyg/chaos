@@ -31,6 +31,7 @@ import {
   NotebookPen,
   Pencil,
   Trash2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -318,6 +319,8 @@ export function MyDay({
   const [showDailyPage, setShowDailyPage] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
+  const [collapsedSections, setCollapsedSections] = React.useState(() => new Set<string>());
+  const sectionBodyId = React.useId();
   const [newSection, setNewSection] = React.useState<string | null>(null);
   const [renaming, setRenaming] = React.useState<{ id: string; name: string } | null>(null);
   const requests = React.useRef(createLatestRequest());
@@ -867,71 +870,94 @@ export function MyDay({
         </EmptyState>
       ) : sectioned ? (
         <div className="grid gap-4">
-          {sectionGroups.map(({ section, rows }, position) => (
-            <section
-              key={section?.id ?? "none"}
-              aria-label={section ? `${section.name} section` : "Tasks without a section"}
-              {...sectionDropTarget(section?.id ?? null)}
-              className={cn(
-                "grid gap-1.5 rounded-lg py-1 transition-colors",
-                sectionDrop === (section?.id ?? "") && "bg-accent/40 ring-1 ring-primary",
-              )}
-            >
-              {section ? (
-                <div className="flex items-center gap-1 border-b pb-1">
-                  {renaming?.id === section.id ? (
-                    <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2" aria-label={`Rename ${section.name}`}>
-                      <input
-                        autoFocus
-                        value={renaming.name}
-                        maxLength={maxSectionName}
-                        aria-label="Section name"
-                        className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                        onChange={(event) => setRenaming({ id: section.id, name: event.target.value })}
-                        onKeyDown={(event) => event.key === "Escape" && setRenaming(null)}
-                      />
-                      <Button type="submit" size="sm" disabled={!renaming.name.trim()}>
-                        Save
-                      </Button>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(null)}>
-                        Cancel
-                      </Button>
-                    </form>
-                  ) : (
-                    <>
-                      <h3 className="flex min-w-0 flex-1 items-center text-xs font-semibold tracking-wider text-muted-foreground uppercase [overflow-wrap:anywhere]">
-                        {section.name}
-                        <Count>{rows.length}</Count>
-                      </h3>
-                      {editable && (
-                        <SectionActions
-                          section={section}
-                          first={position === 1}
-                          last={position === sectionGroups.length - 1}
-                          onMove={(offset) => void saveSections(moveSection(sections, section.id, offset))}
-                          onRename={() => setRenaming({ id: section.id, name: section.name })}
-                          onDelete={() => void saveSections(removeSection(sections, section.id))}
+          {sectionGroups.map(({ section, rows }, position) => {
+            const sectionId = section?.id ?? null;
+            const name = section?.name ?? "No section";
+            const collapseKey = `${day}|${sectionId ?? ""}`;
+            const expanded = !collapsedSections.has(collapseKey);
+            const bodyId = `${sectionBodyId}-${position}`;
+            return (
+              <section
+                key={section?.id ?? "none"}
+                aria-label={section ? `${name} section` : "Tasks without a section"}
+                {...sectionDropTarget(sectionId)}
+                className={cn(
+                  "grid gap-1.5 rounded-lg py-1 transition-colors",
+                  sectionDrop === (sectionId ?? "") && "bg-accent/40 ring-1 ring-primary",
+                )}
+              >
+                {(section || rows.length > 0) && (
+                  <div className="flex items-center gap-1 border-b pb-1">
+                    {section && renaming?.id === section.id ? (
+                      <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2" aria-label={`Rename ${name}`}>
+                        <input
+                          autoFocus
+                          value={renaming.name}
+                          maxLength={maxSectionName}
+                          aria-label="Section name"
+                          className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          onChange={(event) => setRenaming({ id: section.id, name: event.target.value })}
+                          onKeyDown={(event) => event.key === "Escape" && setRenaming(null)}
                         />
-                      )}
-                    </>
-                  )}
+                        <Button type="submit" size="sm" disabled={!renaming.name.trim()}>
+                          Save
+                        </Button>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(null)}>
+                          Cancel
+                        </Button>
+                      </form>
+                    ) : (
+                      <>
+                        <h3 className="min-w-0 flex-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            aria-expanded={expanded}
+                            aria-controls={bodyId}
+                            onClick={() =>
+                              setCollapsedSections((current) => {
+                                const next = new Set(current);
+                                if (next.has(collapseKey)) next.delete(collapseKey);
+                                else next.add(collapseKey);
+                                return next;
+                              })
+                            }
+                          >
+                            {expanded ? (
+                              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+                            ) : (
+                              <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+                            )}
+                            <span className="[overflow-wrap:anywhere]">{name}</span>
+                            <Count>{rows.length}</Count>
+                          </button>
+                        </h3>
+                        {section && editable && (
+                          <SectionActions
+                            section={section}
+                            first={position === 1}
+                            last={position === sectionGroups.length - 1}
+                            onMove={(offset) => void saveSections(moveSection(sections, section.id, offset))}
+                            onRename={() => setRenaming({ id: section.id, name })}
+                            onDelete={() => void saveSections(removeSection(sections, section.id))}
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                <div id={bodyId} hidden={!expanded} className="empty:hidden [&[hidden]]:hidden">
+                  {rows.length === 0
+                    ? section && (
+                        <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
+                          Nothing here yet.{editable && " Drag a task here or use its right-click menu."}
+                        </p>
+                      )
+                    : rowList(rows, section ? `${name} tasks` : "Tasks without a section", `${day}|section|${sectionId ?? "none"}`)}
                 </div>
-              ) : (
-                rows.length > 0 && (
-                  <h3 className="flex items-center border-b pb-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                    No section<Count>{rows.length}</Count>
-                  </h3>
-                )
-              )}
-              {rows.length === 0
-                ? section && (
-                    <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
-                      Nothing here yet.{editable && " Drag a task here or use its right-click menu."}
-                    </p>
-                  )
-                : rowList(rows, section ? `${section.name} tasks` : "Tasks without a section", `${day}|section|${section?.id ?? "none"}`)}
-            </section>
-          ))}
+              </section>
+            );
+          })}
         </div>
       ) : lanes ? (
         <div className="grid gap-4">

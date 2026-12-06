@@ -249,7 +249,7 @@ test("a delayed previous list cannot replace the selected list", async () => {
   cleanup();
 });
 
-test("tasks are grouped under their section and ordered within that group", async () => {
+test("list and project sections collapse independently and bulk selection skips hidden rows", async () => {
   const container: ContainerResponse = {
     id: "project",
     name: "Project",
@@ -259,6 +259,10 @@ test("tasks are grouped under their section and ordered within that group", asyn
     deadlineDate: null,
     defaultCategory: null,
   };
+  const containers: ContainerResponse[] = [
+    { ...container, id: "list", name: "List" },
+    { ...container, kind: "Project" },
+  ];
   const api = {
     taskRpc: {
       ...taskRpc,
@@ -267,29 +271,54 @@ test("tasks are grouped under their section and ordered within that group", asyn
     },
     containerRpc: {
       ...containerRpc,
-      list: async () => ({ ok: true, containers: [container], error: null }),
+      list: async () => ({ ok: true, containers, error: null }),
       listDeleted: async () => ({ ok: true, containers: [], error: null }),
-      tasks: async () => ({
+      tasks: async ({ containerId }: { containerId: string }) => ({
         ok: true,
         tasks: [
-          { ...row("one", "Unsectioned"), sectionId: null },
-          { ...row("two", "Section task"), sectionId: "section" },
+          { ...row("one", "Loose task"), containerId, sectionId: null },
+          { ...row("two", "Section task"), containerId, sectionId: "section" },
         ],
         error: null,
       }),
       sections: async () => ({ ok: true, sections: [{ id: "section", title: "Phase", version: "1" }], error: null }),
+      progress: async () => ({ ok: true, doneCount: 0, totalCount: 2, doneSubtaskCount: 0, totalSubtaskCount: 0, error: null }),
       deletedSections: async () => ({ ok: true, sections: [], error: null }),
     },
   };
   const user = userEvent.setup({ document: dom.window.document });
   render(<App initialView="tasks" api={api} templates={<></>} />, { container: dom.window.document.body });
-  await screen.findByRole("button", { name: "Project" });
-  await user.click(within(screen.getByRole("navigation", { name: "Lists and projects" })).getByRole("button", { name: "Project" }));
-  const section = await screen.findByRole("list", { name: "Phase tasks" });
-  await waitFor(() => assert.ok(within(section).getByRole("button", { name: "Section task" })));
-  assert.ok(within(screen.getByRole("list", { name: "Unsectioned tasks" })).getByRole("button", { name: "Unsectioned" }));
-  assert.ok(within(section).getByRole("button", { name: "View Section task" }));
-  cleanup();
+  try {
+    for (const item of containers) {
+      const sidebar = within(await screen.findByRole("navigation", { name: "Lists and projects" }));
+      await user.click(await sidebar.findByRole("button", { name: item.name }));
+      const phase = await screen.findByRole("button", { name: /^Phase/ });
+      const unsectioned = screen.getByRole("button", { name: /^Unsectioned/ });
+      assert.match(phase.textContent ?? "", /1$/);
+      assert.match(unsectioned.textContent ?? "", /1$/);
+      assert.equal(phase.getAttribute("aria-expanded"), "true");
+      assert.ok(screen.getByRole("button", { name: "View Section task" }));
+      await user.click(phase);
+      assert.equal(phase.getAttribute("aria-expanded"), "false");
+      assert.equal(screen.queryByRole("list", { name: "Phase tasks" }), null);
+      assert.ok(screen.getByRole("button", { name: "Loose task" }));
+
+      await user.click(screen.getByRole("button", { name: "Select" }));
+      await user.click(screen.getByRole("button", { name: "Select all 1" }));
+      assert.ok(screen.getByRole("checkbox", { name: "Select Loose task", checked: true }));
+      await user.click(screen.getByRole("button", { name: "Done selecting" }));
+
+      await user.click(unsectioned);
+      assert.equal(screen.queryByRole("button", { name: "Loose task" }), null);
+      assert.equal(phase.getAttribute("aria-expanded"), "false");
+      phase.focus();
+      await user.keyboard("{Enter}");
+      assert.ok(screen.getByRole("button", { name: "Section task" }));
+      assert.equal(unsectioned.getAttribute("aria-expanded"), "false");
+    }
+  } finally {
+    cleanup();
+  }
 });
 
 test("dragging a task below a sibling sends the corresponding reorder", async () => {
@@ -382,7 +411,8 @@ test("dragging onto a different section does not reorder the wrong sibling set",
   cleanup();
 });
 
-test("dragging moves a task into an empty section and back to unsectioned", async () => {
+test("dragging moves a task into a collapsed section and back to unsectioned", async (context) => {
+  context.after(cleanup);
   const container: ContainerResponse = {
     id: "project",
     name: "Project",
@@ -435,15 +465,20 @@ test("dragging moves a task into an empty section and back to unsectioned", asyn
     fireEvent.dragOver(target, { dataTransfer });
     fireEvent.drop(target, { dataTransfer });
   }
-  dragTo(await screen.findByRole("region", { name: "Phase tasks" }));
+  const phase = await screen.findByRole("region", { name: "Phase tasks" });
+  const phaseToggle = within(phase).getByRole("button", { name: /^Phase/ });
+  await user.click(phaseToggle);
+  dragTo(phase);
   await waitFor(() => assert.equal(moves.length, 1));
+  await waitFor(() => assert.match(phaseToggle.textContent ?? "", /1$/));
+  assert.equal(within(phase).queryByRole("list"), null);
+  await user.click(phaseToggle);
   await waitFor(() => assert.ok(within(screen.getByRole("region", { name: "Phase tasks" })).getByRole("button", { name: "Outside" })));
   assert.equal(moves[0].sectionId, "section");
   dragTo(screen.getByRole("region", { name: "Unsectioned tasks" }));
   await waitFor(() => assert.equal(moves.length, 2));
   assert.equal(moves[1].sectionId, null);
   assert.equal(moves[1].expectedVersion, "2");
-  cleanup();
 });
 
 test("dragging a list in the list navigation reorders it and keeps the Inbox first", async () => {
