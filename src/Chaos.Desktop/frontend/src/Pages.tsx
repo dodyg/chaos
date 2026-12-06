@@ -178,6 +178,15 @@ function useSnapshot(saver: DraftSaver | null): DraftSnapshot | null {
 
 type Selected = { kind: "page"; pageId: string } | { kind: "daily"; date: string } | null;
 
+export function lastOpenPage(): Extract<PageRequest, { kind: "page" }> | null {
+  try {
+    const pageId = localStorage.getItem("chaos.pages.open");
+    return pageId ? { kind: "page", pageId } : null;
+  } catch {
+    return null;
+  }
+}
+
 type Props = {
   api?: PageApi;
   summaryApi?: typeof summaryRpc;
@@ -199,6 +208,8 @@ type Props = {
   mode?: "pages" | "daily";
   /** Opens a page of the other kind (a daily page from Pages, or a page from a daily page) in its own view. */
   onRoute?: (request: PageRequest) => void;
+  /** The shell can own page selection so page links and date navigation participate in Back. */
+  onNavigate?: (next: Selected) => void;
 };
 
 /**
@@ -226,6 +237,7 @@ export function Pages({
   onError,
   mode = "pages",
   onRoute,
+  onNavigate,
 }: Props) {
   const isDailyMode = mode === "daily";
   const [tree, setTree] = React.useState<PageSummaryResponse[]>([]);
@@ -233,13 +245,9 @@ export function Pages({
   const [deleted, setDeleted] = React.useState<PageSummaryResponse[]>([]);
   const [loaded, setLoaded] = React.useState(false);
   const [selected, setSelected] = React.useState<Selected>(() => {
-    if (isDailyMode) return { kind: "daily", date: today };
-    try {
-      const id = localStorage.getItem("chaos.pages.open");
-      return id ? { kind: "page", pageId: id } : null;
-    } catch {
-      return null;
-    }
+    if (isDailyMode) return { kind: "daily", date: focus?.kind === "daily" ? focus.date : today };
+    if (focus?.kind === "page") return { kind: "page", pageId: focus.pageId };
+    return onNavigate ? null : lastOpenPage();
   });
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
@@ -266,6 +274,11 @@ export function Pages({
   }, [revision]);
 
   function open(next: Selected) {
+    if (onNavigate) onNavigate(next);
+    else applyOpen(next);
+  }
+
+  function applyOpen(next: Selected) {
     if (next && (next.kind === "daily") !== isDailyMode) {
       onRoute?.(next.kind === "daily" ? { kind: "daily", date: next.date } : { kind: "page", pageId: next.pageId });
       return;
@@ -283,21 +296,31 @@ export function Pages({
   }
 
   React.useEffect(() => {
-    if (!focus) return;
+    if (!focus) {
+      if (onNavigate && !isDailyMode) applyOpen(null);
+      return;
+    }
     if (focus.kind === "page") {
-      open({ kind: "page", pageId: focus.pageId });
+      applyOpen({ kind: "page", pageId: focus.pageId });
       const wanted = focus.anchor;
       if (wanted && wanted.state !== "Missing" && wanted.start !== null && wanted.end !== null)
         setAnchor({ start: wanted.start, end: wanted.end, key: focus.key });
       else if (wanted) setMissingQuote(wanted.quote);
-    } else if (focus.kind === "daily") open({ kind: "daily", date: focus.date });
-    else if (focus.kind === "name") void followName(focus.name);
+    } else if (focus.kind === "daily") applyOpen({ kind: "daily", date: focus.date });
+    else {
+      let current = true;
+      void followName(focus.name, () => current);
+      return () => {
+        current = false;
+      };
+    }
   }, [focus?.key]);
 
   /** Follows a `[[Name]]` link: the page with that title or alias, or a new page created now. */
-  async function followName(name: string) {
+  async function followName(name: string, isCurrent: () => boolean) {
     try {
       const found = await api.resolveNames({ names: [name] });
+      if (!isCurrent()) return;
       const target = found.ok ? found.targets[0] : undefined;
       if (target) {
         open(target.dailyDate ? { kind: "daily", date: target.dailyDate } : { kind: "page", pageId: target.id });
@@ -316,9 +339,9 @@ export function Pages({
       await load();
       onChanged();
       if (source) rewriteLinks(source, name, page.id);
-      open({ kind: "page", pageId: page.id });
+      if (isCurrent()) open({ kind: "page", pageId: page.id });
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      if (isCurrent()) onError(e instanceof Error ? e.message : String(e));
     }
   }
 

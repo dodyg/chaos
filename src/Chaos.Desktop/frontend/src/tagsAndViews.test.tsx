@@ -5,7 +5,9 @@ import React from "react";
 import {
   containerRpc,
   myDayRpc,
+  pageRpc,
   queryRpc,
+  summaryRpc,
   tagRpc,
   taskRpc,
   type QueryRowResponse,
@@ -315,6 +317,98 @@ test("search runs the typed words and pages with the server cursor", async () =>
   assert.equal(within(results).getAllByRole("listitem").length, 2);
   assert.equal(screen.queryByRole("button", { name: /Load more/ }), null);
   cleanup();
+});
+
+test("Back restores prior queries and daily page dates without revisiting the page just left", async () => {
+  const requests: TaskQueryRequest[] = [];
+  const dailyDates: string[] = [];
+  const pageReads: string[] = [];
+  const pages = ["Meeting notes", "Project notes"].map((title, index) => ({
+    id: `page-${index}`,
+    title,
+    parentPageId: null,
+    position: String(index),
+    dailyDate: null,
+    icon: null,
+    aliases: [],
+    version: "1",
+    updatedAtUtc: "2026-11-14T00:00:00Z",
+    deleted: false,
+    wordCount: 0,
+  }));
+  const appApi = {
+    ...api({
+      queryRpc: {
+        run: async (request) => {
+          requests.push(request);
+          return { ok: true, rows: [], totalCount: 0, nextCursor: null, error: null };
+        },
+      },
+    }),
+    myDayRpc: {
+      ...myDayRpc,
+      clock: async () => ({
+        ok: true,
+        clock: { today: "2026-11-14", nextDayStartsAtUtc: "2026-11-15T00:00:00Z", zoneId: "UTC" },
+        error: null,
+      }),
+    },
+    pageRpc: {
+      ...pageRpc,
+      list: async () => ({ ok: true, pages, error: null }),
+      get: async ({ pageId }: { pageId: string }) => {
+        pageReads.push(pageId);
+        return { ok: true, page: null, error: null };
+      },
+      listDaily: async () => ({ ok: true, pages: [], error: null }),
+      listDeleted: async () => ({ ok: true, pages: [], error: null }),
+      getDaily: async ({ date }: { date: string }) => {
+        dailyDates.push(date);
+        return { ok: true, page: null, error: null };
+      },
+    },
+    summaryRpc: { ...summaryRpc, find: async () => ({ ok: true, summary: null, error: null }) },
+  };
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<App initialView="tasks" templates={<></>} api={appApi} />, { container: dom.window.document.body });
+
+  try {
+    const back = screen.getByRole<HTMLButtonElement>("button", { name: "Go back" });
+    assert.equal(back.disabled, true);
+    const overdue = await screen.findByRole("button", { name: /^Overdue/ });
+    await user.click(overdue);
+    await user.click(overdue);
+    await user.click(screen.getByRole("button", { name: /^Assigned to me/ }));
+    await user.click(screen.getByRole("button", { name: "Daily page" }));
+    await waitFor(() => assert.equal(dailyDates.at(-1), "2026-11-14"));
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    await waitFor(() => assert.equal(dailyDates.at(-1), "2026-11-13"));
+
+    await user.click(screen.getByRole("button", { name: "Pages" }));
+    const tree = within(await screen.findByRole("tree", { name: "Pages" }));
+    await user.click(tree.getByRole("button", { name: "Meeting notes" }));
+    await waitFor(() => assert.equal(pageReads.at(-1), "page-0"));
+    await user.click(tree.getByRole("button", { name: "Project notes" }));
+    await waitFor(() => assert.equal(pageReads.at(-1), "page-1"));
+    await user.click(back);
+    await waitFor(() => assert.equal(pageReads.at(-1), "page-0"));
+    await user.click(back);
+    assert.ok(await screen.findByText("Pages are for writing you keep."));
+    await user.click(back);
+    await waitFor(() => assert.ok(screen.getByRole("article", { name: /13 November/ })));
+
+    await user.click(back);
+    await waitFor(() => assert.equal(dailyDates.at(-1), "2026-11-14"));
+    await user.click(back);
+    await waitFor(() => assert.equal(requests.at(-1)?.view, "AssignedToMe"));
+    await user.click(back);
+    await waitFor(() => assert.equal(requests.at(-1)?.view, "Overdue"));
+    await user.click(back);
+    assert.equal(screen.getByRole("button", { name: /^Inbox/ }).getAttribute("aria-current"), "page");
+    assert.equal(back.disabled, true);
+  } finally {
+    cleanup();
+  }
 });
 
 test("view filters start collapsed and stay applied until cleared", async () => {

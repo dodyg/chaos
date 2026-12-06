@@ -209,7 +209,7 @@ test("page read mode saves checklist changes without changing page properties", 
     const order = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Order tiles" });
     assert.equal(order.checked, false);
     fireEvent.click(order);
-    assert.equal(order.checked, true);
+    await waitFor(() => assert.equal(screen.getByRole<HTMLInputElement>("checkbox", { name: "Order tiles" }).checked, true));
     await waitFor(() => assert.equal(saves.at(-1)?.markdown, source.replace("[ ] Order tiles", "[x] Order tiles")));
   } finally {
     cleanup();

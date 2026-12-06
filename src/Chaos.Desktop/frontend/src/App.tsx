@@ -71,7 +71,7 @@ import { TagsPage } from "./TagsPage";
 import { sidebarEntries } from "./tagList";
 import { ScratchPad, padExcerpt, type PadFocus } from "./ScratchPad";
 import { DraftRegistry } from "./padAutosave";
-import { Pages, type PageFocus, type PageRequest } from "./Pages";
+import { Pages, lastOpenPage, type PageFocus, type PageRequest } from "./Pages";
 import { MyDay, useDayClock } from "./MyDay";
 import { backgroundImage, useDayBackground } from "./MyDayBackground";
 import { MyWeek } from "./MyWeek";
@@ -87,6 +87,7 @@ import { useTimeZones } from "./ZoneSelect";
 import { CategoryDot, FocusSwitch, asCategory, useFocus, type Category } from "./category";
 import {
   AlarmClock,
+  ArrowLeft,
   Bot,
   ChevronRight,
   FileText,
@@ -197,6 +198,24 @@ type View =
   | "viewedit"
   | "space";
 
+type ViewDraft = { view: ViewDto | null; definitionJson?: string; name?: string };
+type NavigationLocation =
+  | { view: "tasks"; containerId: string }
+  | { view: "space"; spaceId: string }
+  | { view: "query"; query: QueryState }
+  | { view: "pages" | "daily"; page: PageRequest | null }
+  | { view: "pad"; note: Omit<PadFocus, "key"> | null }
+  | { view: "summaries"; summaryId: string | null }
+  | { view: "settings"; tab?: string }
+  | { view: "viewedit"; draft: ViewDraft | null }
+  | { view: Exclude<View, "tasks" | "space" | "query" | "pages" | "daily" | "pad" | "summaries" | "settings" | "viewedit"> };
+
+function pageRequest(focus: PageFocus | null): PageRequest | null {
+  if (!focus) return null;
+  const { key: _, ...request } = focus;
+  return request;
+}
+
 /** This computer's date (yyyy-MM-dd), used until the profile's day clock has loaded. */
 function localToday(): string {
   const now = new Date();
@@ -289,7 +308,10 @@ export function App({
   const quickAddInput = React.useRef<HTMLTextAreaElement>(null);
   const drafts = React.useRef(new DraftRegistry()).current;
   const pageDrafts = React.useRef(new DraftRegistry()).current;
-  const [pageFocus, setPageFocus] = React.useState<PageFocus | null>(null);
+  const [pageFocus, setPageFocus] = React.useState<PageFocus | null>(() => {
+    const page = lastOpenPage();
+    return page ? { ...page, key: 1 } : null;
+  });
   const [dailyFocus, setDailyFocus] = React.useState<PageFocus | null>(null);
   const [pageMatches, setPageMatches] = React.useState<PageSummaryResponse[]>([]);
   const [tagPages, setTagPages] = React.useState<PageSummaryResponse[]>([]);
@@ -340,7 +362,7 @@ export function App({
   const [viewIconNames, setViewIconNames] = React.useState<string[]>([]);
   const [savedViewCounts, setSavedViewCounts] = React.useState<ReadonlyMap<string, number>>(new Map());
   /** The view editor's target: an existing view, or a new one (optionally starting from a search). */
-  const [viewDraft, setViewDraft] = React.useState<{ view: ViewDto | null; definitionJson?: string; name?: string } | null>(null);
+  const [viewDraft, setViewDraft] = React.useState<ViewDraft | null>(null);
   const [deletedView, setDeletedView] = React.useState<ViewDto | null>(null);
   const [exported, setExported] = React.useState<string | null>(null);
   const [confirmQuit, setConfirmQuit] = React.useState(false);
@@ -361,6 +383,85 @@ export function App({
   const [savedNavLayout, setSavedNavLayout] = React.useState<NavPlacement[]>(loadNavLayout);
   const [hiddenNav, setHiddenNav] = React.useState<string[]>(loadHiddenNav);
   const [showHiddenNav, setShowHiddenNav] = React.useState(false);
+
+  function currentLocation(): NavigationLocation {
+    switch (view) {
+      case "tasks":
+        return { view, containerId };
+      case "space":
+        return { view, spaceId };
+      case "query":
+        return { view, query };
+      case "pages":
+        return { view, page: pageRequest(pageFocus) };
+      case "daily":
+        return { view, page: pageRequest(dailyFocus) ?? { kind: "daily", date: dayClock?.today ?? localToday() } };
+      case "pad":
+        return { view, note: padFocus ? { itemId: padFocus.itemId, anchor: padFocus.anchor } : null };
+      case "summaries":
+        return { view, summaryId: summaryOpenId };
+      case "settings":
+        return { view, tab: settingsTab };
+      case "viewedit":
+        return { view, draft: viewDraft };
+      default:
+        return { view };
+    }
+  }
+
+  const location = currentLocation();
+  const navigation = React.useRef({ location, back: [] as NavigationLocation[] }).current;
+  const [canGoBack, setCanGoBack] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const previous = navigation.location;
+    if (JSON.stringify(location) === JSON.stringify(previous)) return;
+    // A page name resolves to a page or a date. Back should skip the unresolved name.
+    if (previous.view !== "pages" || previous.page?.kind !== "name") navigation.back.push(previous);
+    else if (JSON.stringify(navigation.back.at(-1)) === JSON.stringify(location)) navigation.back.pop();
+    navigation.location = location;
+    setCanGoBack(navigation.back.length > 0);
+  });
+
+  function goBack() {
+    const previous = navigation.back.pop();
+    if (!previous) return;
+    navigation.location = previous;
+    setCanGoBack(navigation.back.length > 0);
+    setEditing(null);
+    setShowTagSettings(false);
+    switch (previous.view) {
+      case "tasks":
+        if (previous.containerId !== containerId) selectContainer(previous.containerId);
+        break;
+      case "space":
+        setSpaceId(previous.spaceId);
+        break;
+      case "query":
+        setQuery(previous.query);
+        if (previous.query.view === "Search") setSearchText(previous.query.text ?? "");
+        break;
+      case "pages":
+        setPageFocus((current) => (previous.page ? { ...previous.page, key: (current?.key ?? 0) + 1 } : null));
+        break;
+      case "daily":
+        setDailyFocus((current) => (previous.page ? { ...previous.page, key: (current?.key ?? 0) + 1 } : null));
+        break;
+      case "pad":
+        setPadFocus((current) => (previous.note ? { ...previous.note, key: (current?.key ?? 0) + 1 } : null));
+        break;
+      case "summaries":
+        setSummaryOpenId(previous.summaryId);
+        break;
+      case "settings":
+        setSettingsTab(previous.tab);
+        break;
+      case "viewedit":
+        setViewDraft(previous.draft);
+        break;
+    }
+    setView(previous.view);
+  }
 
   async function refresh() {
     if (containerId !== selectedContainer.current) return;
@@ -580,6 +681,10 @@ export function App({
    * or a day's page in the separate Daily page view. With no request, Pages keeps its open page.
    */
   function openPages(request: PageRequest | null) {
+    navigatePage(request ?? lastOpenPage());
+  }
+
+  function navigatePage(request: PageRequest | null) {
     setShowTagSettings(false);
     if (request?.kind === "daily") {
       setView("daily");
@@ -588,7 +693,7 @@ export function App({
     }
     setView("pages");
     if (request) setPageFocus((current) => ({ ...request, key: (current?.key ?? 0) + 1 }));
-    else setPageFocus(null); // an earlier request is not replayed when Pages opens again
+    else setPageFocus(null);
   }
   const openPagesRef = React.useRef(openPages);
   openPagesRef.current = openPages;
@@ -1996,10 +2101,19 @@ export function App({
           )}
           aria-busy={busy}
         >
-          <div
-            className="window-titlebar fixed inset-x-0 top-0 z-40 flex h-[40px] items-center bg-[#1c1917] px-4 text-sm text-white select-none"
-            aria-hidden="true"
-          >
+          <div className="window-titlebar fixed inset-x-0 top-0 z-40 flex h-[40px] items-center gap-2 bg-[#1c1917] px-4 text-sm text-white select-none">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="window-titlebar-action hover:bg-white/15 hover:text-white"
+              aria-label="Go back"
+              title="Go back"
+              disabled={!canGoBack}
+              onClick={goBack}
+            >
+              <ArrowLeft aria-hidden="true" />
+            </Button>
             Chaos
           </div>
           <a
@@ -2501,6 +2615,7 @@ export function App({
                   key={view}
                   mode={view}
                   onRoute={openPages}
+                  onNavigate={navigatePage}
                   api={pageApi}
                   summaryApi={summaryApi}
                   captureApi={captureApi}
@@ -2619,6 +2734,7 @@ export function App({
                 />
               ) : view === "settings" ? (
                 <Settings
+                  key={settingsTab ?? "general"}
                   api={shellApi}
                   initialTab={settingsTab}
                   onSaved={() => changed()}
