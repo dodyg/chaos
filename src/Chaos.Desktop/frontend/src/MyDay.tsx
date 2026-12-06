@@ -300,7 +300,12 @@ export function MyDay({
   const [summary, setSummary] = React.useState<DaySummaryResponse | null>(null);
   const [open, setOpen] = React.useState<QueryRowResponse[]>([]);
   const [finished, setFinished] = React.useState<QueryRowResponse[]>([]);
-  const [suggestions, setSuggestions] = React.useState<DaySuggestionResponse[]>([]);
+  const [suggestionRequest, setSuggestionRequest] = React.useState<
+    | { date: string; status: "loading" }
+    | { date: string; status: "ready"; items: readonly DaySuggestionResponse[] }
+    | { date: string; status: "error"; message: string }
+    | null
+  >(null);
   const [error, setError] = React.useState<string | null>(null);
   const [working, setWorking] = React.useState(false);
   const [local, setLocal] = React.useState(0);
@@ -351,17 +356,12 @@ export function MyDay({
         setError(opened.error?.message ?? "Could not open this day.");
         return;
       }
-      const [rows, done, suggested] = await Promise.all([
-        queryApi.run(dayRequest(day, false, focus)),
-        queryApi.run(dayRequest(day, true, focus)),
-        day === today ? api.suggestions({}) : Promise.resolve(null),
-      ]);
+      const [rows, done] = await Promise.all([queryApi.run(dayRequest(day, false, focus)), queryApi.run(dayRequest(day, true, focus))]);
       if (!isCurrent()) return;
       setSummary(opened.day);
       if (!rows.ok) setError(rows.error?.message ?? "Could not load this day.");
       setOpen(rows.ok ? [...rows.rows] : []);
       setFinished(done.ok ? [...done.rows] : []);
-      setSuggestions(suggested?.ok ? [...suggested.suggestions] : []);
     })().catch((e: unknown) => {
       if (isCurrent()) setError(String(e));
     });
@@ -377,6 +377,7 @@ export function MyDay({
       if (result.day) setSummary(result.day);
       setLocal((value) => value + 1);
       if (notify) onChanged();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : failure);
     } finally {
@@ -456,14 +457,38 @@ export function MyDay({
     }
   }
   const title = day === today ? "My Day" : day === addDays(today, -1) ? "Yesterday" : day === addDays(today, 1) ? "Tomorrow" : day;
-  const add = (taskId: string) =>
-    change(() => api.add({ operationId: operationId(), date: day, taskId }), "Could not add the task to My Day.");
+  async function add(date: string, taskId: string) {
+    const added = await change(() => api.add({ operationId: operationId(), date, taskId }), "Could not add the task to My Day.");
+    if (added) {
+      setSuggestionRequest((current) =>
+        current?.date === date && current.status === "ready"
+          ? { ...current, items: current.items.filter((item) => item.task.id !== taskId) }
+          : current,
+      );
+    }
+  }
   const order = open.map((row) => row.task.id);
   const move = (taskId: string, index: number) => {
     if (!editable || disabled || index < 0 || index >= order.length || order[index] === taskId) return;
     void change(() => api.move({ operationId: operationId(), date: day, taskId, index }), "Could not reorder My Day.", false);
   };
-  const shownSuggestions = focus ? suggestions.filter((item) => categoryOf(item.task) === focus) : suggestions;
+  const currentSuggestions = suggestionRequest?.date === day ? suggestionRequest : null;
+  const suggestions = currentSuggestions?.status === "ready" ? currentSuggestions.items : [];
+  const chosenTaskIds = new Set([...open, ...finished].map((row) => row.task.id));
+  const shownSuggestions = suggestions.filter((item) => !chosenTaskIds.has(item.task.id) && (!focus || categoryOf(item.task) === focus));
+
+  async function getSuggestions(date: string) {
+    const pending = { date, status: "loading" } as const;
+    setSuggestionRequest(pending);
+    try {
+      const result = await api.suggestions({});
+      if (!result.ok) throw new Error(result.error?.message ?? "Could not load suggestions.");
+      setSuggestionRequest((current) => (current === pending ? { date, status: "ready", items: result.suggestions } : current));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load suggestions.";
+      setSuggestionRequest((current) => (current === pending ? { date, status: "error", message } : current));
+    }
+  }
   const totals = laneTotals(open.map((row) => row.task));
   // Lanes appear when the day mixes Work and Personal; a single-category day stays one list.
   const mixed = new Set(open.map((row) => categoryOf(row.task))).size > 1;
@@ -757,7 +782,7 @@ export function MyDay({
       {open.length === 0 && !sectioned ? (
         <EmptyState title={editable ? "Nothing chosen yet." : "Nothing was left open on this day."}>
           {day === today
-            ? "Pick from the suggestions below or add a task from its editor."
+            ? "Add a task from its editor."
             : editable
               ? "Carry tasks over or add them from a task's editor."
               : "Finished tasks are listed below."}
@@ -916,7 +941,26 @@ export function MyDay({
         </details>
       )}
 
-      {day === today && shownSuggestions.length === 0 && (
+      {day === today && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || currentSuggestions?.status === "loading"}
+            onClick={() => void getSuggestions(day)}
+          >
+            <Lightbulb />
+            {currentSuggestions?.status === "loading" ? "Getting suggestions…" : "Get suggestions"}
+          </Button>
+        </div>
+      )}
+      {day === today && currentSuggestions?.status === "error" && (
+        <p className="px-1 text-sm text-destructive" role="alert">
+          {currentSuggestions.message}
+        </p>
+      )}
+      {day === today && currentSuggestions?.status === "ready" && shownSuggestions.length === 0 && (
         <p className="inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground" role="status">
           <Lightbulb className="size-3.5" />
           {focus && suggestions.length > 0 ? `No ${focus.toLowerCase()} suggestions right now.` : "No suggestions right now."}
@@ -948,7 +992,7 @@ export function MyDay({
                   size="sm"
                   disabled={disabled}
                   aria-label={`Add ${item.task.title} to My Day`}
-                  onClick={() => void add(item.task.id)}
+                  onClick={() => void add(day, item.task.id)}
                 >
                   <Plus />
                   Add
