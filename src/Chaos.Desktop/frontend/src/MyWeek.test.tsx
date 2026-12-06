@@ -2,7 +2,17 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
-import { myWeekRpc, type DayClockResponse, type TaskResponse, type WeekBoardDto, type WeekDraftDto, type WeekOverviewDto } from "#neoastra";
+import {
+  containerRpc,
+  myDayRpc,
+  myWeekRpc,
+  taskRpc,
+  type DayClockResponse,
+  type TaskResponse,
+  type WeekBoardDto,
+  type WeekDraftDto,
+  type WeekOverviewDto,
+} from "#neoastra";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost" });
 Object.defineProperties(globalThis, {
@@ -17,6 +27,7 @@ Object.defineProperties(globalThis, {
 const { render, screen, waitFor, cleanup, within } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { MyWeek, dayLabel, decideLeftover, placeTask } = await import("./MyWeek");
+const { App } = await import("./App");
 afterEach(() => cleanup());
 
 const today = "2026-11-10";
@@ -175,6 +186,43 @@ function fakes(initial: WeekOverviewDto) {
 function show(api: typeof myWeekRpc, changed: () => void = () => {}) {
   return render(<MyWeek clock={clock} revision={0} busy={false} containers={[]} api={api} onOpen={() => {}} onChanged={changed} />);
 }
+
+test("Back restores the My Week tab on the week where it was opened", async () => {
+  const datesOpened: (string | null)[] = [];
+  const user = userEvent.setup({ document: dom.window.document });
+  render(
+    <App
+      initialView="myweek"
+      api={{
+        containerRpc,
+        taskRpc,
+        myDayRpc: { ...myDayRpc, clock: async () => ({ ok: true, clock, error: null }) },
+        myWeekRpc: {
+          ...myWeekRpc,
+          open: async ({ date }) => {
+            datesOpened.push(date);
+            const week = date ? overview({ weekStart: "2026-11-01", weekEnd: "2026-11-07" }) : overview();
+            return { ok: true, week, error: null };
+          },
+        },
+      }}
+    />,
+    { container: dom.window.document.body },
+  );
+  await user.click(await screen.findByRole("button", { name: "Previous week" }));
+  await waitFor(() => assert.equal(datesOpened.at(-1), "2026-11-07"));
+  await user.click(screen.getByRole("tab", { name: "Updates" }));
+  await user.click(screen.getByRole("button", { name: /^Overdue/ }));
+
+  const back = screen.getByRole("button", { name: "Go back" });
+  await user.click(back);
+  assert.ok(await screen.findByRole("tab", { name: "Updates", selected: true }));
+  assert.equal(datesOpened.at(-1), "2026-11-07");
+  await user.click(back);
+  assert.ok(screen.getByRole("tab", { name: "Plan", selected: true }));
+  await user.click(back);
+  await waitFor(() => assert.equal(datesOpened.at(-1), null));
+});
 
 test("draft helpers keep one place per task and tie carry decisions to the pool", () => {
   const empty: WeekDraftDto = { goals: [], assignments: [], leftovers: [], overrides: [], step: 2 };

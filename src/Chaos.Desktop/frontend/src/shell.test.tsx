@@ -144,6 +144,27 @@ test("a refused shortcut shows its message next to the field and an empty shortc
   cleanup();
 });
 
+test("Back returns to the last Settings tab and then to the previous tab", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<App initialView="settings" api={{ taskRpc, containerRpc, shellRpc: shellApi() }} templates={<></>} />, {
+    container: dom.window.document.body,
+  });
+  try {
+    const back = screen.getByRole("button", { name: "Go back" }) as HTMLButtonElement;
+    await user.click(await screen.findByRole("tab", { name: "Account" }));
+    assert.ok(screen.getByRole("tab", { name: "Account", selected: true }));
+    await user.click(screen.getByRole("button", { name: /^My Day/ }));
+    assert.equal(screen.queryByRole("tab", { name: "Account" }), null);
+    await user.click(back);
+    assert.ok(await screen.findByRole("tab", { name: "Account", selected: true }));
+    await user.click(back);
+    assert.ok(screen.getByRole("tab", { name: "General", selected: true }));
+    assert.equal(back.disabled, true);
+  } finally {
+    cleanup();
+  }
+});
+
 test("the sidebar quit button asks the host to end Chaos", async () => {
   let quits = 0;
   const api = shellApi({

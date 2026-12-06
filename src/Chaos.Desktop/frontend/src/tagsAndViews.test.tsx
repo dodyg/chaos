@@ -411,6 +411,51 @@ test("Back restores prior queries and daily page dates without revisiting the pa
   }
 });
 
+test("Back reopens a task at its last tab and steps through its earlier tabs", async () => {
+  const item = task("t1", "Prepare the report");
+  const base = api({ inbox: [item] });
+  const reads: string[] = [];
+  const user = userEvent.setup({ document: dom.window.document });
+  render(
+    <App
+      initialView="tasks"
+      templates={<></>}
+      api={{
+        ...base,
+        taskRpc: {
+          ...base.taskRpc,
+          get: async ({ taskId }) => {
+            reads.push(taskId);
+            return { ok: true, task: { ...item, title: "Updated report", version: "2" }, error: null };
+          },
+        },
+      }}
+    />,
+    { container: dom.window.document.body },
+  );
+  try {
+    await user.click(await screen.findByRole("button", { name: item.title }));
+    await user.click(await screen.findByRole("tab", { name: "Details" }));
+    await user.click(screen.getByRole("tab", { name: "Dates" }));
+    await user.click(screen.getByRole("button", { name: /^Overdue/ }));
+    assert.equal(screen.queryByRole("tab", { name: "Dates" }), null);
+
+    const back = screen.getByRole("button", { name: "Go back" });
+    await user.click(back);
+    assert.ok(await screen.findByRole("tab", { name: "Dates", selected: true }));
+    assert.deepEqual(reads, [item.id]);
+    await user.click(back);
+    assert.ok(screen.getByRole("tab", { name: "Details", selected: true }));
+    await user.click(back);
+    assert.ok(screen.getByRole("tab", { name: "Notes", selected: true }));
+    assert.deepEqual(reads, [item.id]);
+    await user.click(back);
+    assert.equal(screen.queryByRole("tab", { name: "Notes" }), null);
+  } finally {
+    cleanup();
+  }
+});
+
 test("view filters start collapsed and stay applied until cleared", async () => {
   const requests: TaskQueryRequest[] = [];
   const user = userEvent.setup({ document: dom.window.document });

@@ -138,6 +138,7 @@ import {
   SpaceSidebarSection,
   SpacesProvider,
   accessIn,
+  type HomeTab,
 } from "./Sharing";
 import { useActivity } from "./activity";
 import { trackSync } from "./syncActivity";
@@ -201,14 +202,17 @@ type View =
 type ViewDraft = { view: ViewDto | null; definitionJson?: string; name?: string };
 type NavigationLocation =
   | { view: "tasks"; containerId: string }
-  | { view: "space"; spaceId: string }
+  | { view: "space"; spaceId: string; tab: HomeTab }
   | { view: "query"; query: QueryState }
   | { view: "pages" | "daily"; page: PageRequest | null }
   | { view: "pad"; note: Omit<PadFocus, "key"> | null }
   | { view: "summaries"; summaryId: string | null }
-  | { view: "settings"; tab?: string }
+  | { view: "settings"; tab: string }
+  | { view: "myweek"; tab: string; date: string | null }
   | { view: "viewedit"; draft: ViewDraft | null }
-  | { view: Exclude<View, "tasks" | "space" | "query" | "pages" | "daily" | "pad" | "summaries" | "settings" | "viewedit"> };
+  | { view: Exclude<View, "tasks" | "space" | "query" | "pages" | "daily" | "pad" | "summaries" | "settings" | "myweek" | "viewedit"> };
+
+type NavigationEntry = NavigationLocation & { task: { id: string; viewing: boolean; tab: string } | null };
 
 function pageRequest(focus: PageFocus | null): PageRequest | null {
   if (!focus) return null;
@@ -323,8 +327,12 @@ export function App({
   const [tasks, setTasks] = React.useState<TaskResponse[]>([]);
   const [editing, setEditing] = React.useState<TaskResponse | null>(null);
   const [viewingTask, setViewingTask] = React.useState(false);
+  const [taskTab, setTaskTab] = React.useState("notes");
   React.useEffect(() => {
-    if (!editing) setViewingTask(false);
+    if (!editing) {
+      setViewingTask(false);
+      setTaskTab("notes");
+    }
   }, [editing]);
   const [recurrenceDelete, setRecurrenceDelete] = React.useState<TaskResponse | null>(null);
   const [recurrenceConflict, setRecurrenceConflict] = React.useState<{ taskId: string; message: string } | null>(null);
@@ -339,6 +347,7 @@ export function App({
   const [spaces, setSpaces] = React.useState<SpaceResponse[]>([]);
   const [spaceLists, setSpaceLists] = React.useState<ReadonlyMap<string, ContainerResponse[]>>(new Map());
   const [spaceId, setSpaceId] = React.useState("");
+  const [spaceTab, setSpaceTab] = React.useState<HomeTab>("overview");
   const [sharingDialog, setSharingDialog] = React.useState<
     "new" | "join" | { kind: "move" | "share"; list: ContainerResponse } | { kind: "invite"; space: SpaceResponse } | null
   >(null);
@@ -349,7 +358,9 @@ export function App({
   const [sections, setSections] = React.useState<SectionResponse[]>([]);
   const [subtaskRevision, setSubtaskRevision] = React.useState(0);
   const [view, setView] = React.useState<View>(initialView);
-  const [settingsTab, setSettingsTab] = React.useState<string | undefined>(undefined);
+  const [settingsTab, setSettingsTab] = React.useState("general");
+  const [weekTab, setWeekTab] = React.useState("plan");
+  const [weekDate, setWeekDate] = React.useState<string | null>(null);
   const [summaryOpenId, setSummaryOpenId] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState<QueryState>({ view: "Today" });
   const [searchText, setSearchText] = React.useState("");
@@ -389,7 +400,7 @@ export function App({
       case "tasks":
         return { view, containerId };
       case "space":
-        return { view, spaceId };
+        return { view, spaceId, tab: spaceTab };
       case "query":
         return { view, query };
       case "pages":
@@ -402,6 +413,8 @@ export function App({
         return { view, summaryId: summaryOpenId };
       case "settings":
         return { view, tab: settingsTab };
+      case "myweek":
+        return { view, tab: weekTab, date: weekDate };
       case "viewedit":
         return { view, draft: viewDraft };
       default:
@@ -409,9 +422,13 @@ export function App({
     }
   }
 
-  const location = currentLocation();
-  const navigation = React.useRef({ location, back: [] as NavigationLocation[] }).current;
+  const location: NavigationEntry = {
+    ...currentLocation(),
+    task: editing && view !== "templates" ? { id: editing.id, viewing: viewingTask, tab: taskTab } : null,
+  };
+  const navigation = React.useRef({ location, back: [] as NavigationEntry[] }).current;
   const [canGoBack, setCanGoBack] = React.useState(false);
+  const [restoringTask, setRestoringTask] = React.useState(false);
 
   React.useLayoutEffect(() => {
     const previous = navigation.location;
@@ -423,12 +440,41 @@ export function App({
     setCanGoBack(navigation.back.length > 0);
   });
 
-  function goBack() {
-    const previous = navigation.back.pop();
-    if (!previous) return;
-    navigation.location = previous;
+  const changeTaskTab = React.useCallback(
+    (tab: string, replace = false) => {
+      const current = navigation.location;
+      if (replace && current.task && current.task.id === editing?.id) {
+        navigation.location = { ...current, task: { ...current.task, tab } };
+        if (JSON.stringify(navigation.back.at(-1)) === JSON.stringify(navigation.location)) navigation.back.pop();
+        setCanGoBack(navigation.back.length > 0);
+      }
+      setTaskTab(tab);
+    },
+    [editing?.id, navigation],
+  );
+
+  async function goBack() {
+    const previous = navigation.back.at(-1);
+    if (!previous || restoringTask) return;
+    let task = previous.task?.id === editing?.id ? editing : null;
+    if (previous.task && !task) {
+      const from = navigation.location;
+      setRestoringTask(true);
+      try {
+        const result = await taskRpc.get({ taskId: previous.task.id });
+        if (navigation.location !== from) return;
+        task = result.ok ? result.task : null;
+        if (!task) setError(result.error?.message ?? "Could not reopen the task.");
+      } catch (error) {
+        if (navigation.location !== from) return;
+        setError(error instanceof Error ? error.message : "Could not reopen the task.");
+      } finally {
+        setRestoringTask(false);
+      }
+    }
+    navigation.back.pop();
+    navigation.location = task ? previous : { ...previous, task: null };
     setCanGoBack(navigation.back.length > 0);
-    setEditing(null);
     setShowTagSettings(false);
     switch (previous.view) {
       case "tasks":
@@ -436,6 +482,7 @@ export function App({
         break;
       case "space":
         setSpaceId(previous.spaceId);
+        setSpaceTab(previous.tab);
         break;
       case "query":
         setQuery(previous.query);
@@ -456,10 +503,17 @@ export function App({
       case "settings":
         setSettingsTab(previous.tab);
         break;
+      case "myweek":
+        setWeekTab(previous.tab);
+        setWeekDate(previous.date);
+        break;
       case "viewedit":
         setViewDraft(previous.draft);
         break;
     }
+    setEditing(task);
+    setViewingTask(task ? (previous.task?.viewing ?? false) : false);
+    setTaskTab(task ? (previous.task?.tab ?? "notes") : "notes");
     setView(previous.view);
   }
 
@@ -1099,6 +1153,7 @@ export function App({
   function openSpace(id: string) {
     setEditing(null);
     setShowTagSettings(false);
+    if (view !== "space" || spaceId !== id) setSpaceTab("overview");
     setSpaceId(id);
     setView("space");
   }
@@ -2109,8 +2164,8 @@ export function App({
               className="window-titlebar-action hover:bg-white/15 hover:text-white"
               aria-label="Go back"
               title="Go back"
-              disabled={!canGoBack}
-              onClick={goBack}
+              disabled={!canGoBack || restoringTask}
+              onClick={() => void goBack()}
             >
               <ArrowLeft aria-hidden="true" />
             </Button>
@@ -2464,7 +2519,7 @@ export function App({
                     onClick={() => {
                       if (target !== "notifications") setEditing(null);
                       setShowTagSettings(false);
-                      if (target === "settings") setSettingsTab(undefined);
+                      if (target === "settings") setSettingsTab("general");
                       setView(target);
                     }}
                   >
@@ -2655,6 +2710,10 @@ export function App({
                   focus={focus}
                   dailyPages={dailyPageDates}
                   onOpenDailyPage={(date) => openPages({ kind: "daily", date })}
+                  activeTab={weekTab}
+                  onTabChange={setWeekTab}
+                  selectedDate={weekDate}
+                  onDateChange={setWeekDate}
                 />
               ) : view === "calendar" ? (
                 <Calendar
@@ -2734,9 +2793,9 @@ export function App({
                 />
               ) : view === "settings" ? (
                 <Settings
-                  key={settingsTab ?? "general"}
                   api={shellApi}
-                  initialTab={settingsTab}
+                  activeTab={settingsTab}
+                  onTabChange={setSettingsTab}
                   onSaved={() => changed()}
                   onCalendarsChanged={() => changed()}
                   onGitHubSynced={() => {
@@ -2756,6 +2815,8 @@ export function App({
                     space={currentSpace}
                     lists={spaceLists.get(currentSpace.spaceId) ?? []}
                     revision={revision}
+                    activeTab={spaceTab}
+                    onTabChange={setSpaceTab}
                     onOpenList={openContainer}
                     onChanged={() => void refreshContainers().catch((e: unknown) => setError(String(e)))}
                     onLeft={() => {
@@ -2909,6 +2970,8 @@ export function App({
               setEditing={setEditing}
               viewingTask={viewingTask}
               setViewingTask={setViewingTask}
+              activeTab={taskTab}
+              onTabChange={changeTaskTab}
               busy={busy}
               setBusy={setBusy}
               setError={setError}

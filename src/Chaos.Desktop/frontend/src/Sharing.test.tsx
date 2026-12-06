@@ -411,6 +411,26 @@ function homeApi(role: number) {
   };
 }
 
+test("Back restores the tab of the shared space we return to", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  const api = appFor(1, []);
+  render(<App initialView="tasks" api={{ ...api, spaceRpc: { ...api.spaceRpc, members: homeApi(1).members } }} />, {
+    container: dom.window.document.body,
+  });
+  try {
+    await user.click(await screen.findByRole("button", { name: "Space home" }));
+    await user.click(screen.getByRole("tab", { name: "Members" }));
+    await user.click(screen.getByRole("button", { name: "Bin days" }));
+    const back = screen.getByRole("button", { name: "Go back" });
+    await user.click(back);
+    assert.ok(await screen.findByRole("tab", { name: "Members", selected: true }));
+    await user.click(back);
+    assert.ok(screen.getByRole("tab", { name: "Overview", selected: true }));
+  } finally {
+    cleanup();
+  }
+});
+
 test("the owner manages roles and removal; a viewer only reads the member list and has no Settings", async () => {
   const user = userEvent.setup({ document: dom.window.document });
   const noop = () => {};

@@ -112,6 +112,8 @@ export function TaskEditor({
   setEditing,
   viewingTask: viewingRequested,
   setViewingTask,
+  activeTab: editorTab,
+  onTabChange: setEditorTab,
   busy,
   setBusy,
   setError,
@@ -140,6 +142,8 @@ export function TaskEditor({
   setEditing: React.Dispatch<React.SetStateAction<TaskResponse | null>>;
   viewingTask: boolean;
   setViewingTask: (viewing: boolean) => void;
+  activeTab: string;
+  onTabChange: (tab: string, replace?: boolean) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   setError: (error: string | null) => void;
@@ -227,7 +231,6 @@ export function TaskEditor({
     ["Tomorrow", addDays(today, 1)],
     ["Next week", nextMonday],
   ];
-  const [editorTab, setEditorTab] = React.useState("notes");
   const [checklistChoice, setChecklistChoice] = React.useState<ReadonlySet<string> | null>(null);
   const [padAnchor, setPadAnchor] = React.useState<PadAnchorResponse | null>(null);
   const [pageAnchor, setPageAnchor] = React.useState<PageAnchorResponse | null>(null);
@@ -243,8 +246,8 @@ export function TaskEditor({
   const taskGitHub = githubTask?.taskId === editing.id ? githubTask?.info : null;
   // A task that turns out to be GitHub-linked leaves the Repeat tab it can no longer show.
   React.useEffect(() => {
-    if (taskGitHub?.connected && editorTab === "recurrence") setEditorTab("notes");
-  }, [taskGitHub?.connected, editorTab]);
+    if (taskGitHub?.connected && editorTab === "recurrence") setEditorTab("notes", true);
+  }, [taskGitHub?.connected, editorTab, setEditorTab]);
   const currentEditorTaskId = React.useRef(editing.id);
   currentEditorTaskId.current = editing.id;
 
