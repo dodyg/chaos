@@ -628,7 +628,7 @@ test("dayMarkdown lists meetings and tasks as Markdown", () => {
   assert.equal(dayMarkdown("D", [], [], []), "# D\n\nNothing chosen.\n");
 });
 
-test("My Day collapses a long Daily page preview and copies its entire body", async (context) => {
+test("the Daily page icon hides and restores the preview while Copy still includes its entire body", async (context) => {
   const written: string[] = [];
   const opened: string[] = [];
   const today = "2026-11-10";
@@ -692,6 +692,10 @@ test("My Day collapses a long Daily page preview and copies its entire body", as
   );
   try {
     await screen.findByText("Plan the meeting");
+    const display = within(screen.getByRole("group", { name: "My Day display" }));
+    const dailyPageButton = display.getByRole("button", { name: "Daily page preview" });
+    assert.equal(display.getByRole("button", { name: "Diary updates" }).nextElementSibling, dailyPageButton);
+    assert.equal(dailyPageButton.getAttribute("aria-expanded"), "true");
     const notes = within(await screen.findByRole("region", { name: "Daily page" }));
     const more = notes.getByRole("button", { name: "Show more" });
     const preview = document.getElementById(more.getAttribute("aria-controls")!)!;
@@ -705,11 +709,18 @@ test("My Day collapses a long Daily page preview and copies its entire body", as
     assert.equal(notes.getByText("decision").tagName, "STRONG");
     assert.equal(notes.getAllByRole("listitem").at(-1)?.textContent, "Update the plan.");
     assert.equal(notes.queryByText(/background:/), null);
-    await user.click(notes.getByRole("button", { name: "Show less" }));
+    await user.click(dailyPageButton);
+    assert.equal(dailyPageButton.getAttribute("aria-expanded"), "false");
+    assert.equal(screen.queryByRole("region", { name: "Daily page" }), null);
 
     await user.click(screen.getByRole("button", { name: "Copy" }));
     await screen.findByRole("button", { name: "Copied" });
     assert.ok(written[0].includes(`\n## Daily page\n\n${body}\n\n## Tasks\n\n- [ ] Plan the meeting (Inbox)\n`));
+
+    await user.click(dailyPageButton);
+    assert.equal(dailyPageButton.getAttribute("aria-expanded"), "true");
+    assert.ok(screen.getByRole("region", { name: "Daily page" }));
+    await user.click(notes.getByRole("button", { name: "Show less" }));
 
     await user.click(screen.getByRole("button", { name: "Previous day" }));
     await screen.findByRole("heading", { name: "Yesterday" });

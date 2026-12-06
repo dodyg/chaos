@@ -35,6 +35,7 @@ import {
   ChevronRight,
   Clock,
   Eye,
+  FileText,
   FolderKanban,
   Lightbulb,
   Plus,
@@ -314,6 +315,7 @@ export function MyDay({
   const [laneDrop, setLaneDrop] = React.useState<Category | null>(null);
   const [showBackground, setShowBackground] = React.useState(false);
   const [showDiary, setShowDiary] = React.useState(false);
+  const [showDailyPage, setShowDailyPage] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
   const [newSection, setNewSection] = React.useState<string | null>(null);
@@ -693,6 +695,22 @@ export function MyDay({
                   <BookOpen aria-hidden="true" />
                 </Button>
               </IconTooltip>
+              {pageApi && (
+                <IconTooltip label={showDailyPage ? "Hide daily page" : "Show daily page"}>
+                  <Button
+                    type="button"
+                    variant={showDailyPage ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="Daily page preview"
+                    aria-expanded={showDailyPage}
+                    aria-controls="day-daily-page"
+                    onClick={() => setShowDailyPage((value) => !value)}
+                  >
+                    <FileText aria-hidden="true" />
+                  </Button>
+                </IconTooltip>
+              )}
             </div>
           </div>
         }
@@ -806,9 +824,19 @@ export function MyDay({
           remainingMinutes={summary.remainingMinutes}
         />
       )}
-      {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
+      {currentDailyPage?.error && (
+        <p id="day-daily-page" hidden={!showDailyPage} className="text-sm text-muted-foreground">
+          Daily page unavailable. {currentDailyPage.error}
+        </p>
+      )}
       {dailyBody.trim() && (
-        <DailyPagePreview key={day} body={dailyBody} links={links} onOpen={onOpenDailyPage ? () => onOpenDailyPage(day) : undefined} />
+        <DailyPagePreview
+          key={day}
+          body={dailyBody}
+          links={links}
+          visible={showDailyPage}
+          onOpen={onOpenDailyPage ? () => onOpenDailyPage(day) : undefined}
+        />
       )}
 
       {newSection !== null && (
@@ -1061,7 +1089,17 @@ export function MyDay({
   );
 }
 
-function DailyPagePreview({ body, links, onOpen }: { body: string; links?: MarkdownLinks; onOpen?: () => void }) {
+function DailyPagePreview({
+  body,
+  links,
+  visible,
+  onOpen,
+}: {
+  body: string;
+  links?: MarkdownLinks;
+  visible: boolean;
+  onOpen?: () => void;
+}) {
   const preview = React.useRef<HTMLDivElement>(null);
   const content = React.useRef<HTMLDivElement>(null);
   const previewId = React.useId();
@@ -1071,17 +1109,22 @@ function DailyPagePreview({ body, links, onOpen }: { body: string; links?: Markd
   React.useLayoutEffect(() => {
     const box = preview.current;
     const markdown = content.current;
-    if (!box || !markdown || expanded) return;
+    if (!visible || !box || !markdown || expanded) return;
     const measure = () => setOverflows(box.scrollHeight > box.clientHeight + 1);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(markdown);
     return () => observer.disconnect();
-  }, [body, expanded]);
+  }, [body, expanded, visible]);
 
   return (
-    <section aria-label="Daily page" className="grid gap-2 rounded-lg border bg-card p-3">
+    <section
+      id="day-daily-page"
+      aria-label="Daily page"
+      hidden={!visible}
+      className="grid gap-2 rounded-lg border bg-card p-3 [&[hidden]]:hidden"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Daily page</h2>
         {onOpen && (
