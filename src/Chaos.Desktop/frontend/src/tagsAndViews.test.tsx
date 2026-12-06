@@ -347,6 +347,8 @@ test("a temporary status filter is sent with the view and can be cleared", async
 
 test("a built-in view offers the shared task actions menu", async () => {
   const item = task("overdue", "Send overdue invoice");
+  const today = new Date().toISOString().slice(0, 10);
+  const additions: Parameters<typeof myDayRpc.add>[0][] = [];
   const requests: Parameters<typeof taskRpc.setStatus>[0][] = [];
   const base = api({
     queryRpc: { run: async () => ({ ok: true, rows: [resultRow(item)], totalCount: 1, nextCursor: null, error: null }) },
@@ -358,6 +360,18 @@ test("a built-in view offers the shared task actions menu", async () => {
       templates={<></>}
       api={{
         ...base,
+        myDayRpc: {
+          ...myDayRpc,
+          clock: async () => ({
+            ok: true,
+            clock: { today, nextDayStartsAtUtc: new Date(Date.now() + 86_400_000).toISOString(), zoneId: "UTC" },
+            error: null,
+          }),
+          add: async (request) => {
+            additions.push(request);
+            return { ok: true, changed: 1, day: null, error: null, replayed: false };
+          },
+        },
         taskRpc: {
           ...base.taskRpc,
           setStatus: async (request) => {
@@ -371,9 +385,21 @@ test("a built-in view offers the shared task actions menu", async () => {
   );
   try {
     await user.click(await screen.findByRole("button", { name: /Overdue/ }));
-    const row = await screen.findByRole("button", { name: item.title });
-    fireEvent.contextMenu(row);
-    const menu = await screen.findByRole("menu", { name: `Actions for ${item.title}` });
+    async function openMenu() {
+      const row = await screen.findByRole<HTMLButtonElement>("button", { name: item.title });
+      await waitFor(() => assert.equal(row.disabled, false));
+      fireEvent.contextMenu(row);
+      return screen.findByRole("menu", { name: `Actions for ${item.title}` });
+    }
+    const planningMenu = await openMenu();
+    fireEvent.click(await within(planningMenu).findByRole("menuitem", { name: "Add to My Day" }));
+    await screen.findByText(`Added “${item.title}” to My Day.`);
+    assert.deepEqual(
+      additions.map(({ date, taskId }) => ({ date, taskId })),
+      [{ date: today, taskId: item.id }],
+    );
+
+    const menu = await openMenu();
     assert.ok(within(menu).getByRole("menuitem", { name: "Add Diary" }));
     assert.equal(within(menu).getByRole("menuitem", { name: "Category" }).getAttribute("aria-haspopup"), "menu");
     fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Set status" }), { key: "ArrowRight" });
@@ -384,10 +410,7 @@ test("a built-in view offers the shared task actions menu", async () => {
     assert.equal(requests[0].expectedVersion, item.version);
     assert.equal(requests[0].status, "InProgress");
 
-    const refreshed = await screen.findByRole("button", { name: item.title });
-    await waitFor(() => assert.equal((refreshed as HTMLButtonElement).disabled, false));
-    fireEvent.contextMenu(refreshed);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Add Diary" }));
+    fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Add Diary" }));
     assert.ok(await screen.findByRole("dialog", { name: `Add diary entry to “${item.title}”` }));
   } finally {
     cleanup();

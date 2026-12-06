@@ -13,6 +13,7 @@ const itemClass = "cursor-default rounded-sm px-2 py-1.5 outline-none data-[high
 export function TaskContextMenu({
   task,
   busy,
+  onAddToMyDay,
   onSetStatus,
   onSetCategory,
   sections,
@@ -23,6 +24,7 @@ export function TaskContextMenu({
 }: {
   task: TaskResponse;
   busy: boolean;
+  onAddToMyDay?: (task: TaskResponse) => void;
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
   sections?: readonly DaySection[];
@@ -46,6 +48,11 @@ export function TaskContextMenu({
             aria-label={`Actions for ${task.title}`}
             className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
           >
+            {!finished && onAddToMyDay && (
+              <ContextMenu.Item disabled={busy} className={itemClass} onSelect={() => onAddToMyDay(task)}>
+                Add to My Day
+              </ContextMenu.Item>
+            )}
             <QuickDiaryMenuItem busy={busy} separator={!!(onSetStatus || onSetCategory || canMove)} onSelect={() => setDiaryOpen(true)} />
             {onSetStatus && (
               <TaskSubmenu label="Set status" disabled={locked}>

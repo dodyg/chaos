@@ -2706,6 +2706,7 @@ export function App({
                   }}
                   header={queryHeader}
                   focus={focus}
+                  onAddToMyDay={dayClock ? addToMyDay : undefined}
                   onSetStatus={setTaskStatus}
                   onSetCategory={setTaskCategory}
                   containers={containers.filter((c) => !c.archived)}

@@ -110,6 +110,7 @@ export function QueryView({
   onOpen,
   header,
   focus = null,
+  onAddToMyDay,
   onSetStatus,
   onSetCategory,
   containers,
@@ -134,6 +135,7 @@ export function QueryView({
   header: React.ReactNode;
   /** Work/Personal focus; null shows both. */
   focus?: Focus;
+  onAddToMyDay?: (task: TaskResponse) => void;
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
   /** The calendar layout of a view filters by list and reads through the calendar service. */
@@ -436,7 +438,14 @@ export function QueryView({
                   </li>
                 )}
                 <li data-task-row={task.id}>
-                  <TaskContextMenu task={task} busy={busy} onSetStatus={onSetStatus} onSetCategory={onSetCategory} onDiaryAdded={onChanged}>
+                  <TaskContextMenu
+                    task={task}
+                    busy={busy}
+                    onAddToMyDay={onAddToMyDay}
+                    onSetStatus={onSetStatus}
+                    onSetCategory={onSetCategory}
+                    onDiaryAdded={onChanged}
+                  >
                     <div
                       draggable={!busy}
                       onDragStart={(event) => {
