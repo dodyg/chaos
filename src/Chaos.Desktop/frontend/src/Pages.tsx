@@ -16,7 +16,7 @@ import {
 } from "#neoastra";
 import {
   BookOpen,
-  CalendarDays,
+  ChevronLeft,
   ChevronRight,
   Copy,
   FileText,
@@ -50,6 +50,7 @@ import { lineDiff, diffStats } from "./lineDiff";
 import { backgroundColors, backgroundScenes } from "./MyDayBackground";
 import { attachmentBackgroundName, isWebBackground, usePageImage } from "./attachments";
 import { titleFromSelection } from "./ScratchPad";
+import { addDays } from "./dates";
 
 export type PageApi = typeof pageRpc;
 
@@ -245,7 +246,6 @@ export function Pages({
   const [adding, setAdding] = React.useState<{ parentId: string | null } | null>(null);
   const [anchor, setAnchor] = React.useState<{ start: number; end: number; key: number } | null>(null);
   const [missingQuote, setMissingQuote] = React.useState<string | null>(null);
-  const [allDaily, setAllDaily] = React.useState(false);
   const [pageBackground, setPageBackground] = React.useState<{ key: string; style: React.CSSProperties | undefined } | null>(null);
   const selectedKey = selected ? (selected.kind === "page" ? selected.pageId : `daily-${selected.date}`) : null;
   const sharedBackground = pageBackground?.key === selectedKey ? pageBackground.style : undefined;
@@ -484,72 +484,41 @@ export function Pages({
     );
   }
 
-  const dailyShown = allDaily ? daily : daily.slice(0, 7);
-  const todayWritten = daily.some((page) => page.dailyDate === today);
+  const deletedItems = (
+    <DeletedItems
+      noun={isDailyMode ? "daily pages" : "pages"}
+      items={deleted.filter((page) =>
+        isDailyMode ? !!page.dailyDate && !daily.some((day) => day.dailyDate === page.dailyDate) : !page.dailyDate,
+      )}
+      name={(page) => (page.dailyDate ? dailyTitle(page.dailyDate) : page.title)}
+      busy={busy}
+      className={isDailyMode && sharedBackground ? "rounded-xl bg-background/92 p-3 shadow-lg backdrop-blur-sm" : undefined}
+      onRestore={(page) =>
+        void run(
+          () => api.restore({ operationId: operationId(), pageId: page.id, expectedVersion: page.version }),
+          "Could not restore the page.",
+          () => open(page.dailyDate ? { kind: "daily", date: page.dailyDate } : { kind: "page", pageId: page.id }),
+        )
+      }
+    />
+  );
 
   return (
     <div
       className={cn(
         "grid min-h-[calc(100vh-40px)] content-start items-start gap-5 px-[clamp(1rem,4vw,3rem)] pt-8 pb-16",
-        isDailyMode ? "lg:grid-cols-[18rem_minmax(0,1fr)]" : "lg:grid-cols-[14rem_minmax(0,1fr)]",
+        !isDailyMode && "lg:grid-cols-[14rem_minmax(0,1fr)]",
       )}
       style={sharedBackground}
     >
-      <nav
-        aria-label={isDailyMode ? "Daily pages" : "Pages"}
-        className={cn(
-          "grid content-start gap-4 lg:sticky lg:top-[56px] lg:max-h-[calc(100vh-72px)] lg:overflow-y-auto",
-          sharedBackground && "rounded-xl bg-background/92 p-4 shadow-lg backdrop-blur-sm",
-        )}
-      >
-        {isDailyMode && (
-          <section className="grid gap-1">
-            <h2 className="flex items-center justify-between px-1 text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">
-              <span>Daily pages</span>
-            </h2>
-            <Button
-              type="button"
-              variant={selected?.kind === "daily" && selected.date === today ? "secondary" : "outline"}
-              size="sm"
-              className="justify-start"
-              onClick={() => open({ kind: "daily", date: today })}
-            >
-              <CalendarDays />
-              Today's page{!todayWritten && <span className="ml-auto text-xs font-normal text-muted-foreground">empty</span>}
-            </Button>
-            <ul className="grid gap-px" aria-label="Daily pages by date">
-              {dailyShown
-                .filter((page) => page.dailyDate !== today)
-                .map((page) => (
-                  <li key={page.id}>
-                    <button
-                      type="button"
-                      className={cn(
-                        "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm hover:bg-accent",
-                        selected?.kind === "daily" && selected.date === page.dailyDate && "bg-brand-soft font-semibold text-primary",
-                      )}
-                      onClick={() => open({ kind: "daily", date: page.dailyDate! })}
-                    >
-                      <span className="truncate">{dailyTitle(page.dailyDate!)}</span>
-                      <span className="ml-auto text-[0.7rem] text-muted-foreground tabular-nums">{page.wordCount}w</span>
-                    </button>
-                  </li>
-                ))}
-            </ul>
-            {daily.length > 7 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="justify-start text-muted-foreground"
-                onClick={() => setAllDaily((value) => !value)}
-              >
-                {allDaily ? "Show recent days" : `Show all ${daily.length} days`}
-              </Button>
-            )}
-          </section>
-        )}
-        {!isDailyMode && (
+      {!isDailyMode && (
+        <nav
+          aria-label="Pages"
+          className={cn(
+            "grid content-start gap-4 lg:sticky lg:top-[56px] lg:max-h-[calc(100vh-72px)] lg:overflow-y-auto",
+            sharedBackground && "rounded-xl bg-background/92 p-4 shadow-lg backdrop-blur-sm",
+          )}
+        >
           <section className="grid gap-1">
             <h2 className="flex items-center justify-between px-1 text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">
               <span>Pages</span>
@@ -569,25 +538,48 @@ export function Pages({
             )}
             {renderTree(null, 0)}
           </section>
-        )}
-        <DeletedItems
-          noun={isDailyMode ? "daily pages" : "pages"}
-          items={deleted.filter((page) =>
-            isDailyMode ? !!page.dailyDate && !daily.some((day) => day.dailyDate === page.dailyDate) : !page.dailyDate,
-          )}
-          name={(page) => (page.dailyDate ? dailyTitle(page.dailyDate) : page.title)}
-          busy={busy}
-          onRestore={(page) =>
-            void run(
-              () => api.restore({ operationId: operationId(), pageId: page.id, expectedVersion: page.version }),
-              "Could not restore the page.",
-              () => open(page.dailyDate ? { kind: "daily", date: page.dailyDate } : { kind: "page", pageId: page.id }),
-            )
-          }
-        />
-      </nav>
+          {deletedItems}
+        </nav>
+      )}
 
       <div className="grid min-w-0 content-start gap-4">
+        {isDailyMode && selected?.kind === "daily" && (
+          <nav
+            aria-label="Daily page date"
+            className={cn(
+              "flex items-center gap-1 justify-self-end",
+              sharedBackground && "rounded-lg bg-background/92 p-1 shadow-sm backdrop-blur-sm",
+            )}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous day"
+              onClick={() => open({ kind: "daily", date: addDays(selected.date, -1) })}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              type="button"
+              variant={selected.date === today ? "secondary" : "outline"}
+              size="sm"
+              disabled={selected.date === today}
+              onClick={() => open({ kind: "daily", date: today })}
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next day"
+              onClick={() => open({ kind: "daily", date: addDays(selected.date, 1) })}
+            >
+              <ChevronRight />
+            </Button>
+          </nav>
+        )}
         {notice && (
           <Banner tone="warning" onDismiss={() => setNotice(null)}>
             {notice}
@@ -632,6 +624,7 @@ export function Pages({
             onNotice={setNotice}
           />
         )}
+        {isDailyMode && deletedItems}
       </div>
     </div>
   );

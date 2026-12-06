@@ -1,5 +1,5 @@
 import React from "react";
-import { DateText } from "./dates";
+import { addDays, DateText } from "./dates";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TaskStaleness } from "./TaskStaleness";
 import { TaskContextMenu } from "./TaskContextMenu";
@@ -65,12 +65,7 @@ import { CategoryEdge, asCategory, categories, categoryIcon, categoryTone, laneT
 
 const operationId = () => crypto.randomUUID();
 
-/** Adds whole days to a yyyy-MM-dd local date (calendar arithmetic, no time zone involved). */
-export function addDays(date: string, days: number) {
-  const [year, month, day] = date.split("-").map(Number);
-  const value = new Date(Date.UTC(year, month - 1, day + days));
-  return value.toISOString().slice(0, 10);
-}
+export { addDays } from "./dates";
 
 /** Delay before checking the local date again: just after the next local midnight, and at least once a minute (resume, sleep, zone changes). */
 export function nextCheckDelay(clock: DayClockResponse, now = Date.now()) {
@@ -818,7 +813,6 @@ export function MyDay({
           <MarkdownPreview source={dailyBody} links={links} />
         </section>
       )}
-
 
       {newSection !== null && (
         <form onSubmit={submitNewSection} className="flex items-center gap-2" aria-label="New section">
