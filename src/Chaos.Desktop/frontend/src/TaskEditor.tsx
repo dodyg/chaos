@@ -651,6 +651,14 @@ export function TaskEditor({
               )}
             </div>
           )}
+          <GitHubTaskNotice
+            key={editing.id}
+            taskId={editing.id}
+            version={editing.version}
+            revision={revision + subtaskRevision}
+            linkOnly
+            openApi={markdownApi}
+          />
           <section className="mt-6">
             <h4 className="mb-2 font-semibold">Notes</h4>
             {editing.notes ? (
