@@ -742,6 +742,8 @@ function PageEditor({
   const [selectRange, setSelectRange] = React.useState<{ start: number; end: number; key: number } | null>(null);
   const [focusMode, setFocusMode] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
+  const [showProperties, setShowProperties] = React.useState(false);
+  const propertiesId = React.useId();
   const [showContents, setShowContents] = React.useState(() => {
     try {
       return localStorage.getItem("chaos.pages.contents") !== "0";
@@ -883,6 +885,7 @@ function PageEditor({
   function editBody(next: string) {
     // Typing --- on the first line of a page opens the properties panel.
     if (!head && /^---\r?\n/.test(next) && !body.startsWith("---") && !parseFrontMatter(next).present) {
+      setShowProperties(true);
       setMarkdown(joinPage(withYaml(""), next.replace(/^---\r?\n/, "")));
       return;
     }
@@ -1169,6 +1172,7 @@ function PageEditor({
           void saver?.flush();
           setSelection({ start: 0, end: 0 });
           setMakeTask(null);
+          setShowProperties(false);
         }
         setEditing(!editing);
       }}
@@ -1190,7 +1194,10 @@ function PageEditor({
       backgroundNote={background.note ?? null}
       onSet={setProp}
       onRaw={(yaml) => setMarkdown(joinPage(withYaml(yaml), body))}
-      onRemoveAll={() => setMarkdown(body)}
+      onRemoveAll={() => {
+        setMarkdown(body);
+        setShowProperties(false);
+      }}
       onCreateTag={(path) => void createTag(path)}
     />
   );
@@ -1273,13 +1280,14 @@ function PageEditor({
                 Versions
               </Button>
             )}
-            {editing && !frontMatter.present && !frontMatter.error && (
+            {editing && (
               <Button
                 type="button"
-                variant="ghost"
+                variant={showProperties ? "secondary" : "ghost"}
                 size="sm"
-                title="Add front matter: icon, background, tags, aliases"
-                onClick={() => setMarkdown(joinPage(withYaml(""), body))}
+                aria-expanded={showProperties}
+                aria-controls={propertiesId}
+                onClick={() => setShowProperties((value) => !value)}
               >
                 <Settings2 />
                 Properties
@@ -1367,7 +1375,11 @@ function PageEditor({
           </div>
         )}
 
-        {editing && (frontMatter.present || frontMatter.error) && panel}
+        {editing && (
+          <div id={propertiesId} hidden={!showProperties}>
+            {panel}
+          </div>
+        )}
 
         {isDaily && summary && (
           <aside
@@ -1669,18 +1681,20 @@ function PropertiesPanel({
             />
             Edit as YAML
           </label>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Remove all properties"
-            title="Remove the properties block"
-            onClick={() => {
-              if (frontMatter.properties.length === 0 || window.confirm("Remove every property from this page?")) onRemoveAll();
-            }}
-          >
-            <X />
-          </Button>
+          {(frontMatter.present || frontMatter.error) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Remove all properties"
+              title="Remove the properties block"
+              onClick={() => {
+                if (frontMatter.properties.length === 0 || window.confirm("Remove every property from this page?")) onRemoveAll();
+              }}
+            >
+              <X />
+            </Button>
+          )}
         </div>
       </div>
       {frontMatter.error && (
