@@ -11,13 +11,14 @@ public sealed record DayClockRequest();
 public sealed record DayClockResult(bool Ok, DayClockResponse? Clock, TaskErrorResponse? Error);
 public sealed record DaySectionDto(string Id, string Name);
 public sealed record DayTaskSectionDto(string TaskId, string SectionId);
+public sealed record DayDiaryUpdateDto(string Id, string TaskId, string TaskTitle, string Category, string EntryAtUtc, string LocalTime, string Markdown);
 public sealed record DaySummaryResponse(string Date, DayClockResponse Clock, bool Exists, bool Editable, int OpenCount, int FinishedCount, int RemainingMinutes, int UnknownEstimates,
     int AvailableMinutes = 0, int? WorkAllowanceMinutes = null, int WorkMinutes = 0,
     int BusyMinutes = 0, int FreeMinutes = 0, bool MeetingsDontFit = false, IReadOnlyList<CalendarMeetingDto>? Meetings = null,
     IReadOnlyList<DaySectionDto>? Sections = null, IReadOnlyList<DayTaskSectionDto>? TaskSections = null);
 /// <summary>A yyyy-MM-dd local date, or null for today.</summary>
 public sealed record DayOpenRequest(string? Date);
-public sealed record DayOpenResponse(bool Ok, DaySummaryResponse? Day, TaskErrorResponse? Error);
+public sealed record DayOpenResponse(bool Ok, DaySummaryResponse? Day, TaskErrorResponse? Error, IReadOnlyList<DayDiaryUpdateDto>? DiaryUpdates = null);
 public sealed record DaySuggestionsRequest();
 public sealed record DaySuggestionResponse(TaskResponse Task, string ContainerName, string Reason);
 public sealed record DaySuggestionsResponse(bool Ok, IReadOnlyList<DaySuggestionResponse> Suggestions, TaskErrorResponse? Error);
@@ -41,8 +42,14 @@ public sealed class MyDayRpcService(MyDayCommands days)
 
     [NeoRpcMethod("open")]
     public ValueTask<DayOpenResponse> OpenAsync(DayOpenRequest request, CancellationToken ct) =>
-        Rpc.Run<DayOpenResponse>("myDay.open", async () => { return new(true, Map(await days.OpenAsync(OptionalDate(request.Date, "date"), ct)), null); },
-            error => new(false, null, error));
+        Rpc.Run<DayOpenResponse>("myDay.open", async () =>
+        {
+            var day = await days.OpenAsync(OptionalDate(request.Date, "date"), ct);
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(day.Clock.ZoneId);
+            return new(true, Map(day), null, [.. (day.DiaryUpdates ?? []).Select(entry => new DayDiaryUpdateDto(
+                entry.Id, entry.TaskId, entry.TaskTitle, entry.Category.ToString(), StorageFormats.Instant(entry.EntryAtUtc),
+                StorageFormats.Time(TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(entry.EntryAtUtc, zone).DateTime)), entry.Markdown))]);
+        }, error => new(false, null, error));
 
     [NeoRpcMethod("suggestions")]
     public ValueTask<DaySuggestionsResponse> SuggestionsAsync(DaySuggestionsRequest request, CancellationToken ct) =>

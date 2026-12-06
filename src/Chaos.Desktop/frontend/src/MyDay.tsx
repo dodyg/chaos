@@ -9,6 +9,7 @@ import {
   type CalendarMeetingDto,
   type waitingRpc,
   type DayClockResponse,
+  type DayDiaryUpdateDto,
   type DaySuggestionResponse,
   type DaySummaryResponse,
   type pageRpc,
@@ -20,6 +21,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   CalendarArrowUp,
   Check,
   Copy,
@@ -271,6 +273,7 @@ export function MyDay({
   onSetCategory,
   onSetPriority,
   onOpenDailyPage,
+  onOpenTask,
 }: {
   clock: DayClockResponse | null;
   revision: number;
@@ -293,11 +296,14 @@ export function MyDay({
   onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** Opens the daily page of the shown day. */
   onOpenDailyPage?: (date: string) => void;
+  onOpenTask?: (id: string) => void;
 }) {
   const today = clock?.today ?? null;
+  const zone = clock?.zoneId;
   const [day, setDay] = React.useState<string | null>(today);
   const [dailyPage, setDailyPage] = React.useState<{ date: string; body: string; error?: string } | null>(null);
   const [summary, setSummary] = React.useState<DaySummaryResponse | null>(null);
+  const [diary, setDiary] = React.useState<{ date: string; zone: string; entries: readonly DayDiaryUpdateDto[] } | null>(null);
   const [open, setOpen] = React.useState<QueryRowResponse[]>([]);
   const [finished, setFinished] = React.useState<QueryRowResponse[]>([]);
   const [suggestionRequest, setSuggestionRequest] = React.useState<
@@ -311,6 +317,7 @@ export function MyDay({
   const [local, setLocal] = React.useState(0);
   const [laneDrop, setLaneDrop] = React.useState<Category | null>(null);
   const [showBackground, setShowBackground] = React.useState(false);
+  const [showDiary, setShowDiary] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
   const [newSection, setNewSection] = React.useState<string | null>(null);
@@ -359,13 +366,14 @@ export function MyDay({
       const [rows, done] = await Promise.all([queryApi.run(dayRequest(day, false, focus)), queryApi.run(dayRequest(day, true, focus))]);
       if (!isCurrent()) return;
       setSummary(opened.day);
+      setDiary({ date: opened.day.date, zone: opened.day.clock.zoneId, entries: opened.diaryUpdates ?? [] });
       if (!rows.ok) setError(rows.error?.message ?? "Could not load this day.");
       setOpen(rows.ok ? [...rows.rows] : []);
       setFinished(done.ok ? [...done.rows] : []);
     })().catch((e: unknown) => {
       if (isCurrent()) setError(String(e));
     });
-  }, [api, queryApi, day, today, revision, local, focus]);
+  }, [api, queryApi, day, today, zone, revision, local, focus]);
 
   async function change(action: () => ReturnType<typeof api.add>, failure: string, notify = true) {
     if (working || busy) return;
@@ -394,6 +402,10 @@ export function MyDay({
   const editable = day >= today;
   const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
   const dailyBody = currentDailyPage?.body ?? "";
+  const diaryUpdates =
+    showDiary && diary?.date === day && diary.zone === zone
+      ? diary.entries.filter((entry) => !focus || (asCategory(entry.category) ?? "Personal") === focus)
+      : null;
   const tomorrow = addDays(day, 1);
   const canCarry = tomorrow >= today && open.length > 0;
   const disabled = busy || working;
@@ -534,6 +546,7 @@ export function MyDay({
             busy={disabled}
             onOpen={onOpen}
             onView={onView}
+            onDiaryAdded={onChanged}
             onSetStatus={editable ? onSetStatus : undefined}
             onSetCategory={onSetCategory}
             onSetPriority={editable ? onSetPriority : undefined}
@@ -607,6 +620,19 @@ export function MyDay({
                 <ImagePlus />
               </Button>
             )}
+            <Button
+              type="button"
+              variant={showDiary ? "secondary" : "ghost"}
+              size="icon-sm"
+              className="mr-1 text-muted-foreground"
+              aria-label="Diary updates"
+              title="Diary updates"
+              aria-expanded={showDiary}
+              aria-controls="day-diary-updates"
+              onClick={() => setShowDiary((value) => !value)}
+            >
+              <BookOpen aria-hidden="true" />
+            </Button>
             {onOpenDailyPage && (
               <Button
                 type="button"
@@ -741,6 +767,41 @@ export function MyDay({
         </div>
       )}
 
+      {diaryUpdates && (
+        <section id="day-diary-updates" aria-label="Diary updates" className="grid gap-2 rounded-lg border bg-card p-3">
+          <h2 className="flex items-center gap-2 font-semibold">
+            Diary updates <Count>{diaryUpdates.length}</Count>
+          </h2>
+          {diaryUpdates.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No diary updates for this day.</p>
+          ) : (
+            <ol className="divide-y">
+              {diaryUpdates.map((entry) => (
+                <li key={entry.id} className="grid min-w-0 gap-1 py-2 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-baseline gap-x-3">
+                    <time dateTime={entry.entryAtUtc} className="text-xs tabular-nums text-muted-foreground">
+                      {entry.localTime.slice(0, 5)}
+                    </time>
+                    {onOpenTask ? (
+                      <button
+                        type="button"
+                        className="break-words text-left text-sm font-medium hover:underline"
+                        onClick={() => onOpenTask(entry.taskId)}
+                      >
+                        {entry.taskTitle}
+                      </button>
+                    ) : (
+                      <span className="break-words text-sm font-medium">{entry.taskTitle}</span>
+                    )}
+                  </div>
+                  <MarkdownPreview source={entry.markdown} links={links} compact className="text-sm" />
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
       {summary && (
         <MeetingsToday
           meetings={summary.meetings ?? []}
@@ -757,6 +818,7 @@ export function MyDay({
           <MarkdownPreview source={dailyBody} links={links} />
         </section>
       )}
+
 
       {newSection !== null && (
         <form onSubmit={submitNewSection} className="flex items-center gap-2" aria-label="New section">
@@ -932,6 +994,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onDiaryAdded={onChanged}
                 onSetStatus={editable ? onSetStatus : undefined}
                 onSetCategory={onSetCategory}
                 onSetPriority={editable ? onSetPriority : undefined}
@@ -983,6 +1046,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onDiaryAdded={onChanged}
                 onSetPriority={onSetPriority}
                 badge={<Badge variant="outline">{reasonText[item.reason] ?? item.reason}</Badge>}
               >
@@ -1052,6 +1116,7 @@ function DayRow({
   busy,
   onOpen,
   onView,
+  onDiaryAdded,
   onSetStatus,
   onSetCategory,
   onSetPriority,
@@ -1072,6 +1137,7 @@ function DayRow({
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
   onSetPriority?: (task: TaskResponse, priority: string) => void;
+  onDiaryAdded: () => void;
   /** My Day sections to offer in the context menu; omitted when there are none or the day is read-only. */
   sections?: readonly DaySection[];
   sectionId?: string | null;
@@ -1091,6 +1157,7 @@ function DayRow({
         onSetStatus={onSetStatus}
         onSetCategory={onSetCategory}
         onSetPriority={onSetPriority}
+        onDiaryAdded={onDiaryAdded}
         sections={sections}
         sectionId={sectionId}
         onSetSection={onSetSection}

@@ -6,6 +6,7 @@ import {
   myDayRpc,
   queryRpc,
   type DayClockResponse,
+  type DayDiaryUpdateDto,
   type DaySummaryResponse,
   type PageResponse,
   type QueryRowResponse,
@@ -115,6 +116,7 @@ function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: T
     open: async (request: { date: string | null }) => ({
       ok: true,
       day: withSections(summary(request.date ?? today, today, (days[request.date ?? today] ?? []).length)),
+      diaryUpdates: [],
       error: null,
     }),
     suggestions: async (request: Record<string, never>) => {
@@ -483,6 +485,98 @@ test("a day mixing work and personal shows lanes with their own totals; a focus 
   await userEvent.setup({ document: dom.window.document }).click(screen.getByRole("button", { name: "Get suggestions" }));
   assert.ok(await screen.findByText("No work suggestions right now."));
   assert.deepEqual(changed, []);
+  cleanup();
+});
+
+test("the diary toolbar icon toggles updates for the selected date", async () => {
+  const today = "2026-11-10";
+  const yesterday = "2026-11-09";
+  const { api, query } = fakes(today, {});
+  const updates: Record<string, DayDiaryUpdateDto[]> = {
+    [today]: [
+      {
+        id: "w",
+        taskId: "task-w",
+        taskTitle: "Send proposal",
+        category: "Work",
+        entryAtUtc: `${today}T14:32:00Z`,
+        localTime: "14:32:00",
+        markdown: "**Sent** to the client.",
+      },
+      {
+        id: "p",
+        taskId: "task-p",
+        taskTitle: "Call clinic",
+        category: "Personal",
+        entryAtUtc: `${today}T10:00:00Z`,
+        localTime: "10:00:00",
+        markdown: "Appointment booked.",
+      },
+    ],
+    [yesterday]: [
+      {
+        id: "old",
+        taskId: "task-w",
+        taskTitle: "Send proposal",
+        category: "Work",
+        entryAtUtc: `${yesterday}T09:15:00Z`,
+        localTime: "09:15:00",
+        markdown: "Completed the draft.",
+      },
+    ],
+  };
+  const dayApi = {
+    ...api,
+    open: async (request: Parameters<typeof api.open>[0]) => ({
+      ...(await api.open(request)),
+      diaryUpdates: updates[request.date ?? today] ?? [],
+    }),
+  };
+  const opened: string[] = [];
+  const props = {
+    clock: clock(today),
+    revision: 0,
+    selectedTaskId: null,
+    busy: false,
+    api: dayApi,
+    queryApi: query,
+    onOpen: () => {},
+    onOpenTask: (id: string) => opened.push(id),
+    onChanged: () => {},
+    background: { kind: "default" } as const,
+    onBackgroundChange: () => true,
+  };
+  const user = userEvent.setup({ document: dom.window.document });
+  const view = render(<MyDay {...props} />, { container: dom.window.document.body });
+  const diaryButton = screen.getByRole("button", { name: "Diary updates" });
+  assert.equal(screen.getByRole("button", { name: "My Day background" }).nextElementSibling, diaryButton);
+  assert.equal(diaryButton.textContent, "");
+  assert.equal(diaryButton.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("region", { name: "Diary updates" }), null);
+  await user.click(diaryButton);
+  assert.equal(diaryButton.getAttribute("aria-expanded"), "true");
+
+  const diary = within(await screen.findByRole("region", { name: "Diary updates" }));
+  assert.equal(diary.getByText("Sent").tagName, "STRONG");
+  assert.equal(diary.getByText("14:32").getAttribute("datetime"), `${today}T14:32:00Z`);
+  assert.ok(diary.getByText("Appointment booked."));
+  await user.click(diary.getByRole("button", { name: "Send proposal" }));
+  assert.deepEqual(opened, ["task-w"]);
+
+  view.rerender(<MyDay {...props} focus="Work" />);
+  assert.equal(diary.queryByText("Appointment booked."), null);
+  await user.click(screen.getByRole("button", { name: "Previous day" }));
+  const historical = within(await screen.findByRole("region", { name: "Diary updates" }));
+  assert.ok(historical.getByText("Completed the draft."));
+  assert.equal(historical.queryByText("Sent"), null);
+
+  updates[yesterday] = [];
+  view.rerender(<MyDay {...props} revision={1} focus="Work" />);
+  assert.ok(await historical.findByText("No diary updates for this day."));
+
+  await user.click(diaryButton);
+  assert.equal(diaryButton.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("region", { name: "Diary updates" }), null);
   cleanup();
 });
 

@@ -2582,6 +2582,7 @@ export function App({
                   onSetCategory={setTaskCategory}
                   onSetPriority={setTaskPriority}
                   onOpenDailyPage={(date) => openPages({ kind: "daily", date })}
+                  onOpenTask={(id) => void openTaskById(id)}
                 />
               ) : view === "summaries" ? (
                 <Summaries
