@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useSubmissionId } from "./PlanningViews.jsx";
 import { spaceOf } from "./TaskViews.jsx";
+import { MarkdownField } from "./MarkdownField.jsx";
 
 export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCancel, onSubmit }) {
   const dialog = useRef(null);
@@ -96,7 +97,14 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
         ) : (
           <div className="task-conversation">
             <Label htmlFor="capture-text">{kind === "pad" ? "Note" : "Daily page entry"}</Label>
-            <textarea id="capture-text" rows={5} value={markdown} onChange={(event) => setMarkdown(event.target.value)} required />
+            <MarkdownField
+              id="capture-text"
+              label={kind === "pad" ? "Note" : "Daily page entry"}
+              rows={5}
+              value={markdown}
+              onChange={setMarkdown}
+              required
+            />
           </div>
         )}
         {error && (

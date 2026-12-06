@@ -475,6 +475,63 @@ test("the weekly agenda shows a planned entry and its separate deadline", async 
   }
 });
 
+test("task notes format checklists and alerts, pick and complete emoji, and save preview checkbox edits", async () => {
+  const requests = [];
+  const view = await render(
+    <TaskEditDialog
+      task={task({ notes: "Parent" })}
+      onSubmit={(input) => {
+        requests.push(input);
+        return true;
+      }}
+      onCancel={() => {}}
+    />,
+  );
+  try {
+    const button = (label) => view.host.querySelector(`button[aria-label="${label}"]`);
+    const mode = (label) => [...view.host.querySelectorAll(".markdown-field-modes button")].find((item) => item.textContent === label);
+    let field = view.host.querySelector("textarea");
+    await act(async () => {
+      field.setSelectionRange(field.value.length, field.value.length);
+      button("Checklist").click();
+    });
+    assert.equal(field.value, "- [ ] Parent");
+    await act(async () => {
+      field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    assert.equal(field.value, "- [ ] Parent\n- [ ] ");
+    await act(async () => {
+      const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+      set.call(field, field.value + "Child :sparkles");
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.match(view.host.querySelector('[role="option"]').textContent, /:sparkles:/);
+    await act(async () => {
+      field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    assert.match(field.value, /Child ✨$/);
+    await act(async () => button("Insert Note alert").click());
+    assert.match(field.value, /\n\n> \[!NOTE\]\n> Alert text$/);
+    await act(async () => button("Insert emoji").click());
+    await act(async () => view.host.querySelector('[role="group"][aria-label="Emoji picker"] button[title=":rocket:"]').click());
+    assert.match(field.value, /\n> 🚀$/);
+    await act(async () => mode("Preview").click());
+    assert.equal(view.host.querySelector('aside[aria-label="Note"] div').textContent.trim(), "🚀");
+    await act(async () => view.host.querySelector('input[type="checkbox"][aria-label="Child ✨"]').click());
+    await act(async () => mode("Write").click());
+    field = view.host.querySelector("textarea");
+    const expected = "- [ ] Parent\n- [x] Child ✨\n\n> [!NOTE]\n> 🚀";
+    assert.equal(field.value, expected);
+    await act(async () =>
+      view.host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.deepEqual(requests, [{ notes: expected }]);
+  } finally {
+    await view.close();
+  }
+});
+
 test("quick capture keeps a daily draft and its request ID while retrying", async () => {
   const requests = [];
   const view = await render(

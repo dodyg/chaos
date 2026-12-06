@@ -24,7 +24,11 @@ async function show(source) {
   await act(async () => {
     root.render(<MarkdownNotes>{source}</MarkdownNotes>);
   });
-  for (let i = 0; i < 100 && !container.querySelector(".mermaid-diagram svg, .mermaid-block [role=status]"); i++) {
+  for (
+    let i = 0;
+    i < 100 && container.querySelector(".mermaid-block") && !container.querySelector(".mermaid-diagram svg, .mermaid-block [role=status]");
+    i++
+  ) {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
@@ -37,6 +41,46 @@ async function show(source) {
     },
   };
 }
+
+test("read mode styles GitHub alerts and completed checklist items and expands emoji only in prose", async () => {
+  const alertTypes = ["Note", "Tip", "Important", "Warning", "Caution"];
+  const view = await show(
+    [
+      ...alertTypes.map((title) => `> [!${title.toUpperCase()}]\n> **${title} body** :sparkles:`),
+      "> \\[!NOTE]\n> An ordinary quote",
+      "> > [!TIP]\n> > A nested quote",
+      "- [x] Completed\n  - [ ] Nested\n- Plain item",
+      "Unknown :invalid_shortcode: and code `:sparkles:`.",
+    ].join("\n\n"),
+  );
+  try {
+    const alerts = [...view.container.querySelectorAll("aside")];
+    assert.deepEqual(
+      alerts.map((alert) => alert.getAttribute("aria-label")),
+      alertTypes,
+    );
+    for (const [index, alert] of alerts.entries()) {
+      assert.ok(alert.querySelector("svg"));
+      assert.equal(alert.querySelector("strong").textContent, `${alertTypes[index]} body`);
+      assert.match(alert.textContent, /✨/);
+    }
+    assert.equal(view.container.querySelectorAll("blockquote").length, 3);
+    assert.equal(view.container.querySelector("code").textContent, ":sparkles:");
+    assert.match(view.container.textContent, /:invalid_shortcode:/);
+    const boxes = [...view.container.querySelectorAll('input[type="checkbox"]')];
+    assert.deepEqual(
+      boxes.map(({ checked, disabled }) => [checked, disabled]),
+      [
+        [true, true],
+        [false, true],
+      ],
+    );
+    assert.equal(view.container.querySelector(".checklist-completed").textContent.trim(), "Completed");
+    assert.equal(boxes[1].closest(".checklist-completed"), null);
+  } finally {
+    await view.close();
+  }
+});
 
 test("member mentions are inert chips and unknown schemes stay blocked", async () => {
   const id = "0f8fad5b-d9cb-469f-a165-70867728950e";

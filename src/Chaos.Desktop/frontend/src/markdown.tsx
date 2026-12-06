@@ -9,10 +9,13 @@ import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import type { Root, RootContent, PhrasingContent, ListItem, TableCell } from "mdast";
 import type { Root as HastRoot, ElementContent } from "hast";
-import { ChevronRight, ImageOff, Link2Off, X } from "lucide-react";
+import { ChevronRight, CircleAlert, ImageOff, Info, Lightbulb, Link2Off, OctagonAlert, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { attachmentRpc } from "#neoastra";
 import { diagramFailureMessage, isMemberMention, isSafeExternalUrl, reapplyInlineStyles } from "./markdownCore";
+import { markdownAlerts, splitMarkdownAlert } from "./markdownAlerts";
+import { checklistStateOffset } from "./markdownEditing";
+import { renderEmojiText } from "./markdownEmoji";
 import {
   AttachmentCard,
   internalAttachmentId,
@@ -183,6 +186,8 @@ export function attachmentIds(source: string): string[] {
 
 export type PageLinkTarget = { id: string; title: string; icon: string | null; deleted: boolean; dailyDate: string | null };
 
+type RenderLinks = MarkdownLinks & { changeChecklistItem?: (start: number, contentStart: number, done: boolean) => void };
+
 /** The anchor ID of the n-th top-level heading of a page in read mode. */
 export const headingAnchor = (index: number) => `page-heading-${index}`;
 
@@ -192,11 +197,13 @@ export function MarkdownPreview({
   links = {},
   compact = false,
   className,
+  onChecklistChange,
 }: {
   source: string;
   links?: MarkdownLinks;
   compact?: boolean;
   className?: string;
+  onChecklistChange?: (source: string) => void;
 }) {
   const tree = React.useMemo(() => parseMarkdown(source), [source]);
   const ids = React.useMemo(() => internalLinkIds(source).sort().join(","), [source]);
@@ -300,7 +307,7 @@ export function MarkdownPreview({
       current = false;
     };
   }, [fileIds, fileApi]);
-  const effective = {
+  const effective: RenderLinks = {
     ...links,
     ...(resolved ? { targets: resolved } : {}),
     ...(resolvedPads ? { padTargets: resolvedPads } : {}),
@@ -308,11 +315,21 @@ export function MarkdownPreview({
     ...(resolvedNames ? { nameTargets: resolvedNames } : {}),
     ...(resolvedFiles ? { attachments: resolvedFiles } : {}),
     attachmentApi: fileApi,
+    changeChecklistItem:
+      onChecklistChange &&
+      ((start, contentStart, done) => {
+        // The parser identifies task items; replace just the state inside their source marker.
+        const state = checklistStateOffset(source, start, contentStart);
+        if (state === null) return;
+        onChecklistChange(source.slice(0, state) + (done ? "x" : " ") + source.slice(state + 1));
+      }),
   };
   if (!source.trim()) return <p className="text-muted-foreground italic">Nothing written yet.</p>;
   return (
     <div data-slot="markdown" className={cn("markdown grid min-w-0 [overflow-wrap:anywhere]", compact ? "gap-1.5" : "gap-3", className)}>
-      {links.outline ? renderSections(tree.children, effective) : renderBlocks(tree.children, effective)}
+      {links.outline
+        ? renderSections(tree.children, effective, source)
+        : tree.children.map((node, index) => renderDocumentBlock(node, effective, index, source))}
     </div>
   );
 }
@@ -321,7 +338,7 @@ export function MarkdownPreview({
  * Read mode for pages: each top-level heading starts a section running to the next heading
  * of the same or a higher level, and the section folds under its heading.
  */
-function renderSections(nodes: RootContent[], links: MarkdownLinks): React.ReactNode[] {
+function renderSections(nodes: RootContent[], links: RenderLinks, source: string): React.ReactNode[] {
   let headingIndex = 0;
   function build(start: number, end: number, key: string): React.ReactNode[] {
     const output: React.ReactNode[] = [];
@@ -329,7 +346,7 @@ function renderSections(nodes: RootContent[], links: MarkdownLinks): React.React
     while (index < end) {
       const node = nodes[index];
       if (node.type !== "heading") {
-        output.push(renderBlock(node, links, index));
+        output.push(renderDocumentBlock(node, links, index, source));
         index++;
         continue;
       }
@@ -404,18 +421,18 @@ function FoldListItem({ head, nested, className }: { head: React.ReactNode; nest
   );
 }
 
-/** Text with `[[Name]]` and `[[Name|label]]` page links rendered as links. */
+/** Ordinary text renders emoji shortcodes and wiki links. */
 function renderWikiText(value: string, links: MarkdownLinks, key: number): React.ReactNode {
-  if (!value.includes("[[")) return <React.Fragment key={key}>{value}</React.Fragment>;
+  if (!value.includes("[[")) return <React.Fragment key={key}>{renderEmojiText(value)}</React.Fragment>;
   const parts: React.ReactNode[] = [];
   let last = 0;
   for (const match of value.matchAll(wikiLinkPattern)) {
     const at = match.index ?? 0;
-    if (at > last) parts.push(value.slice(last, at));
+    if (at > last) parts.push(renderEmojiText(value.slice(last, at)));
     parts.push(<WikiLink key={at} name={match[1].trim()} label={match[2]?.trim() ?? null} links={links} />);
     last = at + match[0].length;
   }
-  if (last < value.length) parts.push(value.slice(last));
+  if (last < value.length) parts.push(renderEmojiText(value.slice(last)));
   return <React.Fragment key={key}>{parts}</React.Fragment>;
 }
 
@@ -593,11 +610,31 @@ function PreviewImage({
   );
 }
 
-function renderBlocks(nodes: RootContent[], links: MarkdownLinks): React.ReactNode[] {
+export const markdownAlertIcons = { note: Info, tip: Lightbulb, important: CircleAlert, warning: TriangleAlert, caution: OctagonAlert };
+
+function renderDocumentBlock(node: RootContent, links: RenderLinks, key: number, source: string): React.ReactNode {
+  const alert = splitMarkdownAlert(node, source);
+  if (!alert) return renderBlock(node, links, key);
+  const { type, blocks } = alert;
+  const { title, color } = markdownAlerts[type];
+  const Icon = markdownAlertIcons[type];
+
+  return (
+    <aside key={key} aria-label={title} className={cn("grid min-w-0 gap-2 border-l-4 py-1 pl-3", color)}>
+      <p className="flex items-center gap-2 font-semibold">
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        {title}
+      </p>
+      {blocks.length > 0 && <div className="grid min-w-0 gap-2 text-foreground">{renderBlocks(blocks, links)}</div>}
+    </aside>
+  );
+}
+
+function renderBlocks(nodes: RootContent[], links: RenderLinks): React.ReactNode[] {
   return nodes.map((node, index) => renderBlock(node, links, index));
 }
 
-function renderBlock(node: RootContent, links: MarkdownLinks, key: number): React.ReactNode {
+function renderBlock(node: RootContent, links: RenderLinks, key: number): React.ReactNode {
   switch (node.type) {
     case "paragraph":
       return <p key={key}>{renderInline(node.children, links)}</p>;
@@ -627,7 +664,7 @@ function renderBlock(node: RootContent, links: MarkdownLinks, key: number): Reac
           key={key}
           className={cn(
             "grid gap-1 pl-5",
-            node.children.some((item) => typeof item.checked === "boolean") ? "list-none pl-1" : "list-disc",
+            node.children.every((item) => typeof item.checked === "boolean") ? "list-none pl-1" : "list-disc",
           )}
         >
           {items}
@@ -691,13 +728,24 @@ function renderBlock(node: RootContent, links: MarkdownLinks, key: number): Reac
   }
 }
 
-function renderListItem(item: ListItem, links: MarkdownLinks, key: number): React.ReactNode {
-  const content = item.children.map((child, index) =>
-    child.type === "paragraph" && item.children.length === 1 ? (
-      <React.Fragment key={index}>{renderInline(child.children, links)}</React.Fragment>
-    ) : (
-      renderBlock(child, links, index)
-    ),
+function renderListItem(item: ListItem, links: RenderLinks, key: number): React.ReactNode {
+  const isTask = typeof item.checked === "boolean";
+  const offset = item.position?.start.offset;
+  const paragraph = item.children[0]?.type === "paragraph" ? item.children[0] : undefined;
+  const contentStart = paragraph?.children[0]?.position?.start.offset ?? paragraph?.position?.start.offset;
+  const change =
+    offset !== undefined && contentStart !== undefined && links.changeChecklistItem
+      ? (done: boolean) => links.changeChecklistItem?.(offset, contentStart, done)
+      : undefined;
+  const checkbox = isTask && (
+    <input
+      type="checkbox"
+      checked={!!item.checked}
+      disabled={!change}
+      onChange={change && ((event) => change(event.target.checked))}
+      aria-label={change ? (paragraph && plainText(paragraph).trim()) || "Task item" : item.checked ? "Done" : "Not done"}
+      className="mt-1 size-3.5 shrink-0 accent-primary"
+    />
   );
   const nestedAt = item.children.findIndex((child) => child.type === "list");
   if (links.outline && nestedAt > 0) {
@@ -711,21 +759,14 @@ function renderListItem(item: ListItem, links: MarkdownLinks, key: number): Reac
         ),
       );
     const nested = item.children.slice(nestedAt).map((child, index) => renderBlock(child, links, nestedAt + index));
-    if (typeof item.checked !== "boolean") return <FoldListItem key={key} head={head} nested={nested} />;
+    if (!isTask) return <FoldListItem key={key} head={head} nested={nested} />;
     return (
       <FoldListItem
         key={key}
         className="list-none"
         head={
           <span className="inline-flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={item.checked}
-              disabled
-              readOnly
-              aria-label={item.checked ? "Done" : "Not done"}
-              className="mt-1 size-3.5 accent-primary"
-            />
+            {checkbox}
             <span className={cn(item.checked && "text-muted-foreground line-through")}>{head}</span>
           </span>
         }
@@ -733,18 +774,22 @@ function renderListItem(item: ListItem, links: MarkdownLinks, key: number): Reac
       />
     );
   }
-  if (typeof item.checked !== "boolean") return <li key={key}>{content}</li>;
+  const content = item.children.map((child, index) => {
+    const rendered =
+      child.type === "paragraph" && item.children.length === 1 ? renderInline(child.children, links) : renderBlock(child, links, index);
+    return item.checked && child.type !== "list" ? (
+      <div key={index} className="text-muted-foreground line-through">
+        {rendered}
+      </div>
+    ) : (
+      <React.Fragment key={index}>{rendered}</React.Fragment>
+    );
+  });
+  if (!isTask) return <li key={key}>{content}</li>;
   return (
     <li key={key} className="flex items-start gap-2">
-      <input
-        type="checkbox"
-        checked={item.checked}
-        disabled
-        readOnly
-        aria-label={item.checked ? "Done" : "Not done"}
-        className="mt-1 size-3.5 accent-primary"
-      />
-      <div className={cn("grid min-w-0 gap-1", item.checked && "text-muted-foreground line-through")}>{content}</div>
+      {checkbox}
+      <div className="grid min-w-0 gap-1">{content}</div>
     </li>
   );
 }

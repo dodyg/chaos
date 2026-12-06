@@ -1,6 +1,7 @@
 import React from "react";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { Check, ChevronRight, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { gitHubRpc, markdownRpc, type GitHubTaskSyncResponse } from "#neoastra";
+import { Button } from "@/components/ui/button";
 import { useActivity, useJobChange } from "./activity";
 
 /** Local metadata only: opening a task never starts authentication or a sync pass. */
@@ -9,6 +10,8 @@ export function GitHubTaskNotice({
   version,
   revision,
   api = gitHubRpc,
+  linkOnly = false,
+  openApi = markdownRpc,
   onStatus,
   onChanged,
   onSynced,
@@ -17,6 +20,8 @@ export function GitHubTaskNotice({
   version: string;
   revision: number;
   api?: typeof gitHubRpc;
+  linkOnly?: boolean;
+  openApi?: Pick<typeof markdownRpc, "openExternal">;
   onStatus?: (taskId: string, info: GitHubTaskSyncResponse | null) => void;
   onChanged?: () => void;
   onSynced?: () => void;
@@ -25,6 +30,7 @@ export function GitHubTaskNotice({
   const [failed, setFailed] = React.useState(false);
   const [working, setWorking] = React.useState(false);
   const [message, setMessage] = React.useState("");
+  const [copiedUrl, setCopiedUrl] = React.useState<string | null>(null);
   const selectedTask = React.useRef(taskId);
   const onSyncedRef = React.useRef(onSynced);
   onSyncedRef.current = onSynced;
@@ -77,15 +83,16 @@ export function GitHubTaskNotice({
   React.useEffect(() => {
     onStatus?.(taskId, info);
   }, [onStatus, taskId, info]);
-  if (failed)
+  if (failed && !linkOnly)
     return (
       <p role="status" className="text-xs text-muted-foreground">
         Could not check GitHub sync status.
       </p>
     );
-  if (!info?.connected) return null;
+  if (failed || !info?.connected) return null;
   function openExternal(url: string) {
-    void markdownRpc
+    setMessage("");
+    void openApi
       .openExternal({ url })
       .then((result) => {
         if (!result.ok && selectedTask.current === taskId) setMessage(result.error?.message ?? "Could not open the link.");
@@ -93,6 +100,50 @@ export function GitHubTaskNotice({
       .catch(() => {
         if (selectedTask.current === taskId) setMessage("Could not open the link.");
       });
+  }
+  async function copyIssueUrl(url: string) {
+    setMessage("");
+    try {
+      await navigator.clipboard.writeText(url);
+      if (selectedTask.current === taskId) setCopiedUrl(url);
+    } catch {
+      if (selectedTask.current === taskId) setMessage("Could not copy the GitHub issue URL.");
+    }
+  }
+  if (linkOnly) {
+    const url = info.issueUrl;
+    if (!url) return null;
+    const copied = copiedUrl === url;
+    return (
+      <div className="mt-3">
+        <div className="flex items-center gap-2">
+          <a
+            href={url}
+            className="inline-flex items-center gap-1.5 text-sm text-primary underline underline-offset-2"
+            onClick={(event) => {
+              event.preventDefault();
+              openExternal(url);
+            }}
+          >
+            Open issue on GitHub
+            <ExternalLink aria-hidden="true" className="size-3.5" />
+          </a>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Copy GitHub issue URL"
+            title={copied ? "Copied" : "Copy GitHub issue URL"}
+            onClick={() => void copyIssueUrl(url)}
+          >
+            {copied ? <Check /> : <Copy />}
+          </Button>
+        </div>
+        <p role="status" className={message ? "mt-1 text-xs text-muted-foreground" : "sr-only"}>
+          {message || (copied ? "GitHub issue URL copied." : "")}
+        </p>
+      </div>
+    );
   }
   async function action(kind: "retryTask" | "dismissConflict" | "keepAsOrdinaryTask") {
     if (!info?.linkVersion) return;

@@ -21,10 +21,12 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { MarkdownPreview, htmlToMarkdown, type MarkdownLinks } from "./markdown";
+import { MarkdownPreview, htmlToMarkdown, markdownAlertIcons, type MarkdownLinks } from "./markdown";
+import { markdownAlerts, type MarkdownAlertType } from "./markdownAlerts";
 import { attachmentRpc, peopleRpc } from "#neoastra";
 import { AttachmentPanel, attachmentMarkdown, uploadFile, type AttachmentApi, type AttachmentOwnerKind } from "./attachments";
 import {
+  alertEdit,
   formatEdit,
   linkQueryAt,
   mentionQueryAt,
@@ -37,6 +39,8 @@ import {
   type TextEdit,
 } from "./markdownEditing";
 import { continueList, indentItem, moveItem, outdentItem } from "./outline";
+import { MarkdownEmojiPicker } from "./MarkdownEmojiPicker";
+import { emojiMenuPosition, emojiQueryAt, searchEmoji } from "./markdownEmoji";
 
 /** A `[[` autocomplete target: a task (default), a pad note, a page, a list or project, or a page to create. */
 export type LinkCandidate = {
@@ -48,6 +52,8 @@ export type LinkCandidate = {
 };
 
 const candidateLabels: Record<string, string> = { pad: "Note", page: "Page", list: "List", newPage: "New page", member: "Member" };
+type CompletionQuery = { start: number; query: string; kind: "link" | "mention" | "emoji" };
+type CompletionCandidate = LinkCandidate | { id: string; title: string; kind: "emoji"; icon: string; detail?: string };
 
 type Props = {
   id: string;
@@ -96,6 +102,7 @@ const tools: { action: FormatAction; label: string; icon: React.ReactNode; short
   { action: "codeBlock", label: "Code block", icon: <SquareCode /> },
   { action: "table", label: "Table", icon: <Table /> },
 ];
+const alertTypes = Object.keys(markdownAlerts) as MarkdownAlertType[];
 
 /**
  * The one Markdown editor for task notes, subtask notes and diary entries (PLAN §9): a
@@ -153,8 +160,9 @@ export function MarkdownEditor({
     };
   }, [spaceId, members]);
   const mentionMembers = members ?? spaceMembers;
-  const [linkQuery, setLinkQuery] = React.useState<{ start: number; query: string; mention?: boolean } | null>(null);
-  const [candidates, setCandidates] = React.useState<LinkCandidate[]>([]);
+  const [completionQuery, setCompletionQuery] = React.useState<CompletionQuery | null>(null);
+  const [emojiPosition, setEmojiPosition] = React.useState<{ top: number; above: boolean } | null>(null);
+  const [candidates, setCandidates] = React.useState<CompletionCandidate[]>([]);
   const [active, setActive] = React.useState(0);
   const [expanded, setExpanded] = React.useState(false);
   const listId = `${id}-links`;
@@ -172,7 +180,7 @@ export function MarkdownEditor({
   function toggleExpanded() {
     const element = area.current;
     if (element) pendingSelection.current = [element.selectionStart, element.selectionEnd];
-    setLinkQuery(null);
+    setCompletionQuery(null);
     setExpanded((value) => !value);
   }
   const toggled = React.useRef(false);
@@ -222,8 +230,21 @@ export function MarkdownEditor({
   }, [selectRange?.key]);
 
   React.useEffect(() => {
-    if (linkQuery?.mention) {
-      const query = linkQuery.query.trim().toLocaleLowerCase();
+    if (completionQuery?.kind === "emoji") {
+      setCandidates(
+        searchEmoji(completionQuery.query, 8).map(({ emoji, name, description }) => ({
+          id: name,
+          title: `:${name}:`,
+          kind: "emoji",
+          icon: emoji,
+          detail: name.replaceAll("_", " ") === description ? undefined : description,
+        })),
+      );
+      setActive(0);
+      return;
+    }
+    if (completionQuery?.kind === "mention") {
+      const query = completionQuery.query.trim().toLocaleLowerCase();
       setCandidates(
         mentionMembers
           .filter((member) => member.name.toLocaleLowerCase().includes(query))
@@ -233,13 +254,13 @@ export function MarkdownEditor({
       setActive(0);
       return;
     }
-    if (!linkQuery || !searchLinks) {
+    if (!completionQuery || !searchLinks) {
       setCandidates([]);
       return;
     }
     let current = true;
     const timer = setTimeout(() => {
-      void searchLinks(linkQuery.query)
+      void searchLinks(completionQuery.query)
         .then((rows) => {
           if (current) {
             setCandidates(rows.slice(0, 8));
@@ -254,7 +275,7 @@ export function MarkdownEditor({
       current = false;
       clearTimeout(timer);
     };
-  }, [linkQuery?.query, linkQuery?.start, linkQuery?.mention, searchLinks, mentionMembers]);
+  }, [completionQuery?.query, completionQuery?.start, completionQuery?.kind, searchLinks, mentionMembers]);
 
   function apply(edit: TextEdit) {
     const element = area.current;
@@ -279,38 +300,59 @@ export function MarkdownEditor({
     apply(formatEdit(value, element.selectionStart, element.selectionEnd, action));
   }
 
-  function trackLinkQuery(text: string, caret: number) {
-    const mention = mentionMembers.length ? mentionQueryAt(text, caret) : null;
-    setLinkQuery(mention ? { ...mention, mention: true } : searchLinks ? linkQueryAt(text, caret) : null);
+  function insertAlert(type: MarkdownAlertType) {
+    const element = area.current;
+    if (!element || disabled) return;
+    apply(alertEdit(value, element.selectionStart, element.selectionEnd, type));
   }
 
-  function pick(candidate: LinkCandidate) {
+  function insertEmoji(emoji: string) {
     const element = area.current;
-    if (!element || !linkQuery) return;
+    if (!element || disabled) return;
+    const { selectionStart: start, selectionEnd: end } = element;
+    const caret = start + emoji.length;
+    apply({ start, end, insert: emoji, selectionStart: caret, selectionEnd: caret });
+  }
+
+  function trackCompletion(text: string, caret: number) {
+    const mention = mentionMembers.length ? mentionQueryAt(text, caret) : null;
+    const link = searchLinks ? linkQueryAt(text, caret) : null;
+    const emoji = emojiQueryAt(text, caret);
+    if (!mention && !link && emoji && area.current && !disabled) setEmojiPosition(emojiMenuPosition(area.current));
+    setCompletionQuery(
+      mention ? { ...mention, kind: "mention" } : link ? { ...link, kind: "link" } : emoji ? { ...emoji, kind: "emoji" } : null,
+    );
+  }
+
+  function pick(candidate: CompletionCandidate) {
+    const element = area.current;
+    if (!element || !completionQuery) return;
     const insert =
-      candidate.kind === "member"
-        ? memberLinkMarkdown(candidate.title, candidate.id)
-        : candidate.kind === "pad"
-          ? padLinkMarkdown(candidate.title, candidate.id)
-          : candidate.kind === "page"
-            ? pageLinkMarkdown(candidate.title, candidate.id)
-            : candidate.kind === "list"
-              ? listLinkMarkdown(candidate.title, candidate.id)
-              : candidate.kind === "newPage"
-                ? `[[${candidate.title.replace(/[[\]|]/g, "")}]]`
-                : taskLinkMarkdown(candidate.title, candidate.id);
+      candidate.kind === "emoji"
+        ? candidate.icon
+        : candidate.kind === "member"
+          ? memberLinkMarkdown(candidate.title, candidate.id)
+          : candidate.kind === "pad"
+            ? padLinkMarkdown(candidate.title, candidate.id)
+            : candidate.kind === "page"
+              ? pageLinkMarkdown(candidate.title, candidate.id)
+              : candidate.kind === "list"
+                ? listLinkMarkdown(candidate.title, candidate.id)
+                : candidate.kind === "newPage"
+                  ? `[[${candidate.title.replace(/[[\]|]/g, "")}]]`
+                  : taskLinkMarkdown(candidate.title, candidate.id);
     apply({
-      start: linkQuery.start,
+      start: completionQuery.start,
       end: element.selectionStart,
       insert,
-      selectionStart: linkQuery.start + insert.length,
-      selectionEnd: linkQuery.start + insert.length,
+      selectionStart: completionQuery.start + insert.length,
+      selectionEnd: completionQuery.start + insert.length,
     });
-    setLinkQuery(null);
+    setCompletionQuery(null);
   }
 
   function keyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (linkQuery && candidates.length > 0) {
+    if (completionQuery && candidates.length > 0 && !event.nativeEvent.isComposing) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
         setActive((index) => (index + 1) % candidates.length);
@@ -321,16 +363,16 @@ export function MarkdownEditor({
         setActive((index) => (index - 1 + candidates.length) % candidates.length);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
         pick(candidates[active]);
         return;
       }
     }
-    if (event.key === "Escape" && linkQuery) {
+    if (event.key === "Escape" && completionQuery) {
       event.preventDefault();
       event.stopPropagation();
-      setLinkQuery(null);
+      setCompletionQuery(null);
       return;
     }
     if (outline && !disabled) {
@@ -421,7 +463,9 @@ export function MarkdownEditor({
     });
   }
 
-  const showList = mode === "source" && linkQuery !== null && candidates.length > 0;
+  const showList = mode === "source" && !disabled && completionQuery !== null && candidates.length > 0;
+  const autocomplete = !!(searchLinks || mentionMembers.length || showList);
+  const position = completionQuery?.kind === "emoji" ? emojiPosition : null;
   const editor = (
     <div
       data-slot="markdown-editor"
@@ -469,7 +513,7 @@ export function MarkdownEditor({
               size="xs"
               aria-pressed={mode === "preview"}
               onClick={() => {
-                setLinkQuery(null);
+                setCompletionQuery(null);
                 setMode("preview");
               }}
             >
@@ -498,6 +542,30 @@ export function MarkdownEditor({
                 {tool.icon}
               </Button>
             ))}
+            <MarkdownEmojiPicker disabled={disabled} onPick={insertEmoji} />
+            <div role="group" aria-label="Markdown alerts" className="ml-1 flex gap-0.5 border-l pl-1">
+              {alertTypes.map((type) => {
+                const { title, color } = markdownAlerts[type];
+                const Icon = markdownAlertIcons[type];
+                const label = `Insert ${title} alert`;
+                return (
+                  <Button
+                    key={type}
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className={color}
+                    disabled={disabled}
+                    aria-label={label}
+                    title={label}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertAlert(type)}
+                  >
+                    <Icon aria-hidden="true" />
+                  </Button>
+                );
+              })}
+            </div>
           </div>
           <div className={cn("relative", expanded && "min-h-0")}>
             <Textarea
@@ -514,18 +582,21 @@ export function MarkdownEditor({
                 grow && !expanded && "[field-sizing:content]",
               )}
               dir="auto"
-              role={searchLinks || mentionMembers.length ? "combobox" : undefined}
-              aria-expanded={searchLinks || mentionMembers.length ? showList : undefined}
+              role={autocomplete ? "combobox" : undefined}
+              aria-expanded={autocomplete ? showList : undefined}
               aria-controls={showList ? listId : undefined}
-              aria-autocomplete={searchLinks || mentionMembers.length ? "list" : undefined}
+              aria-autocomplete={autocomplete ? "list" : undefined}
               aria-activedescendant={showList ? `${listId}-${active}` : undefined}
               onChange={(event) => {
                 onChange(event.target.value);
-                trackLinkQuery(event.target.value, event.target.selectionStart);
+                trackCompletion(event.target.value, event.target.selectionStart);
               }}
               onSelect={(event) => {
-                trackLinkQuery(event.currentTarget.value, event.currentTarget.selectionStart);
+                trackCompletion(event.currentTarget.value, event.currentTarget.selectionStart);
                 onSelectionChange?.(event.currentTarget.selectionStart, event.currentTarget.selectionEnd);
+              }}
+              onScroll={(event) => {
+                if (position) setEmojiPosition(emojiMenuPosition(event.currentTarget));
               }}
               autoFocus={autoFocus}
               onKeyDown={keyDown}
@@ -535,7 +606,7 @@ export function MarkdownEditor({
                 if (attachmentOwner && event.dataTransfer?.types.includes("Files")) event.preventDefault();
               }}
               onBlur={() => {
-                setTimeout(() => setLinkQuery(null), 150);
+                setTimeout(() => setCompletionQuery(null), 150);
                 onBlur?.();
               }}
             />
@@ -543,8 +614,19 @@ export function MarkdownEditor({
               <ul
                 id={listId}
                 role="listbox"
-                aria-label={linkQuery?.mention ? "Mention a member" : "Link to a task, page or note"}
-                className="absolute inset-x-0 top-full z-20 mt-1 grid max-h-56 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-md"
+                aria-label={
+                  completionQuery?.kind === "emoji"
+                    ? "Emoji suggestions"
+                    : completionQuery?.kind === "mention"
+                      ? "Mention a member"
+                      : "Link to a task, page or note"
+                }
+                className={cn(
+                  "absolute z-20 grid max-h-56 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-md",
+                  position ? "left-0 w-full max-w-sm" : "inset-x-0 top-full mt-1",
+                  position?.above && "-translate-y-full",
+                )}
+                style={position ? { top: position.top } : undefined}
               >
                 {candidates.map((candidate, index) => (
                   <li
@@ -558,7 +640,7 @@ export function MarkdownEditor({
                       pick(candidate);
                     }}
                   >
-                    {candidate.kind && candidate.kind !== "task" && (
+                    {candidate.kind && candidate.kind !== "task" && candidate.kind !== "emoji" && (
                       <span className="mr-1.5 text-xs text-muted-foreground">{candidateLabels[candidate.kind]}</span>
                     )}
                     {candidate.icon ? `${candidate.icon} ` : ""}
@@ -582,7 +664,7 @@ export function MarkdownEditor({
             expanded ? "row-span-2 min-h-0 overflow-y-auto" : areaClassName,
           )}
         >
-          <MarkdownPreview source={value} links={previewLinks} />
+          <MarkdownPreview source={value} links={previewLinks} onChecklistChange={disabled ? undefined : onChange} />
         </div>
       )}
       {attachmentOwner && (

@@ -1,3 +1,10 @@
+import type { MarkdownAlertType } from "./markdownAlerts";
+
+export function checklistStateOffset(text: string, start: number, contentStart: number): number | null {
+  const marker = text.slice(start, contentStart).search(/\[[ xX\t]\]/);
+  return marker < 0 ? null : start + marker + 1;
+}
+
 /**
  * Pure text transforms behind the Markdown toolbar (PLAN §9): each acts on the actual
  * selection and returns the replaced range plus the selection to restore, so the editor can
@@ -16,6 +23,26 @@ export type TextEdit = {
   selectionEnd: number;
 };
 
+export function alertEdit(text: string, start: number, end: number, type: MarkdownAlertType): TextEdit {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const leading = before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : "";
+  const trailing = after && !after.startsWith("\n\n") ? (after.startsWith("\n") ? "\n" : "\n\n") : "";
+  const marker = `> [!${type.toUpperCase()}]\n`;
+  const body = (text.slice(start, end).replace(/\n$/, "") || "Alert text")
+    .split("\n")
+    .map((line) => (line ? `> ${line}` : ">"))
+    .join("\n");
+  const bodyStart = start + leading.length + marker.length;
+  return {
+    start,
+    end,
+    insert: leading + marker + body + trailing,
+    selectionStart: bodyStart + (body.startsWith("> ") ? 2 : 1),
+    selectionEnd: bodyStart + body.length,
+  };
+}
+
 const wrappers: Partial<Record<FormatAction, [string, string, string]>> = {
   bold: ["**", "**", "bold text"],
   italic: ["*", "*", "italic text"],
@@ -30,6 +57,25 @@ const linePrefixes: Partial<Record<FormatAction, (index: number) => string>> = {
   checklist: () => "- [ ] ",
   quote: () => "> ",
 };
+
+const checklistLine = /^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+)(\[[ xX\t]\](?:[ \t]+|(?=\r?$)))?/;
+
+function formatChecklist(lines: string[]) {
+  const markers = lines.map((line) => checklistLine.exec(line));
+  const nonblank = lines.filter((line) => line.trim());
+  const remove = nonblank.length > 0 && markers.filter((marker) => marker?.[4]).length === nonblank.length;
+  return lines.map((line, index) => {
+    if (lines.length > 1 && !line.trim()) return line;
+    const marker = markers[index];
+    if (marker) {
+      const [, indent, bullet, space, checkbox] = marker;
+      if (checkbox && !remove) return line;
+      return indent + bullet + space + (remove ? "" : "[ ] ") + line.slice(marker[0].length);
+    }
+    const indent = /^[ \t]*/.exec(line)![0];
+    return indent + "- [ ] " + line.slice(indent.length);
+  });
+}
 
 export function formatEdit(text: string, selectionStart: number, selectionEnd: number, action: FormatAction): TextEdit {
   const start = Math.min(selectionStart, selectionEnd);
@@ -62,9 +108,15 @@ export function formatEdit(text: string, selectionStart: number, selectionEnd: n
     const lines = text.slice(lineStart, lineEnd).split("\n");
     const prefixes = lines.map((_, index) => prefix(index));
     const allPrefixed = lines.every((line, index) => line.startsWith(prefixes[index]));
-    const replaced = lines
-      .map((line, index) => (allPrefixed ? line.slice(prefixes[index].length) : `${prefixes[index]}${line}`))
-      .join("\n");
+    const replaced = (
+      action === "checklist"
+        ? formatChecklist(lines)
+        : lines.map((line, index) => (allPrefixed ? line.slice(prefixes[index].length) : `${prefixes[index]}${line}`))
+    ).join("\n");
+    if (action === "checklist" && start === end) {
+      const caret = Math.max(lineStart, start + replaced.length - (lineEnd - lineStart));
+      return { start: lineStart, end: lineEnd, insert: replaced, selectionStart: caret, selectionEnd: caret };
+    }
     return { start: lineStart, end: lineEnd, insert: replaced, selectionStart: lineStart, selectionEnd: lineStart + replaced.length };
   }
 

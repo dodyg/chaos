@@ -22,6 +22,9 @@ Object.defineProperties(globalThis, {
   document: { value: dom.window.document, configurable: true },
   navigator: { value: dom.window.navigator, configurable: true },
   HTMLElement: { value: dom.window.HTMLElement, configurable: true },
+  HTMLInputElement: { value: dom.window.HTMLInputElement, configurable: true },
+  Element: { value: dom.window.Element, configurable: true },
+  Node: { value: dom.window.Node, configurable: true },
   MutationObserver: { value: dom.window.MutationObserver, configurable: true },
   CustomEvent: { value: dom.window.CustomEvent, configurable: true },
   NodeFilter: { value: dom.window.NodeFilter, configurable: true },
@@ -123,6 +126,54 @@ test("GFM renders headings, emphasis, strike, tables, task lists and highlighted
   assert.ok(container.querySelector("blockquote"));
   assert.ok(container.querySelector("pre code .hljs-keyword"), "code is highlighted locally");
   cleanup();
+});
+
+test("page read mode renders all five GitHub Markdown alerts and preserves ordinary quotes", () => {
+  const source = [
+    "# Plan",
+    "",
+    "> [!NOTE]",
+    "> **First** paragraph.",
+    ">",
+    "> - Second block",
+    "",
+    "> [!TIP]  ",
+    "> Try this.",
+    "",
+    "> [!IMPORTANT]",
+    "> Read this first.",
+    "",
+    "> [!WARNING]",
+    "> Proceed carefully.",
+    "",
+    "> [!CAUTION]",
+    "> Stop here.",
+    "",
+    "> [!NOTE] **Same line**",
+    "",
+    "> \\[!NOTE]",
+    "> Escaped marker.",
+    "",
+    "> [!OTHER]",
+    "> Unknown marker.",
+    "",
+    "> > [!NOTE]",
+    "> > Nested quote.",
+  ].join("\r\n");
+
+  const { container } = render(<MarkdownPreview source={source} links={{ outline: true }} />);
+  try {
+    const note = screen.getByRole("complementary", { name: "Note" });
+    assert.equal(note.querySelector("strong")?.textContent, "First");
+    assert.equal(within(note).getByRole("listitem").textContent, "Second block");
+    for (const title of ["Tip", "Important", "Warning", "Caution"]) {
+      assert.ok(screen.getByRole("complementary", { name: title }).querySelector("svg"));
+    }
+    assert.equal(screen.getAllByRole("complementary").length, 5);
+    assert.equal(container.querySelectorAll("blockquote").length, 5);
+  } finally {
+    cleanup();
+  }
 });
 
 test("scripts, raw HTML, unsafe links and images never become live elements", async () => {
@@ -276,6 +327,11 @@ test("toolbar transforms act on the selection and toggle off", () => {
   assert.equal(formatEdit("- one\n- two", 0, 11, "bullets").insert, "one\ntwo");
   assert.equal(formatEdit("a\nb", 0, 3, "numbers").insert, "1. a\n2. b");
   assert.equal(formatEdit("buy", 0, 3, "checklist").insert, "- [ ] buy");
+  assert.deepEqual(formatEdit("", 0, 0, "checklist"), { start: 0, end: 0, insert: "- [ ] ", selectionStart: 6, selectionEnd: 6 });
+  const bullets = "- Item\n  - [x] Nested\n\n2. Numbered";
+  const checklist = "- [ ] Item\n  - [x] Nested\n\n2. [ ] Numbered";
+  assert.equal(formatEdit(bullets, 0, bullets.length, "checklist").insert, checklist);
+  assert.equal(formatEdit(checklist, 0, checklist.length, "checklist").insert, "- Item\n  - Nested\n\n2. Numbered");
   const link = formatEdit("docs", 0, 4, "link");
   assert.equal(link.insert, "[docs](https://)");
   assert.equal("[docs](https://)".slice(link.selectionStart, link.selectionEnd), "https://");
@@ -296,8 +352,14 @@ test("rich HTML paste becomes GFM without script content", () => {
   assert.doesNotMatch(markdown, /steal/);
 });
 
-function Harness({ search }: { search?: (query: string) => Promise<{ id: string; title: string }[]> }) {
-  const [value, setValue] = React.useState("say hello");
+function Harness({
+  search,
+  initialValue = "say hello",
+}: {
+  search?: (query: string) => Promise<{ id: string; title: string }[]>;
+  initialValue?: string;
+}) {
+  const [value, setValue] = React.useState(initialValue);
   return (
     <>
       <MarkdownEditor id="notes" label="Notes" value={value} onChange={setValue} searchLinks={search} />
@@ -305,6 +367,116 @@ function Harness({ search }: { search?: (query: string) => Promise<{ id: string;
     </>
   );
 }
+
+test("editor alert icons insert alert blocks and can wrap selected Markdown", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<Harness initialValue={"Before\n**Selected**\nSecond line\nAfter"} />);
+  try {
+    const group = screen.getByRole("group", { name: "Markdown alerts" });
+    for (const title of ["Note", "Tip", "Important", "Warning", "Caution"]) {
+      assert.ok(
+        within(group)
+          .getByRole("button", { name: `Insert ${title} alert` })
+          .querySelector("svg"),
+      );
+    }
+
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" });
+    editor.setSelectionRange("Before\n".length, "Before\n**Selected**\nSecond line".length);
+    await user.click(within(group).getByRole("button", { name: "Insert Warning alert" }));
+    assert.equal(editor.value, "Before\n\n> [!WARNING]\n> **Selected**\n> Second line\n\nAfter");
+
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+    await user.click(within(group).getByRole("button", { name: "Insert Tip alert" }));
+    assert.ok(editor.value.endsWith("After\n\n> [!TIP]\n> Alert text"));
+    assert.equal(editor.value.slice(editor.selectionStart, editor.selectionEnd), "Alert text");
+
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Preview" }));
+    assert.equal(screen.getByRole("complementary", { name: "Warning" }).querySelector("strong")?.textContent, "Selected");
+    assert.ok(within(screen.getByRole("complementary", { name: "Tip" })).getByText("Alert text"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("editor preview checks nested GFM tasks and tasks inside alerts by updating only the source markers", async () => {
+  const source = "- [X] Parent\n  - [ ] **Child**\n  - Ordinary bullet\n\n> [!TIP]\n>\n> 2.\n>    [ ] Quoted\n\n```md\n- [ ] Example\n```";
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<Harness initialValue={source} />);
+  try {
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Preview" }));
+    const parent = screen.getByRole<HTMLInputElement>("checkbox", { name: "Parent" });
+    const child = screen.getByRole<HTMLInputElement>("checkbox", { name: "Child" });
+    assert.equal(parent.checked, true);
+    assert.equal(child.checked, false);
+    assert.ok(screen.getByText("Ordinary bullet").closest("ul")?.classList.contains("list-disc"));
+    assert.equal(child.closest(".line-through"), null);
+    await user.click(child);
+    const tip = screen.getByRole("complementary", { name: "Tip" });
+    await user.click(within(tip).getByRole("checkbox", { name: "Quoted" }));
+    await user.click(parent);
+    const expected = source
+      .replace("[X] Parent", "[ ] Parent")
+      .replace("[ ] **Child**", "[x] **Child**")
+      .replace("[ ] Quoted", "[x] Quoted");
+    assert.equal(screen.getByTestId("value").textContent, expected);
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Write" }));
+    assert.equal((screen.getByLabelText("Notes") as HTMLTextAreaElement).value, expected);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the editor inserts emoji at the caret and previews shortcodes outside code", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  const { container } = render(<Harness initialValue="Start end" />);
+  try {
+    const area = screen.getByLabelText("Notes") as HTMLTextAreaElement;
+    area.focus();
+    area.setSelectionRange(6, 6);
+    await user.click(screen.getByRole("button", { name: "Insert emoji" }));
+    await user.type(screen.getByRole("textbox", { name: "Search emoji" }), ":rocket:");
+    await user.click(screen.getByRole("button", { name: "rocket" }));
+    assert.equal(area.value, "Start 🚀end");
+    assert.equal(area.selectionStart, 8);
+    assert.equal(dom.window.document.activeElement, area);
+
+    fireEvent.change(area, { target: { value: "Start 🚀 **:sparkles:** `:smile:` :unknown_emoji:" } });
+    await user.click(within(screen.getByRole("group", { name: "Notes view" })).getByRole("button", { name: "Preview" }));
+    assert.equal(container.querySelector("strong")?.textContent, "✨");
+    assert.equal(container.querySelector("code")?.textContent, ":smile:");
+    assert.match(container.querySelector('[data-slot="markdown"]')?.textContent ?? "", /🚀.*:unknown_emoji:/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("typing an emoji shortcode offers keyboard and mouse completions", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<Harness initialValue="" />);
+  try {
+    const area = screen.getByLabelText("Notes") as HTMLTextAreaElement;
+    await user.type(area, "Launch :rocket");
+    const suggestions = await screen.findByRole("listbox", { name: "Emoji suggestions" });
+    assert.match(within(suggestions).getByRole("option", { selected: true }).textContent ?? "", /:rocket:/);
+    await user.keyboard("{Enter}");
+    assert.equal(area.value, "Launch 🚀");
+    assert.equal(screen.queryByRole("listbox", { name: "Emoji suggestions" }), null);
+
+    await user.type(area, " :sparkle:");
+    const alternatives = await screen.findByRole("listbox", { name: "Emoji suggestions" });
+    await user.click(within(alternatives).getByRole("option", { name: /:sparkles:/ }));
+    assert.equal(area.value, "Launch 🚀 ✨");
+
+    await user.type(area, " :smil");
+    await screen.findByRole("listbox", { name: "Emoji suggestions" });
+    await user.keyboard("{Escape}");
+    assert.equal(screen.queryByRole("listbox", { name: "Emoji suggestions" }), null);
+    assert.equal(area.value, "Launch 🚀 ✨ :smil");
+  } finally {
+    cleanup();
+  }
+});
 
 test("the editor applies Ctrl+B to the selection, converts pasted HTML and completes [[ task links", async () => {
   const user = userEvent.setup({ document: dom.window.document });

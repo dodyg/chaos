@@ -55,6 +55,47 @@ test("ordinary tasks show no GitHub mark and only query local task metadata", as
   }
 });
 
+test("the task view opens the linked GitHub issue and copies its URL", async () => {
+  const issueUrl = "https://github.com/example/project/issues/42";
+  const opened: string[] = [];
+  const copied: string[] = [];
+  const api: typeof gitHubRpc = {
+    ...gitHubRpc,
+    taskSync: async ({ taskId }) => (taskId === "linked" ? { ...ordinary, connected: true, state: "Linked", issueUrl } : ordinary),
+  };
+  const openApi = {
+    openExternal: async ({ url }: { url: string }) => {
+      opened.push(url);
+      return { ok: true, error: null };
+    },
+  };
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    value: {
+      writeText: async (text: string) => {
+        copied.push(text);
+      },
+    },
+    configurable: true,
+  });
+  const view = render(<GitHubTaskNotice taskId="linked" version="1" revision={0} api={api} openApi={openApi} linkOnly />);
+  try {
+    const link = await screen.findByRole("link", { name: "Open issue on GitHub" });
+    assert.equal(link.getAttribute("href"), issueUrl);
+    fireEvent.click(link);
+    fireEvent.click(screen.getByRole("button", { name: "Copy GitHub issue URL" }));
+    await screen.findByText("GitHub issue URL copied.");
+    assert.deepEqual(opened, [issueUrl]);
+    assert.deepEqual(copied, [issueUrl]);
+    assert.equal(screen.queryByRole("status", { name: "GitHub sync status" }), null);
+
+    view.rerender(<GitHubTaskNotice taskId="ordinary" version="1" revision={0} api={api} openApi={openApi} linkOnly />);
+    await waitFor(() => assert.equal(screen.queryByRole("link", { name: "Open issue on GitHub" }), null));
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(dom.window.navigator, "clipboard");
+  }
+});
+
 test("pending changes say not sent and reload after a saved version changes", async () => {
   let response: GitHubTaskSyncResponse = { ...ordinary, connected: true, pending: true, state: "Out of scope" };
   const api = { ...gitHubRpc, taskSync: async () => response };
