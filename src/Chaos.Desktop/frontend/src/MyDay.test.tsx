@@ -725,6 +725,7 @@ test("the Daily page icon hides and restores the preview while Copy still includ
     await user.click(screen.getByRole("button", { name: "Previous day" }));
     await screen.findByRole("heading", { name: "Yesterday" });
     assert.equal(screen.queryByRole("region", { name: "Daily page" }), null);
+    assert.equal(screen.queryByRole("button", { name: "Daily page preview" }), null);
     await user.click(screen.getByRole("button", { name: "Open daily page" }));
     assert.deepEqual(opened, [today, addDays(today, -1)]);
     const copy = screen.getByRole<HTMLButtonElement>("button", { name: /^Cop(y|ied)$/ });

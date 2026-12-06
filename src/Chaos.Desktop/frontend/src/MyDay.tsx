@@ -400,6 +400,7 @@ export function MyDay({
   const editable = day >= today;
   const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
   const dailyBody = currentDailyPage?.body ?? "";
+  const hasDailyPage = dailyBody.trim().length > 0;
   const diaryUpdates =
     showDiary && diary?.date === day && diary.zone === zone
       ? diary.entries.filter((entry) => !focus || (asCategory(entry.category) ?? "Personal") === focus)
@@ -635,7 +636,7 @@ export function MyDay({
               </Button>
             </nav>
             <div role="group" aria-label="Day actions" className="flex flex-wrap items-center gap-1">
-              {onOpenDailyPage && !dailyBody.trim() && (
+              {onOpenDailyPage && !hasDailyPage && (
                 <Button type="button" variant="ghost" size="sm" onClick={() => onOpenDailyPage(day)}>
                   <NotebookPen aria-hidden="true" />
                   Open daily page
@@ -695,7 +696,7 @@ export function MyDay({
                   <BookOpen aria-hidden="true" />
                 </Button>
               </IconTooltip>
-              {pageApi && (
+              {hasDailyPage && (
                 <IconTooltip label={showDailyPage ? "Hide daily page" : "Show daily page"}>
                   <Button
                     type="button"
@@ -824,12 +825,8 @@ export function MyDay({
           remainingMinutes={summary.remainingMinutes}
         />
       )}
-      {currentDailyPage?.error && (
-        <p id="day-daily-page" hidden={!showDailyPage} className="text-sm text-muted-foreground">
-          Daily page unavailable. {currentDailyPage.error}
-        </p>
-      )}
-      {dailyBody.trim() && (
+      {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
+      {hasDailyPage && (
         <DailyPagePreview
           key={day}
           body={dailyBody}
