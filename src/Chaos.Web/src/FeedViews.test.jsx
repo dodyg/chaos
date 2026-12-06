@@ -47,3 +47,40 @@ test("the feed river merges articles by date and keeps working if a publisher fa
     await act(async () => root.unmount());
   }
 });
+
+test("Manage feeds shows each publisher's failure and clears recovered feeds after a check", async () => {
+  const feeds = [
+    { id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", title: "First", url: "https://first.example/rss" },
+    { id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Second", url: "https://second.example/rss" },
+    { id: "cccccccc-cccc-cccc-cccc-cccccccccccc", title: "Third", url: "https://third.example/rss" },
+  ];
+  let recovered = false;
+  const calls = [];
+  const loadArticles = async (_session, id) => {
+    calls.push(id);
+    if (id === feeds[0].id && !recovered) throw new Error("The feed returned HTTP 403.");
+    if (id === feeds[2].id) throw new Error("That address did not return valid feed XML.");
+    return { articles: [] };
+  };
+  const props = { feeds, session: { deviceId: "phone" }, loadArticles };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const errorFor = (feed) => container.querySelector(`a[href="#feeds/${feed.id}"] .feed-load-error`)?.textContent;
+
+  try {
+    await act(async () => root.render(<FeedViews {...props} />));
+    await act(async () => root.render(<FeedViews {...props} manage />));
+    assert.equal(calls.length, 3);
+    assert.match(errorFor(feeds[0]), /Could not load feed\. The feed returned HTTP 403\./);
+    assert.equal(errorFor(feeds[1]), undefined);
+    assert.match(errorFor(feeds[2]), /Could not load feed\. That address did not return valid feed XML\./);
+
+    recovered = true;
+    await act(async () => container.querySelector(".screen-heading button").click());
+    assert.equal(calls.length, 6);
+    assert.equal(errorFor(feeds[0]), undefined);
+    assert.match(errorFor(feeds[2]), /did not return valid feed XML/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

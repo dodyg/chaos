@@ -22,7 +22,7 @@ import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { CalendarAgenda, calendarHref } from "./CalendarAgenda.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
-import { FeedManagement, FeedViews } from "./FeedViews.jsx";
+import { FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -462,10 +462,16 @@ function Screen({ route, view, canWrite, act, save, edit }) {
   if (route.kind === "week") return <WeekAgenda week={data} />;
   if (route.kind === "calendar") return <CalendarAgenda agenda={data} spaces={spaces} selectedSpace={route.selectedSpace} />;
   if (route.kind === "feeds")
-    return route.manage ? (
-      <FeedManagement key={view.session.deviceId} feeds={data} canWrite={canWrite} save={save} />
-    ) : (
-      <FeedViews feeds={data} id={route.id} session={view.session} loadArticles={readFeedArticles} />
+    return (
+      <FeedViews
+        feeds={data}
+        id={route.id}
+        manage={route.manage}
+        session={view.session}
+        loadArticles={readFeedArticles}
+        canWrite={canWrite}
+        save={save}
+      />
     );
   if (route.kind === "standard-views") return <StandardViewPicker />;
   if (route.kind === "lists")

@@ -211,6 +211,12 @@ h2 {
   flex: 1;
   min-width: 0;
 }
+.row-title .feed-load-error {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  color: var(--destructive);
+}
 .feed-show-more {
   margin-top: 16px;
 }
