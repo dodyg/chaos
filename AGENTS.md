@@ -26,9 +26,11 @@ should be saturating the machine at the same time.
 
 ## Verification workflow
 
-During development, build affected projects and run focused tests, including real PostgreSQL tests for relevant
-server changes. Before handing off a coherent change or completing a package, run the full gate described in
-`PLAN3.md` section 0; rerun affected checks after later changes. Report skipped checks and actual test counts.
+By default, build affected projects and run focused tests, including real PostgreSQL tests for relevant
+server changes. Rerun affected checks after later changes. Report skipped checks and actual test counts.
+
+Run the full gate only when the user explicitly asks for it. This rule takes precedence over the handoff
+and package completion instructions in `PLAN3.md` section 0. When requested, use that section for the gate steps.
 `eng/verify.ps1` reports step and project timings and stops on test failures without rerunning the suite.
 
 ## Server test PostgreSQL speed
