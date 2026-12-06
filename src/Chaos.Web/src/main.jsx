@@ -134,6 +134,12 @@ function App() {
   const canWrite = view.mode === "ready" && view.connected;
   const hasWritableList = view.lists.some((list) => !list.isArchived && canChangeIn(view.spaces, list.spaceId));
 
+  useEffect(() => {
+    if (!feedback) return;
+    const timeout = window.setTimeout(() => setFeedback((current) => (current === feedback ? null : current)), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
+
   async function save(path, body, message) {
     if (!canWrite || inFlight.current) return false;
     inFlight.current = true;
