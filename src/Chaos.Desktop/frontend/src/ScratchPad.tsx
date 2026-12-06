@@ -1312,13 +1312,13 @@ export function ScratchPad({
       )}
 
       <ol className="grid gap-2" aria-label={archived ? "Archived notes" : "Pad notes"}>
-        {ordered.filter((item) => item.id !== newNote?.itemId).map((item, index) => noteCard(item, index, { key: item.id, isNew: false }))}
         {newNote &&
           !archived &&
-          noteCard(items.find((item) => item.id === newNote.itemId) ?? newPlaceholder(draftText), ordered.length, {
+          noteCard(items.find((item) => item.id === newNote.itemId) ?? newPlaceholder(draftText), 0, {
             key: `new-${newNote.key}`,
             isNew: true,
           })}
+        {ordered.filter((item) => item.id !== newNote?.itemId).map((item, index) => noteCard(item, index, { key: item.id, isNew: false }))}
       </ol>
 
       <DeletedItems
