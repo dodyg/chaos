@@ -1073,9 +1073,8 @@ export function App({
       }
     })();
   }
-  /** Switches a task between Work and Personal, keeping every other field as saved. */
-  function setTaskCategory(task: TaskResponse, category: Category) {
-    if (task.category === category) return;
+  function setTaskCategoryOrPriority(task: TaskResponse, field: "category" | "priority", value: string) {
+    if (task[field] === value) return;
     void run(
       () =>
         taskRpc.edit({
@@ -1092,11 +1091,18 @@ export function App({
           dueZoneId: task.dueZoneId || null,
           priority: task.priority,
           estimateMinutes: task.estimateMinutes,
-          category,
+          category: task.category,
+          [field]: value,
         }),
       (saved) =>
-        setEditing((current) => (current?.id === saved.id ? { ...current, category: saved.category, version: saved.version } : current)),
+        setEditing((current) => (current?.id === saved.id ? { ...current, [field]: saved[field], version: saved.version } : current)),
     );
+  }
+  function setTaskCategory(task: TaskResponse, category: Category) {
+    setTaskCategoryOrPriority(task, "category", category);
+  }
+  function setTaskPriority(task: TaskResponse, priority: string) {
+    setTaskCategoryOrPriority(task, "priority", priority);
   }
   function setTaskStatus(task: TaskResponse, status: string) {
     void run(
@@ -2572,6 +2578,7 @@ export function App({
                   onBackgroundChange={dayBackground.save}
                   focus={focus}
                   onSetCategory={setTaskCategory}
+                  onSetPriority={setTaskPriority}
                   onOpenDailyPage={(date) => openPages({ kind: "daily", date })}
                 />
               ) : view === "summaries" ? (
@@ -2709,6 +2716,7 @@ export function App({
                   onAddToMyDay={dayClock ? addToMyDay : undefined}
                   onSetStatus={setTaskStatus}
                   onSetCategory={setTaskCategory}
+                  onSetPriority={setTaskPriority}
                   containers={containers.filter((c) => !c.archived)}
                 />
               ) : view === "templates" ? (
@@ -2757,6 +2765,7 @@ export function App({
                     onDelete={(task) => void requestTaskDeletion(task)}
                     onSetStatus={setTaskStatus}
                     onSetCategory={setTaskCategory}
+                    onSetPriority={setTaskPriority}
                     revision={revision}
                     subtaskRevision={subtaskRevision}
                     focus={focus}

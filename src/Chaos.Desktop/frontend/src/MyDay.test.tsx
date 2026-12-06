@@ -360,11 +360,12 @@ test("chosen tasks can be reordered with a drag handle or keyboard and removed f
   cleanup();
 });
 
-test("chosen tasks offer completion and status and category submenus while earlier days remain read-only", async () => {
+test("chosen tasks offer completion and task submenus while earlier days remain read-only", async () => {
   const item = task("a", "Plan the meeting");
   const { api, query } = fakes("2026-11-10", { "2026-11-10": [item], "2026-11-09": [item] });
   const changes: string[] = [];
   const categories: string[] = [];
+  const priorities: string[] = [];
   const user = userEvent.setup({ document: dom.window.document });
   render(
     <MyDay
@@ -378,6 +379,7 @@ test("chosen tasks offer completion and status and category submenus while earli
       onChanged={() => {}}
       onSetStatus={(_, status) => changes.push(status)}
       onSetCategory={(_, category) => categories.push(category)}
+      onSetPriority={(_, priority) => priorities.push(priority)}
     />,
     { container: dom.window.document.body },
   );
@@ -396,10 +398,17 @@ test("chosen tasks offer completion and status and category submenus while earli
   fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Category" }), { key: "ArrowRight" });
   fireEvent.click(within(await screen.findByRole("menu", { name: "Category" })).getByRole("menuitem", { name: "Work" }));
   assert.deepEqual(categories, ["Work"]);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
+  fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Set Priority" }), { key: "ArrowRight" });
+  fireEvent.click(within(await screen.findByRole("menu", { name: "Set Priority" })).getByRole("menuitem", { name: "Urgent" }));
+  assert.deepEqual(priorities, ["Urgent"]);
   await user.click(screen.getByRole("button", { name: "Previous day" }));
   await screen.findByRole("heading", { name: "Yesterday" });
   await screen.findByRole("button", { name: "Plan the meeting" });
   assert.equal(screen.queryByRole("checkbox", { name: "Mark Plan the meeting as done" }), null);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
+  const pastMenu = await screen.findByRole("menu", { name: "Actions for Plan the meeting" });
+  assert.equal(within(pastMenu).queryByRole("menuitem", { name: "Set Priority" }), null);
   cleanup();
 });
 

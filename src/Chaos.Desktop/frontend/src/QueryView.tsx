@@ -113,6 +113,7 @@ export function QueryView({
   onAddToMyDay,
   onSetStatus,
   onSetCategory,
+  onSetPriority,
   containers,
   calendarApi,
 }: {
@@ -138,6 +139,7 @@ export function QueryView({
   onAddToMyDay?: (task: TaskResponse) => void;
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
+  onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** The calendar layout of a view filters by list and reads through the calendar service. */
   containers?: ContainerResponse[];
   calendarApi?: typeof calendarRpc;
@@ -444,6 +446,7 @@ export function QueryView({
                     onAddToMyDay={onAddToMyDay}
                     onSetStatus={onSetStatus}
                     onSetCategory={onSetCategory}
+                    onSetPriority={onSetPriority}
                     onDiaryAdded={onChanged}
                   >
                     <div

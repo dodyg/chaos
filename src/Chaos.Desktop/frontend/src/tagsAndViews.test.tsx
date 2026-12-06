@@ -141,6 +141,7 @@ test("a task context menu changes its status without offering Done", async () =>
   render(<App initialView="tasks" templates={<></>} api={appApi} />, { container: dom.window.document.body });
   fireEvent.contextMenu(await screen.findByRole("button", { name: item.title }));
   const menu = await screen.findByRole("menu", { name: `Actions for ${item.title}` });
+  assert.ok(within(menu).getByRole("menuitem", { name: "Set Priority" }));
   assert.equal(within(menu).queryByRole("menuitem", { name: "In Progress" }), null);
   fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Set status" }), { key: "ArrowRight" });
   const statusMenu = await screen.findByRole("menu", { name: "Set status" });
@@ -350,6 +351,7 @@ test("a built-in view offers the shared task actions menu", async () => {
   const today = new Date().toISOString().slice(0, 10);
   const additions: Parameters<typeof myDayRpc.add>[0][] = [];
   const requests: Parameters<typeof taskRpc.setStatus>[0][] = [];
+  const edits: Parameters<typeof taskRpc.edit>[0][] = [];
   const base = api({
     queryRpc: { run: async () => ({ ok: true, rows: [resultRow(item)], totalCount: 1, nextCursor: null, error: null }) },
   });
@@ -374,6 +376,16 @@ test("a built-in view offers the shared task actions menu", async () => {
         },
         taskRpc: {
           ...base.taskRpc,
+          edit: async (request) => {
+            edits.push(request);
+            return {
+              ok: true,
+              task: { ...item, priority: request.priority },
+              warning: null,
+              error: null,
+              operationId: request.operationId,
+            };
+          },
           setStatus: async (request) => {
             requests.push(request);
             return { ok: true, task: { ...item, status: request.status }, warning: null, error: null, operationId: request.operationId };
@@ -409,6 +421,16 @@ test("a built-in view offers the shared task actions menu", async () => {
     assert.equal(requests[0].taskId, item.id);
     assert.equal(requests[0].expectedVersion, item.version);
     assert.equal(requests[0].status, "InProgress");
+
+    fireEvent.keyDown(within(await openMenu()).getByRole("menuitem", { name: "Set Priority" }), { key: "ArrowRight" });
+    const priorityMenu = await screen.findByRole("menu", { name: "Set Priority" });
+    assert.equal(within(priorityMenu).getByRole("menuitem", { name: item.priority }).getAttribute("aria-disabled"), "true");
+    fireEvent.click(within(priorityMenu).getByRole("menuitem", { name: "High" }));
+    await waitFor(() => assert.equal(edits.length, 1));
+    assert.equal(edits[0].taskId, item.id);
+    assert.equal(edits[0].expectedVersion, item.version);
+    assert.equal(edits[0].priority, "High");
+    assert.equal(edits[0].category, item.category);
 
     fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Add Diary" }));
     assert.ok(await screen.findByRole("dialog", { name: `Add diary entry to “${item.title}”` }));

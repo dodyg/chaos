@@ -262,6 +262,7 @@ export function MyDay({
   onBackgroundChange,
   focus = null,
   onSetCategory,
+  onSetPriority,
   onOpenDailyPage,
 }: {
   clock: DayClockResponse | null;
@@ -280,6 +281,7 @@ export function MyDay({
   /** Work/Personal focus; null shows both, split into Work and Personal lanes. */
   focus?: Focus;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
+  onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** Opens the daily page of the shown day. */
   onOpenDailyPage?: (date: string) => void;
 }) {
@@ -477,6 +479,7 @@ export function MyDay({
             onView={onView}
             onSetStatus={editable ? onSetStatus : undefined}
             onSetCategory={onSetCategory}
+            onSetPriority={editable ? onSetPriority : undefined}
             sections={editable && sectioned ? sections : undefined}
             sectionId={taskSections[row.task.id] ?? null}
             onSetSection={(taskId, sectionId) => void assignSection(taskId, sectionId)}
@@ -866,6 +869,7 @@ export function MyDay({
                 onView={onView}
                 onSetStatus={editable ? onSetStatus : undefined}
                 onSetCategory={onSetCategory}
+                onSetPriority={editable ? onSetPriority : undefined}
               />
             ))}
           </ol>
@@ -895,6 +899,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onSetPriority={onSetPriority}
                 badge={<Badge variant="outline">{reasonText[item.reason] ?? item.reason}</Badge>}
               >
                 <Button
@@ -965,6 +970,7 @@ function DayRow({
   onView,
   onSetStatus,
   onSetCategory,
+  onSetPriority,
   sections,
   sectionId = null,
   onSetSection,
@@ -981,6 +987,7 @@ function DayRow({
   onView?: (task: TaskResponse) => void;
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
+  onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** My Day sections to offer in the context menu; omitted when there are none or the day is read-only. */
   sections?: readonly DaySection[];
   sectionId?: string | null;
@@ -999,6 +1006,7 @@ function DayRow({
         busy={busy}
         onSetStatus={onSetStatus}
         onSetCategory={onSetCategory}
+        onSetPriority={onSetPriority}
         sections={sections}
         sectionId={sectionId}
         onSetSection={onSetSection}

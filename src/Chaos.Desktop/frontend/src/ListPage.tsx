@@ -54,7 +54,7 @@ import { taskDragType } from "./tags";
 import { rowClass } from "./taskRow";
 import { useSpaceRole } from "./Sharing";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
-import { TaskSubmenu } from "./TaskSubmenu";
+import { PrioritySubmenu, TaskSubmenu } from "./TaskSubmenu";
 import { AssigneeChips, useAssigneeChips } from "./assignees";
 import { BulkBar } from "./BulkBar";
 import { CategoryEdge, CategoryMenuItems, asCategory, categoryIcon, categoryTone, type Category, type Focus } from "./category";
@@ -98,6 +98,7 @@ export function ListPage({
   onDelete,
   onSetStatus,
   onSetCategory,
+  onSetPriority,
   revision,
   subtaskRevision,
   focus,
@@ -138,6 +139,7 @@ export function ListPage({
   onDelete: (task: TaskResponse) => void;
   onSetStatus: (task: TaskResponse, status: string) => void;
   onSetCategory: (task: TaskResponse, category: Category) => void;
+  onSetPriority: (task: TaskResponse, priority: string) => void;
   revision: number;
   subtaskRevision: number;
   focus: Focus;
@@ -498,6 +500,7 @@ export function ListPage({
                       </ContextMenu.Item>
                     ))}
                   </TaskSubmenu>
+                  <PrioritySubmenu priority={task.priority} disabled={locked} onSelect={(priority) => onSetPriority(task, priority)} />
                   <TaskSubmenu label="Category" disabled={locked}>
                     <CategoryMenuItems category={task.category} busy={locked} onSelect={(category) => onSetCategory(task, category)} />
                   </TaskSubmenu>

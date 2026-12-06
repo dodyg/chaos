@@ -6,7 +6,7 @@ import { CategoryMenuItems, type Category } from "./category";
 import type { DaySection } from "./daySections";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
 import { useSpaceRole } from "./Sharing";
-import { TaskSubmenu } from "./TaskSubmenu";
+import { PrioritySubmenu, TaskSubmenu } from "./TaskSubmenu";
 
 const itemClass = "cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50";
 
@@ -16,6 +16,7 @@ export function TaskContextMenu({
   onAddToMyDay,
   onSetStatus,
   onSetCategory,
+  onSetPriority,
   sections,
   sectionId = null,
   onSetSection,
@@ -27,6 +28,7 @@ export function TaskContextMenu({
   onAddToMyDay?: (task: TaskResponse) => void;
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
+  onSetPriority?: (task: TaskResponse, priority: string) => void;
   sections?: readonly DaySection[];
   sectionId?: string | null;
   onSetSection?: (taskId: string, sectionId: string | null) => void;
@@ -53,7 +55,11 @@ export function TaskContextMenu({
                 Add to My Day
               </ContextMenu.Item>
             )}
-            <QuickDiaryMenuItem busy={busy} separator={!!(onSetStatus || onSetCategory || canMove)} onSelect={() => setDiaryOpen(true)} />
+            <QuickDiaryMenuItem
+              busy={busy}
+              separator={!!(onSetStatus || onSetCategory || onSetPriority || canMove)}
+              onSelect={() => setDiaryOpen(true)}
+            />
             {onSetStatus && (
               <TaskSubmenu label="Set status" disabled={locked}>
                 {(finished ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
@@ -67,6 +73,9 @@ export function TaskContextMenu({
                   </ContextMenu.Item>
                 ))}
               </TaskSubmenu>
+            )}
+            {onSetPriority && (
+              <PrioritySubmenu priority={task.priority} disabled={locked} onSelect={(priority) => onSetPriority(task, priority)} />
             )}
             {onSetCategory && (
               <TaskSubmenu label="Category" disabled={locked}>

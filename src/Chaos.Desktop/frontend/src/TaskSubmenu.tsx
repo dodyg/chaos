@@ -1,6 +1,7 @@
 import React from "react";
 import { ChevronRight } from "lucide-react";
 import { ContextMenu } from "radix-ui";
+import { label, priorities } from "@/components/common";
 
 export function TaskSubmenu({ label, disabled, children }: { label: string; disabled: boolean; children: React.ReactNode }) {
   return (
@@ -18,5 +19,30 @@ export function TaskSubmenu({ label, disabled, children }: { label: string; disa
         </ContextMenu.SubContent>
       </ContextMenu.Portal>
     </ContextMenu.Sub>
+  );
+}
+
+export function PrioritySubmenu({
+  priority,
+  disabled,
+  onSelect,
+}: {
+  priority: string;
+  disabled: boolean;
+  onSelect: (priority: string) => void;
+}) {
+  return (
+    <TaskSubmenu label="Set Priority" disabled={disabled}>
+      {priorities.map((value) => (
+        <ContextMenu.Item
+          key={value}
+          disabled={disabled || value === priority}
+          className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+          onSelect={() => onSelect(value)}
+        >
+          {label(value)}
+        </ContextMenu.Item>
+      ))}
+    </TaskSubmenu>
   );
 }
