@@ -317,7 +317,7 @@ test("search runs the typed words and pages with the server cursor", async () =>
   cleanup();
 });
 
-test("a temporary status filter is sent with the view and can be cleared", async () => {
+test("view filters start collapsed and stay applied until cleared", async () => {
   const requests: TaskQueryRequest[] = [];
   const user = userEvent.setup({ document: dom.window.document });
   render(
@@ -337,12 +337,29 @@ test("a temporary status filter is sent with the view and can be cleared", async
   );
 
   await user.click(await screen.findByRole("button", { name: /Assigned to me/ }));
+  const toggle = await screen.findByRole("button", { name: "Filters" });
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("form", { name: "Filters" }), null);
+
+  await user.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
   const filters = await screen.findByRole("form", { name: "Filters" });
   await user.selectOptions(within(filters).getByRole("combobox", { name: "Status" }), "InProgress");
   await waitFor(() => assert.deepEqual(requests.at(-1)!.statuses, ["InProgress"]));
   assert.equal(requests.at(-1)!.view, "AssignedToMe");
-  await user.click(within(filters).getByRole("button", { name: "Clear filters" }));
+  await user.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("form", { name: "Filters" }), null);
+  assert.deepEqual(requests.at(-1)!.statuses, ["InProgress"]);
+  assert.match(toggle.textContent ?? "", /Filters\s*1/);
+
+  await user.click(toggle);
+  const reopened = screen.getByRole("form", { name: "Filters" });
+  assert.equal((within(reopened).getByRole("combobox", { name: "Status" }) as HTMLSelectElement).value, "InProgress");
+  await user.click(within(reopened).getByRole("button", { name: "Clear filters" }));
   await waitFor(() => assert.deepEqual(requests.at(-1)!.statuses, []));
+  await user.click(screen.getByRole("button", { name: /Overdue/ }));
+  assert.equal(screen.queryByRole("form", { name: "Filters" }), null);
   cleanup();
 });
 
