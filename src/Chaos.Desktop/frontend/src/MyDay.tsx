@@ -11,6 +11,7 @@ import {
   type DayClockResponse,
   type DaySuggestionResponse,
   type DaySummaryResponse,
+  type pageRpc,
   type QueryRowResponse,
   type TaskQueryRequest,
   type TaskResponse,
@@ -46,6 +47,8 @@ import { taskDragType } from "./tags";
 import { FollowUps } from "./Reminders";
 import { MeetingsToday, meetingLink, meetingTime, sortMeetings } from "./meetings";
 import { DayBackgroundSettings, type DayBackground } from "./MyDayBackground";
+import { splitPage } from "./frontMatter";
+import { MarkdownPreview, type MarkdownLinks } from "./markdown";
 import {
   addSection,
   groupBySection,
@@ -199,13 +202,14 @@ export function laneToDayIndex(day: readonly string[], lane: readonly string[], 
     : dayWithout.indexOf(laneWithout[laneWithout.length - 1]) + 1;
 }
 
-/** The day's meetings and tasks as a Markdown list, ready to paste into notes or a message. */
+/** The day's meetings, notes and tasks as Markdown, ready to paste into notes or a message. */
 export function dayMarkdown(
   heading: string,
   meetings: readonly CalendarMeetingDto[],
   open: readonly QueryRowResponse[],
   finished: readonly QueryRowResponse[],
   sections: readonly SectionGroup<QueryRowResponse>[] = [],
+  dailyBody = "",
 ) {
   const text = (value: string) => value.replace(/\s+/g, " ").trim();
   const lines = [`# ${heading}`];
@@ -218,6 +222,7 @@ export function dayMarkdown(
       );
     }
   }
+  if (dailyBody.trim()) lines.push("", "## Daily page", "", dailyBody.trimEnd());
   const item = (row: QueryRowResponse, mark: string) => {
     const task = row.task;
     const details = [
@@ -253,6 +258,8 @@ export function MyDay({
   busy,
   api = myDayRpc,
   queryApi = queryRpc,
+  pageApi,
+  links,
   waitingApi,
   onOpen,
   onView,
@@ -271,6 +278,8 @@ export function MyDay({
   busy: boolean;
   api?: typeof myDayRpc;
   queryApi?: typeof queryRpc;
+  pageApi?: Pick<typeof pageRpc, "getDaily">;
+  links?: MarkdownLinks;
   waitingApi?: typeof waitingRpc;
   onOpen: (task: TaskResponse) => void;
   onView?: (task: TaskResponse) => void;
@@ -287,6 +296,7 @@ export function MyDay({
 }) {
   const today = clock?.today ?? null;
   const [day, setDay] = React.useState<string | null>(today);
+  const [dailyPage, setDailyPage] = React.useState<{ date: string; body: string; error?: string } | null>(null);
   const [summary, setSummary] = React.useState<DaySummaryResponse | null>(null);
   const [open, setOpen] = React.useState<QueryRowResponse[]>([]);
   const [finished, setFinished] = React.useState<QueryRowResponse[]>([]);
@@ -311,6 +321,24 @@ export function MyDay({
     setDay((current) => (current === null || current === shownToday.current ? today : current));
     shownToday.current = today;
   }, [today]);
+
+  React.useEffect(() => {
+    if (!day || !pageApi) return;
+    const request = new AbortController();
+    async function load(date: string, pages: Pick<typeof pageRpc, "getDaily">) {
+      try {
+        const result = await pages.getDaily({ date }, { signal: request.signal });
+        if (!result.ok) throw new Error(result.error?.message ?? "Could not load the daily page.");
+        const body = result.page && !result.page.deleted ? splitPage(result.page.markdown).body : "";
+        if (!request.signal.aborted) setDailyPage({ date, body });
+      } catch (e) {
+        if (!request.signal.aborted)
+          setDailyPage({ date, body: "", error: e instanceof Error ? e.message : "Could not load the daily page." });
+      }
+    }
+    void load(day, pageApi);
+    return () => request.abort();
+  }, [day, pageApi, revision]);
 
   React.useEffect(() => {
     if (day === null || today === null) return;
@@ -363,6 +391,8 @@ export function MyDay({
       </p>
     );
   const editable = day >= today;
+  const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
+  const dailyBody = currentDailyPage?.body ?? "";
   const tomorrow = addDays(day, 1);
   const canCarry = tomorrow >= today && open.length > 0;
   const disabled = busy || working;
@@ -415,7 +445,9 @@ export function MyDay({
   }
   async function copyDay() {
     try {
-      await navigator.clipboard.writeText(dayMarkdown(`My Day: ${longDate(day!)}`, summary?.meetings ?? [], open, finished, sectionGroups));
+      await navigator.clipboard.writeText(
+        dayMarkdown(`My Day: ${longDate(day!)}`, summary?.meetings ?? [], open, finished, sectionGroups, dailyBody),
+      );
       setCopied(true);
       setError(null);
       setTimeout(() => setCopied(false), 2500);
@@ -580,7 +612,8 @@ export function MyDay({
               variant="ghost"
               size="sm"
               className="mr-1"
-              title="Copy this day's meetings and tasks as Markdown"
+              title="Copy this day's meetings, notes and tasks as Markdown"
+              disabled={summary?.date !== day || (!!pageApi && !currentDailyPage)}
               onClick={() => void copyDay()}
             >
               {copied ? <Check /> : <Copy />}
@@ -691,6 +724,13 @@ export function MyDay({
           doNotFit={summary.meetingsDontFit}
           remainingMinutes={summary.remainingMinutes}
         />
+      )}
+      {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
+      {dailyBody.trim() && (
+        <section aria-label="Daily page" className="grid gap-2 rounded-lg border bg-card p-3">
+          <h2 className="font-semibold">Daily page</h2>
+          <MarkdownPreview source={dailyBody} links={links} />
+        </section>
       )}
 
       {newSection !== null && (

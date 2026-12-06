@@ -7,6 +7,7 @@ import {
   queryRpc,
   type DayClockResponse,
   type DaySummaryResponse,
+  type PageResponse,
   type QueryRowResponse,
   type TaskQueryRequest,
   type TaskResponse,
@@ -513,9 +514,29 @@ test("dayMarkdown lists meetings and tasks as Markdown", () => {
   assert.equal(dayMarkdown("D", [], [], []), "# D\n\nNothing chosen.\n");
 });
 
-test("the Copy button puts the day's Markdown on the clipboard", async () => {
+test("My Day renders and copies the selected date's daily page body with its tasks", async () => {
   const written: string[] = [];
-  const { api, query } = fakes("2026-11-10", { "2026-11-10": [task("a", "Plan the meeting")] });
+  const today = "2026-11-10";
+  const { api, query } = fakes(today, { [today]: [task("a", "Plan the meeting")] });
+  const frontMatter = "---\nbackground: clouds\n---\n";
+  const body = "A **decision** was made.\n\n- Send the summary.";
+  const page: PageResponse = {
+    id: "daily",
+    spaceId: "space",
+    parentPageId: null,
+    title: today,
+    markdown: frontMatter + body,
+    dailyDate: today,
+    version: "1",
+    draftVersion: "0",
+    createdAtUtc: today + "T09:00:00Z",
+    updatedAtUtc: today + "T09:00:00Z",
+    deleted: false,
+    icon: null,
+    tagIds: [],
+    tasks: [],
+    backlinks: [],
+  };
   const user = userEvent.setup({ document: dom.window.document });
   Object.defineProperty(dom.window.navigator, "clipboard", {
     value: {
@@ -527,22 +548,49 @@ test("the Copy button puts the day's Markdown on the clipboard", async () => {
   });
   render(
     <MyDay
-      clock={clock("2026-11-10")}
+      clock={clock(today)}
       revision={0}
       selectedTaskId={null}
       busy={false}
       api={api}
       queryApi={query}
+      pageApi={{
+        getDaily: async ({ date }) => ({
+          ok: true,
+          page: date === today ? page : { ...page, dailyDate: date, markdown: frontMatter },
+          error: null,
+        }),
+      }}
       onOpen={() => {}}
       onChanged={() => {}}
     />,
     { container: dom.window.document.body },
   );
-  await screen.findByText("Plan the meeting");
-  await user.click(screen.getByRole("button", { name: /Copy/ }));
-  await screen.findByRole("button", { name: /Copied/ });
-  assert.match(written[0], /^# My Day: .*2026\n\n## Tasks\n\n- \[ \] Plan the meeting \(Inbox\)\n$/);
-  cleanup();
+  try {
+    await screen.findByText("Plan the meeting");
+    const notes = within(await screen.findByRole("region", { name: "Daily page" }));
+    assert.equal(notes.getByText("decision").tagName, "STRONG");
+    assert.equal(notes.getByRole("listitem").textContent, "Send the summary.");
+    assert.equal(notes.queryByText(/background:/), null);
+
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await screen.findByRole("button", { name: "Copied" });
+    assert.match(
+      written[0],
+      /^# My Day: .*2026\n\n## Daily page\n\nA \*\*decision\*\* was made\.\n\n- Send the summary\.\n\n## Tasks\n\n- \[ \] Plan the meeting \(Inbox\)\n$/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    await screen.findByRole("heading", { name: "Yesterday" });
+    assert.equal(screen.queryByRole("region", { name: "Daily page" }), null);
+    const copy = screen.getByRole<HTMLButtonElement>("button", { name: /^Cop(y|ied)$/ });
+    await waitFor(() => assert.equal(copy.disabled, false));
+    await user.click(copy);
+    await waitFor(() => assert.equal(written.length, 2));
+    assert.match(written[1], /^# My Day: .*2026\n\nNothing chosen\.\n$/);
+  } finally {
+    cleanup();
+  }
 });
 
 test("tasks can be organized under sections that are saved with the day", async () => {

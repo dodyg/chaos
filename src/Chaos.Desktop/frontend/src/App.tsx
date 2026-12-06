@@ -2563,6 +2563,8 @@ export function App({
                   busy={busy}
                   api={myDayApi}
                   queryApi={queryApi}
+                  pageApi={pageApi}
+                  links={links}
                   waitingApi={waitingApi}
                   onOpen={(task) => {
                     setViewingTask(false);
