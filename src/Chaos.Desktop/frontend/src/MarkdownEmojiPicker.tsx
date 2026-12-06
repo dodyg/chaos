@@ -4,6 +4,7 @@ import { Smile } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { searchEmoji } from "./markdownEmoji";
 
 const commonNames = new Set([
   "smile",
@@ -19,21 +20,16 @@ const commonNames = new Set([
   "fire",
   "sparkles",
 ]);
-const suggestions = gemoji.filter(({ names }) => names.some((name) => commonNames.has(name)));
+const suggestions = gemoji
+  .filter(({ names }) => names.some((name) => commonNames.has(name)))
+  .map(({ emoji, names, description }) => ({ emoji, name: names[0], description }));
 
 export function MarkdownEmojiPicker({ disabled, onPick }: { disabled?: boolean; onPick: (emoji: string) => void }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const picked = React.useRef(false);
   const search = query.trim().replace(/^:|:$/g, "").toLowerCase();
-  const emoji = search
-    ? gemoji
-        .filter(
-          ({ names, tags, description }) =>
-            names.some((name) => name.includes(search)) || tags.some((tag) => tag.includes(search)) || description.includes(search),
-        )
-        .slice(0, 48)
-    : suggestions;
+  const emoji = search ? searchEmoji(search, 48) : suggestions;
 
   return (
     <Popover.Root
@@ -70,7 +66,7 @@ export function MarkdownEmojiPicker({ disabled, onPick }: { disabled?: boolean; 
           <Input aria-label="Search emoji" placeholder="Search emoji" value={query} onChange={(event) => setQuery(event.target.value)} />
           {emoji.length > 0 ? (
             <div className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto">
-              {emoji.map(({ emoji, description, names }) => (
+              {emoji.map(({ emoji, description, name }) => (
                 <Button
                   key={emoji}
                   type="button"
@@ -78,7 +74,7 @@ export function MarkdownEmojiPicker({ disabled, onPick }: { disabled?: boolean; 
                   size="icon-sm"
                   className="text-base"
                   aria-label={description}
-                  title={`:${names[0]}:`}
+                  title={`:${name}:`}
                   onClick={() => {
                     picked.current = true;
                     setOpen(false);

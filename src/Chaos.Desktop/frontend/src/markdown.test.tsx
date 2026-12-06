@@ -371,6 +371,33 @@ test("the editor inserts emoji at the caret and previews shortcodes outside code
   }
 });
 
+test("typing an emoji shortcode offers keyboard and mouse completions", async () => {
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<Harness initialValue="" />);
+  try {
+    const area = screen.getByLabelText("Notes") as HTMLTextAreaElement;
+    await user.type(area, "Launch :rocket");
+    const suggestions = await screen.findByRole("listbox", { name: "Emoji suggestions" });
+    assert.match(within(suggestions).getByRole("option", { selected: true }).textContent ?? "", /:rocket:/);
+    await user.keyboard("{Enter}");
+    assert.equal(area.value, "Launch 🚀");
+    assert.equal(screen.queryByRole("listbox", { name: "Emoji suggestions" }), null);
+
+    await user.type(area, " :sparkle:");
+    const alternatives = await screen.findByRole("listbox", { name: "Emoji suggestions" });
+    await user.click(within(alternatives).getByRole("option", { name: /:sparkles:/ }));
+    assert.equal(area.value, "Launch 🚀 ✨");
+
+    await user.type(area, " :smil");
+    await screen.findByRole("listbox", { name: "Emoji suggestions" });
+    await user.keyboard("{Escape}");
+    assert.equal(screen.queryByRole("listbox", { name: "Emoji suggestions" }), null);
+    assert.equal(area.value, "Launch 🚀 ✨ :smil");
+  } finally {
+    cleanup();
+  }
+});
+
 test("the editor applies Ctrl+B to the selection, converts pasted HTML and completes [[ task links", async () => {
   const user = userEvent.setup({ document: dom.window.document });
   render(<Harness search={async (query) => (query.startsWith("pl") ? [{ id: taskId, title: "Plan the trip" }] : [])} />, {
