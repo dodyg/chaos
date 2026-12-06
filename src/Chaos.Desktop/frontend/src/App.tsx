@@ -1304,8 +1304,9 @@ export function App({
         <Button
           type="button"
           variant="ghost"
-          className={navItem}
+          className={cn(navItem, "aria-[current=page]:text-sidebar-foreground aria-[current=page]:[&_svg]:text-sidebar-foreground")}
           aria-current={view === "myday" ? "page" : undefined}
+          title="My Day · Tasks you chose for the day"
           onClick={() => {
             setEditing(null);
             setShowTagSettings(false);
@@ -1409,10 +1410,11 @@ export function App({
           variant="ghost"
           className={navItem}
           aria-current={view === "query" && query.view === item.view ? "page" : undefined}
+          title={item.hint}
           onClick={() => openQuery({ view: item.view })}
         >
           {viewIcons[item.view]}
-          {item.title}
+          <span className="truncate">{item.view === "Today" ? "Today · Due or planned" : item.title}</span>
           {(viewCounts.get(item.view) ?? 0) > 0 && (
             <span className="ml-auto text-xs text-muted-foreground tabular-nums">{viewCounts.get(item.view)}</span>
           )}

@@ -27,6 +27,7 @@ import {
   Copy,
   ImagePlus,
   ListPlus,
+  Minus,
   NotebookPen,
   Pencil,
   Trash2,
@@ -37,11 +38,11 @@ import {
   FolderKanban,
   Lightbulb,
   Plus,
-  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { Count, EmptyState, InlineError, PageHeader, PriorityBadge, StatusBadge, isFinished, label } from "@/components/common";
 import { createLatestRequest } from "./latestRequest";
 import { useDragReorder } from "./dragReorder";
@@ -561,14 +562,14 @@ export function MyDay({
             }
           >
             {editable && (
-              <div className="flex gap-0.5">
+              <IconTooltip label="Remove from My Day">
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground"
                   disabled={disabled}
-                  aria-label={`Remove ${row.task.title} from this day`}
-                  title="Remove from this day"
+                  aria-label={`Remove ${row.task.title} from My Day`}
                   onClick={() =>
                     void change(
                       () => api.remove({ operationId: operationId(), date: day, taskId: row.task.id }),
@@ -576,9 +577,9 @@ export function MyDay({
                     )
                   }
                 >
-                  <X />
+                  <Minus aria-hidden="true" />
                 </Button>
-              </div>
+              </IconTooltip>
             )}
           </DayRow>
         ))}
@@ -587,7 +588,7 @@ export function MyDay({
   };
 
   return (
-    <>
+    <TooltipProvider delayDuration={350}>
       <PageHeader
         eyebrow={day === today ? "Today" : "My Day"}
         title={title}
@@ -599,102 +600,101 @@ export function MyDay({
               : `A look back at ${longDate(day)}. Earlier days are kept as they were.`
         }
         actions={
-          <nav aria-label="Day" className="flex items-center gap-1">
-            {background && onBackgroundChange && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <nav aria-label="Day navigation" className="inline-flex items-center gap-1 rounded-lg border bg-card/70 p-0.5">
               <Button
                 type="button"
-                variant={showBackground ? "secondary" : "ghost"}
+                variant="ghost"
                 size="icon-sm"
-                className="mr-1 text-muted-foreground"
-                aria-label="My Day background"
-                title="Change the My Day background"
-                aria-expanded={showBackground}
-                aria-controls="day-background-settings"
-                onClick={() => setShowBackground((value) => !value)}
+                aria-label="Previous day"
+                disabled={working}
+                onClick={() => setDay(addDays(day, -1))}
               >
-                <ImagePlus />
+                <ChevronLeft />
               </Button>
-            )}
-            <Button
-              type="button"
-              variant={showDiary ? "secondary" : "ghost"}
-              size="icon-sm"
-              className="mr-1 text-muted-foreground"
-              aria-label="Diary updates"
-              title="Diary updates"
-              aria-expanded={showDiary}
-              aria-controls="day-diary-updates"
-              onClick={() => setShowDiary((value) => !value)}
-            >
-              <BookOpen aria-hidden="true" />
-            </Button>
-            {onOpenDailyPage && (
+              <Button
+                type="button"
+                variant={day === today ? "secondary" : "outline"}
+                size="sm"
+                disabled={working || day === today}
+                onClick={() => setDay(today)}
+              >
+                Today
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Next day"
+                disabled={working}
+                onClick={() => setDay(addDays(day, 1))}
+              >
+                <ChevronRight />
+              </Button>
+            </nav>
+            <div role="group" aria-label="Day actions" className="flex flex-wrap items-center gap-1">
+              {onOpenDailyPage && !dailyBody.trim() && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => onOpenDailyPage(day)}>
+                  <NotebookPen aria-hidden="true" />
+                  Open daily page
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="mr-1"
-                title={day === today ? "Write on today's page" : "Open this day's page"}
-                onClick={() => onOpenDailyPage(day)}
+                title="Add a section to organize the tasks on My Day"
+                disabled={!editable || disabled}
+                onClick={() => setNewSection("")}
               >
-                <NotebookPen />
-                {day === today ? "Today's page" : "Day page"}
+                <ListPlus />
+                Section
               </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="mr-1"
-              title="Add a section to organize the tasks on My Day"
-              disabled={!editable || disabled}
-              onClick={() => setNewSection("")}
-            >
-              <ListPlus />
-              Section
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="mr-1"
-              title="Copy this day's meetings, notes and tasks as Markdown"
-              disabled={summary?.date !== day || (!!pageApi && !currentDailyPage)}
-              onClick={() => void copyDay()}
-            >
-              {copied ? <Check /> : <Copy />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Previous day"
-              disabled={working}
-              onClick={() => setDay(addDays(day, -1))}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              type="button"
-              variant={day === today ? "secondary" : "outline"}
-              size="sm"
-              disabled={working || day === today}
-              onClick={() => setDay(today)}
-            >
-              Today
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Next day"
-              disabled={working}
-              onClick={() => setDay(addDays(day, 1))}
-            >
-              <ChevronRight />
-            </Button>
-          </nav>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                title="Copy this day's meetings, notes and tasks as Markdown"
+                disabled={summary?.date !== day || (!!pageApi && !currentDailyPage)}
+                onClick={() => void copyDay()}
+              >
+                {copied ? <Check /> : <Copy />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <div role="group" aria-label="My Day display" className="flex items-center gap-1 border-l pl-2">
+              {background && onBackgroundChange && (
+                <IconTooltip label="Change My Day background">
+                  <Button
+                    type="button"
+                    variant={showBackground ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="My Day background"
+                    aria-expanded={showBackground}
+                    aria-controls="day-background-settings"
+                    onClick={() => setShowBackground((value) => !value)}
+                  >
+                    <ImagePlus aria-hidden="true" />
+                  </Button>
+                </IconTooltip>
+              )}
+              <IconTooltip label="Diary updates">
+                <Button
+                  type="button"
+                  variant={showDiary ? "secondary" : "ghost"}
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                  aria-label="Diary updates"
+                  aria-expanded={showDiary}
+                  aria-controls="day-diary-updates"
+                  onClick={() => setShowDiary((value) => !value)}
+                >
+                  <BookOpen aria-hidden="true" />
+                </Button>
+              </IconTooltip>
+            </div>
+          </div>
         }
       />
 
@@ -808,10 +808,7 @@ export function MyDay({
       )}
       {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
       {dailyBody.trim() && (
-        <section aria-label="Daily page" className="grid gap-2 rounded-lg border bg-card p-3">
-          <h2 className="font-semibold">Daily page</h2>
-          <MarkdownPreview source={dailyBody} links={links} />
-        </section>
+        <DailyPagePreview key={day} body={dailyBody} links={links} onOpen={onOpenDailyPage ? () => onOpenDailyPage(day) : undefined} />
       )}
 
       {newSection !== null && (
@@ -1060,7 +1057,59 @@ export function MyDay({
           </ol>
         </section>
       )}
-    </>
+    </TooltipProvider>
+  );
+}
+
+function DailyPagePreview({ body, links, onOpen }: { body: string; links?: MarkdownLinks; onOpen?: () => void }) {
+  const preview = React.useRef<HTMLDivElement>(null);
+  const content = React.useRef<HTMLDivElement>(null);
+  const previewId = React.useId();
+  const [expanded, setExpanded] = React.useState(false);
+  const [overflows, setOverflows] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const box = preview.current;
+    const markdown = content.current;
+    if (!box || !markdown || expanded) return;
+    const measure = () => setOverflows(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(markdown);
+    return () => observer.disconnect();
+  }, [body, expanded]);
+
+  return (
+    <section aria-label="Daily page" className="grid gap-2 rounded-lg border bg-card p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Daily page</h2>
+        {onOpen && (
+          <Button type="button" variant="outline" size="xs" onClick={onOpen}>
+            <NotebookPen aria-hidden="true" />
+            Open daily page
+          </Button>
+        )}
+      </div>
+      <div id={previewId} ref={preview} data-slot="daily-page-preview" className={cn(!expanded && "max-h-16 overflow-hidden")}>
+        <div ref={content} inert={!expanded && overflows}>
+          <MarkdownPreview source={body} links={links} compact />
+        </div>
+      </div>
+      {(expanded || overflows) && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="justify-self-start"
+          aria-expanded={expanded}
+          aria-controls={previewId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </section>
   );
 }
 
@@ -1215,18 +1264,19 @@ function DayRow({
             </div>
           </div>
           {onView && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              disabled={busy}
-              aria-label={`View ${task.title}`}
-              title="View"
-              onClick={() => onView(task)}
-            >
-              <Eye />
-            </Button>
+            <IconTooltip label="View task">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                disabled={busy}
+                aria-label={`View ${task.title}`}
+                onClick={() => onView(task)}
+              >
+                <Eye aria-hidden="true" />
+              </Button>
+            </IconTooltip>
           )}
           {children}
         </div>

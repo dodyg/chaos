@@ -363,9 +363,9 @@ test("chosen tasks can be reordered with a drag handle or keyboard and removed f
   await waitFor(() => assert.equal(calls.length, 2));
   assert.deepEqual({ ...(calls[1].request as object), operationId: "" }, { operationId: "", date: "2026-11-10", taskId: "a", index: 1 });
   await waitFor(() =>
-    assert.equal((screen.getByRole("button", { name: "Remove First from this day" }) as HTMLButtonElement).disabled, false),
+    assert.equal((screen.getByRole("button", { name: "Remove First from My Day" }) as HTMLButtonElement).disabled, false),
   );
-  await user.click(screen.getByRole("button", { name: "Remove First from this day" }));
+  await user.click(screen.getByRole("button", { name: "Remove First from My Day" }));
   await waitFor(() =>
     assert.deepEqual(
       calls.map((call) => call.method),
@@ -549,7 +549,13 @@ test("the diary toolbar icon toggles updates for the selected date", async () =>
   const user = userEvent.setup({ document: dom.window.document });
   const view = render(<MyDay {...props} />, { container: dom.window.document.body });
   const diaryButton = screen.getByRole("button", { name: "Diary updates" });
-  assert.equal(screen.getByRole("button", { name: "My Day background" }).nextElementSibling, diaryButton);
+  const display = within(screen.getByRole("group", { name: "My Day display" }));
+  assert.deepEqual(display.getAllByRole("button"), [display.getByRole("button", { name: "My Day background" }), diaryButton]);
+  const dateNavigation = within(screen.getByRole("navigation", { name: "Day navigation" }));
+  assert.equal(dateNavigation.getAllByRole("button").length, 3);
+  const actions = within(screen.getByRole("group", { name: "Day actions" }));
+  assert.ok(actions.getByRole("button", { name: "Section" }));
+  assert.ok(actions.getByRole("button", { name: "Copy" }));
   assert.equal(diaryButton.textContent, "");
   assert.equal(diaryButton.getAttribute("aria-expanded"), "false");
   assert.equal(screen.queryByRole("region", { name: "Diary updates" }), null);
@@ -622,12 +628,21 @@ test("dayMarkdown lists meetings and tasks as Markdown", () => {
   assert.equal(dayMarkdown("D", [], [], []), "# D\n\nNothing chosen.\n");
 });
 
-test("My Day renders and copies the selected date's daily page body with its tasks", async () => {
+test("My Day collapses a long Daily page preview and copies its entire body", async (context) => {
   const written: string[] = [];
+  const opened: string[] = [];
   const today = "2026-11-10";
   const { api, query } = fakes(today, { [today]: [task("a", "Plan the meeting")] });
   const frontMatter = "---\nbackground: clouds\n---\n";
-  const body = "A **decision** was made.\n\n- Send the summary.";
+  const body = "A **decision** was made.\n\n- Send the summary.\n- Review the draft.\n- Book a meeting.\n- Update the plan.";
+  const scrollHeight = Object.getOwnPropertyDescriptor(dom.window.Element.prototype, "scrollHeight")!.get!;
+  const clientHeight = Object.getOwnPropertyDescriptor(dom.window.Element.prototype, "clientHeight")!.get!;
+  context.mock.getter(dom.window.Element.prototype, "scrollHeight", function (this: Element) {
+    return this.matches('[data-slot="daily-page-preview"]') ? 140 : scrollHeight.call(this);
+  });
+  context.mock.getter(dom.window.Element.prototype, "clientHeight", function (this: Element) {
+    return this.matches('[data-slot="daily-page-preview"]') ? 64 : clientHeight.call(this);
+  });
   const page: PageResponse = {
     id: "daily",
     spaceId: "space",
@@ -671,26 +686,36 @@ test("My Day renders and copies the selected date's daily page body with its tas
       }}
       onOpen={() => {}}
       onChanged={() => {}}
+      onOpenDailyPage={(date) => opened.push(date)}
     />,
     { container: dom.window.document.body },
   );
   try {
     await screen.findByText("Plan the meeting");
     const notes = within(await screen.findByRole("region", { name: "Daily page" }));
+    const more = notes.getByRole("button", { name: "Show more" });
+    const preview = document.getElementById(more.getAttribute("aria-controls")!)!;
+    assert.equal(more.getAttribute("aria-expanded"), "false");
+    assert.ok(preview.firstElementChild?.hasAttribute("inert"));
+    await user.click(notes.getByRole("button", { name: "Open daily page" }));
+    assert.deepEqual(opened, [today]);
+    await user.click(more);
+    assert.equal(notes.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded"), "true");
+    assert.equal(preview.firstElementChild?.hasAttribute("inert"), false);
     assert.equal(notes.getByText("decision").tagName, "STRONG");
-    assert.equal(notes.getByRole("listitem").textContent, "Send the summary.");
+    assert.equal(notes.getAllByRole("listitem").at(-1)?.textContent, "Update the plan.");
     assert.equal(notes.queryByText(/background:/), null);
+    await user.click(notes.getByRole("button", { name: "Show less" }));
 
     await user.click(screen.getByRole("button", { name: "Copy" }));
     await screen.findByRole("button", { name: "Copied" });
-    assert.match(
-      written[0],
-      /^# My Day: .*2026\n\n## Daily page\n\nA \*\*decision\*\* was made\.\n\n- Send the summary\.\n\n## Tasks\n\n- \[ \] Plan the meeting \(Inbox\)\n$/,
-    );
+    assert.ok(written[0].includes(`\n## Daily page\n\n${body}\n\n## Tasks\n\n- [ ] Plan the meeting (Inbox)\n`));
 
     await user.click(screen.getByRole("button", { name: "Previous day" }));
     await screen.findByRole("heading", { name: "Yesterday" });
     assert.equal(screen.queryByRole("region", { name: "Daily page" }), null);
+    await user.click(screen.getByRole("button", { name: "Open daily page" }));
+    assert.deepEqual(opened, [today, addDays(today, -1)]);
     const copy = screen.getByRole<HTMLButtonElement>("button", { name: /^Cop(y|ied)$/ });
     await waitFor(() => assert.equal(copy.disabled, false));
     await user.click(copy);
