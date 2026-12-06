@@ -93,6 +93,7 @@ export function ListPage({
   editingId,
   setEditing,
   onOpen,
+  onAddToMyDay,
   onDelete,
   onSetStatus,
   onSetCategory,
@@ -132,6 +133,7 @@ export function ListPage({
   editingId: string | null;
   setEditing: React.Dispatch<React.SetStateAction<TaskResponse | null>>;
   onOpen: (task: TaskResponse, viewing: boolean) => void;
+  onAddToMyDay?: (task: TaskResponse) => void;
   onDelete: (task: TaskResponse) => void;
   onSetStatus: (task: TaskResponse, status: string) => void;
   onSetCategory: (task: TaskResponse, category: Category) => void;
@@ -455,9 +457,18 @@ export function ListPage({
               </ContextMenu.Trigger>
               <ContextMenu.Portal>
                 <ContextMenu.Content
-                  aria-label={`Status for ${task.title}`}
+                  aria-label={`Actions for ${task.title}`}
                   className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
                 >
+                  {!isFinished(task.status) && (
+                    <ContextMenu.Item
+                      disabled={busy || !onAddToMyDay}
+                      className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+                      onSelect={() => onAddToMyDay?.(task)}
+                    >
+                      Add to My Day
+                    </ContextMenu.Item>
+                  )}
                   <QuickDiaryMenuItem busy={locked} onSelect={() => setDiaryTask(task)} />
                   <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Set status</ContextMenu.Label>
                   {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (

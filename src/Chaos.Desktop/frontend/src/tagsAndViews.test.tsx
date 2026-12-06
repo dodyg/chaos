@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import React from "react";
 import {
   containerRpc,
+  myDayRpc,
   queryRpc,
   tagRpc,
   taskRpc,
@@ -139,7 +140,7 @@ test("a task context menu changes its status without offering Done", async () =>
   };
   render(<App initialView="tasks" templates={<></>} api={appApi} />, { container: dom.window.document.body });
   fireEvent.contextMenu(await screen.findByRole("button", { name: item.title }));
-  const menu = await screen.findByRole("menu", { name: `Status for ${item.title}` });
+  const menu = await screen.findByRole("menu", { name: `Actions for ${item.title}` });
   assert.equal(within(menu).queryByRole("menuitem", { name: "Done" }), null);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "In Progress" }));
   await waitFor(() => assert.equal(requests.length, 1));
@@ -147,6 +148,42 @@ test("a task context menu changes its status without offering Done", async () =>
   assert.equal(requests[0].expectedVersion, item.version);
   assert.equal(requests[0].status, "InProgress");
   cleanup();
+});
+
+test("a task context menu adds the clicked task to today's My Day", async () => {
+  const item = task("t1", "Plan the meeting");
+  const today = new Date().toISOString().slice(0, 10);
+  const requests: Parameters<typeof myDayRpc.add>[0][] = [];
+  const appApi = {
+    ...api({ inbox: [item] }),
+    myDayRpc: {
+      ...myDayRpc,
+      clock: async () => ({
+        ok: true,
+        clock: { today, nextDayStartsAtUtc: new Date(Date.now() + 86_400_000).toISOString(), zoneId: "UTC" },
+        error: null,
+      }),
+      add: async (request: Parameters<typeof myDayRpc.add>[0]) => {
+        requests.push(request);
+        return { ok: true, changed: 1, day: null, error: null, replayed: false };
+      },
+    },
+  };
+
+  render(<App initialView="tasks" templates={<></>} api={appApi} />, { container: dom.window.document.body });
+  try {
+    fireEvent.contextMenu(await screen.findByRole("button", { name: item.title }));
+    const action = await screen.findByRole("menuitem", { name: "Add to My Day" });
+    await waitFor(() => assert.equal(action.getAttribute("aria-disabled"), null));
+    fireEvent.click(action);
+    await screen.findByText(`Added “${item.title}” to My Day.`);
+    assert.deepEqual(
+      requests.map(({ date, taskId }) => ({ date, taskId })),
+      [{ date: today, taskId: item.id }],
+    );
+  } finally {
+    cleanup();
+  }
 });
 
 /** A quiet API: empty inbox, known tags and counts; individual tests override what they observe. */

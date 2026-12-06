@@ -2751,6 +2751,7 @@ export function App({
                       setViewingTask(viewing || !selectedAccess.canEdit);
                       setEditing(task);
                     }}
+                    onAddToMyDay={dayClock ? addToMyDay : undefined}
                     onDelete={(task) => void requestTaskDeletion(task)}
                     onSetStatus={setTaskStatus}
                     onSetCategory={setTaskCategory}
