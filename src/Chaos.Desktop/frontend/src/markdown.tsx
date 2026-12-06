@@ -3,7 +3,6 @@ import { Dialog } from "radix-ui";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { nameToEmoji } from "gemoji";
 import { common, createLowlight } from "lowlight";
 import { mount, type Mounted } from "pele";
 import TurndownService from "turndown";
@@ -14,6 +13,9 @@ import { ChevronRight, CircleAlert, ImageOff, Info, Lightbulb, Link2Off, Octagon
 import { cn } from "@/lib/utils";
 import { attachmentRpc } from "#neoastra";
 import { diagramFailureMessage, isMemberMention, isSafeExternalUrl, reapplyInlineStyles } from "./markdownCore";
+import { markdownAlerts, splitMarkdownAlert } from "./markdownAlerts";
+import { checklistStateOffset } from "./markdownEditing";
+import { renderEmojiText } from "./markdownEmoji";
 import {
   AttachmentCard,
   internalAttachmentId,
@@ -317,9 +319,8 @@ export function MarkdownPreview({
       onChecklistChange &&
       ((start, contentStart, done) => {
         // The parser identifies task items; replace just the state inside their source marker.
-        const marker = source.slice(start, contentStart).search(/\[[ xX\t]\]/);
-        if (marker < 0) return;
-        const state = start + marker + 1;
+        const state = checklistStateOffset(source, start, contentStart);
+        if (state === null) return;
         onChecklistChange(source.slice(0, state) + (done ? "x" : " ") + source.slice(state + 1));
       }),
   };
@@ -417,12 +418,6 @@ function FoldListItem({ head, nested, className }: { head: React.ReactNode; nest
       {head}
       {folded ? <span className="ml-1 text-xs text-muted-foreground">…</span> : nested}
     </li>
-  );
-}
-
-function renderEmojiText(value: string): string {
-  return value.replace(/:([a-z0-9_+-]+):/g, (shortcode, name: string) =>
-    Object.hasOwn(nameToEmoji, name) ? nameToEmoji[name] : shortcode,
   );
 }
 
@@ -615,32 +610,14 @@ function PreviewImage({
   );
 }
 
-export const markdownAlerts = {
-  note: { title: "Note", Icon: Info, color: "text-blue-700 dark:text-blue-400" },
-  tip: { title: "Tip", Icon: Lightbulb, color: "text-green-700 dark:text-green-400" },
-  important: { title: "Important", Icon: CircleAlert, color: "text-purple-700 dark:text-purple-400" },
-  warning: { title: "Warning", Icon: TriangleAlert, color: "text-amber-700 dark:text-amber-400" },
-  caution: { title: "Caution", Icon: OctagonAlert, color: "text-red-700 dark:text-red-400" },
-};
-export type MarkdownAlertType = keyof typeof markdownAlerts;
-const alertMarker = /^\[!(note|tip|important|warning|caution)\][\t ]*(?:\r\n?|\n|$)/i;
+export const markdownAlertIcons = { note: Info, tip: Lightbulb, important: CircleAlert, warning: TriangleAlert, caution: OctagonAlert };
 
 function renderDocumentBlock(node: RootContent, links: RenderLinks, key: number, source: string): React.ReactNode {
-  if (node.type !== "blockquote") return renderBlock(node, links, key);
-  const [firstBlock, ...blocks] = node.children;
-  if (firstBlock?.type !== "paragraph") return renderBlock(node, links, key);
-  const [firstInline, ...inlines] = firstBlock.children;
-  const offset = firstInline?.position?.start.offset;
-  if (firstInline?.type !== "text" || offset === undefined) return renderBlock(node, links, key);
-
-  // Match the source line so escaped markers and markers followed by inline formatting stay ordinary quotes.
-  const match = alertMarker.exec(source.slice(offset));
-  if (!match) return renderBlock(node, links, key);
-  const { title, Icon, color } = markdownAlerts[match[1].toLowerCase() as MarkdownAlertType];
-  const remainingText = firstInline.value.replace(alertMarker, "");
-  if (inlines[0]?.type === "break" && !remainingText) inlines.shift();
-  if (remainingText) inlines.unshift({ ...firstInline, value: remainingText });
-  if (inlines.length) blocks.unshift({ ...firstBlock, children: inlines });
+  const alert = splitMarkdownAlert(node, source);
+  if (!alert) return renderBlock(node, links, key);
+  const { type, blocks } = alert;
+  const { title, color } = markdownAlerts[type];
+  const Icon = markdownAlertIcons[type];
 
   return (
     <aside key={key} aria-label={title} className={cn("grid min-w-0 gap-2 border-l-4 py-1 pl-3", color)}>

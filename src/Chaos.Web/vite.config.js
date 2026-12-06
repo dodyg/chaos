@@ -29,7 +29,7 @@ export default defineConfig({
       "@/theme-accent": desktopSource("theme-accent.ts"),
     },
     // Resolve imports in shared components from the PWA's own npm install.
-    dedupe: ["react", "react-dom", "lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge"],
+    dedupe: ["react", "react-dom", "lucide-react", "radix-ui", "class-variance-authority", "clsx", "tailwind-merge", "gemoji"],
   },
   server: { fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), desktopSource(".")] } },
   esbuild: { jsx: "automatic" },

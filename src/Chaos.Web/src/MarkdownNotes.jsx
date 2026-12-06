@@ -1,6 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import { CircleAlert, Info, Lightbulb, OctagonAlert, TriangleAlert } from "lucide-react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { markdownAlerts } from "../../Chaos.Desktop/frontend/src/markdownAlerts";
+import { rehypeMarkdownChecklist, remarkMarkdownExtensions } from "./markdownExtensions.js";
 import {
   diagramFailureMessage,
   isMemberMention,
@@ -8,7 +11,30 @@ import {
   reapplyInlineStyles,
 } from "../../Chaos.Desktop/frontend/src/markdownCore";
 
-const remarkPlugins = [remarkGfm];
+const remarkPlugins = [remarkGfm, remarkMarkdownExtensions];
+const rehypePlugins = [rehypeMarkdownChecklist];
+export const markdownAlertIcons = { note: Info, tip: Lightbulb, important: CircleAlert, warning: TriangleAlert, caution: OctagonAlert };
+const ChecklistContext = createContext(null);
+
+function NoteCheckbox({ checked, node }) {
+  const { source, onChecklistChange } = useContext(ChecklistContext);
+  const { dataChecklistOffset: offset, dataChecklistLabel: label } = node.properties;
+  const editable = Boolean(onChecklistChange) && Number.isInteger(offset);
+  return (
+    <input
+      type="checkbox"
+      checked={Boolean(checked)}
+      disabled={!editable}
+      aria-label={label || (checked ? "Done" : "Not done")}
+      onChange={
+        editable
+          ? (event) => onChecklistChange(source.slice(0, offset) + (event.target.checked ? "x" : " ") + source.slice(offset + 1))
+          : undefined
+      }
+    />
+  );
+}
+
 function MermaidDiagram({ source }) {
   const host = useRef(null);
   const [error, setError] = useState(null);
@@ -123,8 +149,20 @@ const components = {
   img({ src, alt }) {
     return <NoteImage src={src} alt={alt} />;
   },
-  input({ checked }) {
-    return <input type="checkbox" checked={checked} disabled aria-label={checked ? "Done" : "Not done"} />;
+  input: NoteCheckbox,
+  aside({ node, children }) {
+    const type = node.properties.dataMarkdownAlert;
+    const { title, color } = markdownAlerts[type];
+    const Icon = markdownAlertIcons[type];
+    return (
+      <aside className={`markdown-alert ${color}`} aria-label={title}>
+        <p className="markdown-alert-title">
+          <Icon size={16} aria-hidden="true" />
+          {title}
+        </p>
+        <div>{children}</div>
+      </aside>
+    );
   },
   table({ children }) {
     return (
@@ -135,12 +173,14 @@ const components = {
   },
 };
 
-export function MarkdownNotes({ children }) {
+export function MarkdownNotes({ children, onChecklistChange }) {
   return (
     <div className="markdown-notes">
-      <Markdown remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>
-        {children}
-      </Markdown>
+      <ChecklistContext.Provider value={{ source: children, onChecklistChange }}>
+        <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform}>
+          {children}
+        </Markdown>
+      </ChecklistContext.Provider>
     </div>
   );
 }

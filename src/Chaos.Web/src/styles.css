@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../../Chaos.Desktop/frontend/src/theme.css";
 @source "../../Chaos.Desktop/frontend/src/components/ui/{badge,button,input,label,native-select}.tsx";
+@source "../../Chaos.Desktop/frontend/src/markdownAlerts.ts";
 
 :root {
   font-family: var(--appearance-font, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
@@ -511,6 +512,28 @@ h2 {
 .markdown-notes .task-list-item > p > input {
   margin-inline: -1.35em 0.45em;
   vertical-align: baseline;
+  accent-color: var(--primary);
+  min-height: 0;
+}
+.markdown-notes .checklist-completed {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+.markdown-alert {
+  border-inline-start: 3px solid currentColor;
+  padding: 0.25em 0 0.25em 0.75em;
+}
+.markdown-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-weight: 700;
+}
+.markdown-alert > div {
+  color: var(--foreground);
+}
+.markdown-alert > div > * + * {
+  margin-block-start: 0.65em;
 }
 .markdown-notes blockquote {
   border-inline-start: 3px solid var(--border);
@@ -1127,4 +1150,74 @@ h2 {
   background: var(--background);
   font-size: 1rem;
   margin-bottom: 8px;
+}
+
+.markdown-field {
+  min-width: 0;
+  margin-block-end: 8px;
+}
+.markdown-field-modes,
+.markdown-field-tools,
+.markdown-field-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-block-end: 4px;
+}
+.markdown-field-modes {
+  justify-content: flex-end;
+}
+.markdown-field-alerts {
+  margin: 0;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--border);
+}
+.markdown-field textarea {
+  display: block;
+  margin-block-end: 0;
+  font-family: var(--font-mono);
+  font-size: 1rem;
+}
+.markdown-field-preview,
+.markdown-emoji-picker,
+.markdown-emoji-options {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
+.markdown-field-preview .markdown-notes {
+  margin-top: 0;
+}
+.markdown-emoji-picker {
+  margin-block-end: 4px;
+}
+.markdown-emoji-picker input {
+  width: 100%;
+  padding-inline: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+}
+.markdown-emoji-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.markdown-emoji-options {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+}
+.markdown-emoji-options button {
+  padding: 6px 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+}
+.markdown-emoji-options button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
 }

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { statuses } from "./TaskViews.jsx";
+import { MarkdownField } from "./MarkdownField.jsx";
 
 export function TaskEditDialog({ task, disabled, busy, onCancel, onSubmit }) {
   const dialog = useRef(null);
@@ -70,7 +71,7 @@ export function TaskEditDialog({ task, disabled, busy, onCancel, onSubmit }) {
           <Label htmlFor="edit-title">Title</Label>
           <Input id="edit-title" value={title} onChange={(event) => setTitle(event.target.value)} required />
           <Label htmlFor="edit-notes">Notes</Label>
-          <textarea id="edit-notes" rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} />
+          <MarkdownField id="edit-notes" label="Notes" rows={4} value={notes} onChange={setNotes} disabled={busy} />
           <Label htmlFor="edit-status">Status</Label>
           <select id="edit-status" value={status} onChange={(event) => setStatus(Number(event.target.value))}>
             {statuses.map((label, value) => (

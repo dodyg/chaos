@@ -1,4 +1,9 @@
-import type { MarkdownAlertType } from "./markdown";
+import type { MarkdownAlertType } from "./markdownAlerts";
+
+export function checklistStateOffset(text: string, start: number, contentStart: number): number | null {
+  const marker = text.slice(start, contentStart).search(/\[[ xX\t]\]/);
+  return marker < 0 ? null : start + marker + 1;
+}
 
 /**
  * Pure text transforms behind the Markdown toolbar (PLAN §9): each acts on the actual

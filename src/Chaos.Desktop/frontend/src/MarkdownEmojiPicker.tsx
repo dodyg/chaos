@@ -1,35 +1,16 @@
 import React from "react";
-import { gemoji } from "gemoji";
 import { Smile } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { searchEmoji } from "./markdownEmoji";
-
-const commonNames = new Set([
-  "smile",
-  "thumbsup",
-  "heart",
-  "tada",
-  "white_check_mark",
-  "eyes",
-  "rocket",
-  "warning",
-  "memo",
-  "thinking",
-  "fire",
-  "sparkles",
-]);
-const suggestions = gemoji
-  .filter(({ names }) => names.some((name) => commonNames.has(name)))
-  .map(({ emoji, names, description }) => ({ emoji, name: names[0], description }));
+import { commonEmoji, searchEmoji } from "./markdownEmoji";
 
 export function MarkdownEmojiPicker({ disabled, onPick }: { disabled?: boolean; onPick: (emoji: string) => void }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const picked = React.useRef(false);
   const search = query.trim().replace(/^:|:$/g, "").toLowerCase();
-  const emoji = search ? searchEmoji(search, 48) : suggestions;
+  const emoji = search ? searchEmoji(search, 48) : commonEmoji;
 
   return (
     <Popover.Root

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { MarkdownField } from "./MarkdownField.jsx";
 
 export function useSubmissionId() {
   const pending = useRef(new Map());
@@ -147,7 +148,7 @@ export function TaskConversation({ task, canWrite, send, showReply }) {
           }}
         >
           <label htmlFor="task-update">Write an update</label>
-          <textarea id="task-update" rows={3} maxLength={4000} value={markdown} onChange={(event) => setMarkdown(event.target.value)} />
+          <MarkdownField id="task-update" label="Write an update" rows={3} maxLength={4000} value={markdown} onChange={setMarkdown} />
           <Button type="submit" disabled={!canWrite || !markdown.trim()}>
             Post update
           </Button>

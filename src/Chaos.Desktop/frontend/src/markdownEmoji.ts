@@ -1,6 +1,30 @@
-import { gemoji } from "gemoji";
+import { gemoji, nameToEmoji } from "gemoji";
 
 export type EmojiMatch = { emoji: string; name: string; description: string };
+
+export function renderEmojiText(value: string): string {
+  return value.replace(/:([a-z0-9_+-]+):/g, (shortcode, name: string) =>
+    Object.hasOwn(nameToEmoji, name) ? nameToEmoji[name] : shortcode,
+  );
+}
+
+const commonNames = new Set([
+  "smile",
+  "thumbsup",
+  "heart",
+  "tada",
+  "white_check_mark",
+  "eyes",
+  "rocket",
+  "warning",
+  "memo",
+  "thinking",
+  "fire",
+  "sparkles",
+]);
+export const commonEmoji = gemoji
+  .filter(({ names }) => names.some((name) => commonNames.has(name)))
+  .map(({ emoji, names, description }) => ({ emoji, name: names[0], description }));
 
 export function searchEmoji(query: string, limit: number): EmojiMatch[] {
   const exact: EmojiMatch[] = [];

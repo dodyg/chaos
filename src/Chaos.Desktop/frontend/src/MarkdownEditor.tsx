@@ -21,7 +21,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { MarkdownPreview, htmlToMarkdown, markdownAlerts, type MarkdownAlertType, type MarkdownLinks } from "./markdown";
+import { MarkdownPreview, htmlToMarkdown, markdownAlertIcons, type MarkdownLinks } from "./markdown";
+import { markdownAlerts, type MarkdownAlertType } from "./markdownAlerts";
 import { attachmentRpc, peopleRpc } from "#neoastra";
 import { AttachmentPanel, attachmentMarkdown, uploadFile, type AttachmentApi, type AttachmentOwnerKind } from "./attachments";
 import {
@@ -544,7 +545,8 @@ export function MarkdownEditor({
             <MarkdownEmojiPicker disabled={disabled} onPick={insertEmoji} />
             <div role="group" aria-label="Markdown alerts" className="ml-1 flex gap-0.5 border-l pl-1">
               {alertTypes.map((type) => {
-                const { title, Icon, color } = markdownAlerts[type];
+                const { title, color } = markdownAlerts[type];
+                const Icon = markdownAlertIcons[type];
                 const label = `Insert ${title} alert`;
                 return (
                   <Button
