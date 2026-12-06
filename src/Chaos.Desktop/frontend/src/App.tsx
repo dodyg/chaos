@@ -113,6 +113,8 @@ import {
   LayoutTemplate,
   ListTodo,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings2,
   StickyNote,
@@ -263,6 +265,25 @@ export function App({
   const spaceApi = api.spaceRpc ?? spaceRpc;
   useAppearanceSync();
   const dayBackground = useDayBackground();
+  const [sidebarHidden, setSidebarHidden] = React.useState(() => {
+    try {
+      return localStorage.getItem("chaos.sidebar.hidden") === "1";
+    } catch {
+      return false;
+    }
+  });
+  function toggleSidebar() {
+    setSidebarHidden((current) => {
+      try {
+        localStorage.setItem("chaos.sidebar.hidden", current ? "0" : "1");
+      } catch {
+        /* The choice still applies for this session. */
+      }
+      return !current;
+    });
+  }
+  const toggleSidebarRef = React.useRef(toggleSidebar);
+  toggleSidebarRef.current = toggleSidebar;
   const dayClock = useDayClock(myDayApi);
   const timeZones = useTimeZones(shellApi, dayClock?.zoneId);
   const quickAddInput = React.useRef<HTMLTextAreaElement>(null);
@@ -520,6 +541,17 @@ export function App({
       ) {
         event.preventDefault();
         setPaletteOpenRef.current(true);
+      }
+      // Hide or show the side panel; inside a text field Ctrl+B stays the editor's bold shortcut.
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "b" &&
+        !isTextEditing(event.target)
+      ) {
+        event.preventDefault();
+        toggleSidebarRef.current();
       }
       // Help from anywhere.
       if (event.key === "F1" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
@@ -1041,9 +1073,8 @@ export function App({
       }
     })();
   }
-  /** Switches a task between Work and Personal, keeping every other field as saved. */
-  function setTaskCategory(task: TaskResponse, category: Category) {
-    if (task.category === category) return;
+  function setTaskCategoryOrPriority(task: TaskResponse, field: "category" | "priority", value: string) {
+    if (task[field] === value) return;
     void run(
       () =>
         taskRpc.edit({
@@ -1060,11 +1091,18 @@ export function App({
           dueZoneId: task.dueZoneId || null,
           priority: task.priority,
           estimateMinutes: task.estimateMinutes,
-          category,
+          category: task.category,
+          [field]: value,
         }),
       (saved) =>
-        setEditing((current) => (current?.id === saved.id ? { ...current, category: saved.category, version: saved.version } : current)),
+        setEditing((current) => (current?.id === saved.id ? { ...current, [field]: saved[field], version: saved.version } : current)),
     );
+  }
+  function setTaskCategory(task: TaskResponse, category: Category) {
+    setTaskCategoryOrPriority(task, "category", category);
+  }
+  function setTaskPriority(task: TaskResponse, priority: string) {
+    setTaskCategoryOrPriority(task, "priority", priority);
   }
   function setTaskStatus(task: TaskResponse, status: string) {
     void run(
@@ -1949,8 +1987,12 @@ export function App({
       <ViewAndSpacesProvider viewTask={viewTask} spaces={spaces}>
         <div
           className={cn(
-            "grid min-h-screen grid-cols-[15.5rem_minmax(0,1fr)] overflow-x-clip pt-[40px]",
-            showDetail && "xl:grid-cols-[15.5rem_minmax(0,1fr)_minmax(21rem,26rem)]",
+            "grid min-h-screen overflow-x-clip pt-[40px]",
+            sidebarHidden ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[15.5rem_minmax(0,1fr)]",
+            showDetail &&
+              (sidebarHidden
+                ? "xl:grid-cols-[minmax(0,1fr)_minmax(21rem,26rem)]"
+                : "xl:grid-cols-[15.5rem_minmax(0,1fr)_minmax(21rem,26rem)]"),
           )}
           aria-busy={busy}
         >
@@ -1966,13 +2008,40 @@ export function App({
           >
             Skip to content
           </a>
-          <aside className="sticky top-[40px] flex h-[calc(100vh-40px)] flex-col gap-1 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-4 text-sidebar-foreground">
+          {sidebarHidden && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="fixed top-[48px] left-2 z-30 bg-background"
+              aria-label="Show side panel"
+              title="Show side panel (Ctrl+B)"
+              onClick={toggleSidebar}
+            >
+              <PanelLeftOpen />
+            </Button>
+          )}
+          <aside
+            hidden={sidebarHidden}
+            className="sticky top-[40px] flex h-[calc(100vh-40px)] flex-col gap-1 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-4 text-sidebar-foreground [&[hidden]]:hidden"
+          >
             <div className="flex items-center gap-2 px-2 pb-3">
               <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight">
                 <SyncLogo />
                 Chaos
               </h1>
-              <div className="ml-auto min-w-0">
+              <div className="ml-auto flex min-w-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="text-muted-foreground"
+                  aria-label="Hide side panel"
+                  title="Hide side panel (Ctrl+B)"
+                  onClick={toggleSidebar}
+                >
+                  <PanelLeftClose />
+                </Button>
                 <SyncIndicator
                   compact
                   onOpen={() => {
@@ -2316,7 +2385,7 @@ export function App({
           <div
             className="min-w-0"
             style={
-              view === "myday" && dayBackground.background.kind !== "default"
+              (view === "myday" || view === "feeds") && dayBackground.background.kind !== "default"
                 ? {
                     backgroundColor: dayBackground.background.kind === "color" ? dayBackground.background.value : undefined,
                     backgroundImage: backgroundImage(dayBackground.background)
@@ -2349,7 +2418,9 @@ export function App({
                     ? "max-w-7xl px-[clamp(1rem,3vw,2rem)] pt-6 pb-10"
                     : "max-w-4xl px-[clamp(1rem,4vw,3rem)] pt-8 pb-16 has-[[data-board-wide]]:max-w-none",
                 "outline-none",
-                view === "myday" && dayBackground.background.kind !== "default" && "min-h-[calc(100vh-40px)] bg-background/90",
+                (view === "myday" || view === "feeds") &&
+                  dayBackground.background.kind !== "default" &&
+                  "min-h-[calc(100vh-40px)] bg-background/90",
               )}
             >
               {error && (
@@ -2492,6 +2563,8 @@ export function App({
                   busy={busy}
                   api={myDayApi}
                   queryApi={queryApi}
+                  pageApi={pageApi}
+                  links={links}
                   waitingApi={waitingApi}
                   onOpen={(task) => {
                     setViewingTask(false);
@@ -2507,6 +2580,7 @@ export function App({
                   onBackgroundChange={dayBackground.save}
                   focus={focus}
                   onSetCategory={setTaskCategory}
+                  onSetPriority={setTaskPriority}
                   onOpenDailyPage={(date) => openPages({ kind: "daily", date })}
                 />
               ) : view === "summaries" ? (
@@ -2521,6 +2595,8 @@ export function App({
                 />
               ) : view === "feeds" ? (
                 <Feeds
+                  background={dayBackground.background}
+                  onBackgroundChange={dayBackground.save}
                   openExternal={(url) =>
                     void markdownApi.openExternal({ url }).then((result) => {
                       if (!result.ok) setError(result.error?.message ?? "Could not open that link.");
@@ -2639,7 +2715,10 @@ export function App({
                   }}
                   header={queryHeader}
                   focus={focus}
+                  onAddToMyDay={dayClock ? addToMyDay : undefined}
+                  onSetStatus={setTaskStatus}
                   onSetCategory={setTaskCategory}
+                  onSetPriority={setTaskPriority}
                   containers={containers.filter((c) => !c.archived)}
                 />
               ) : view === "templates" ? (
@@ -2684,9 +2763,11 @@ export function App({
                       setViewingTask(viewing || !selectedAccess.canEdit);
                       setEditing(task);
                     }}
+                    onAddToMyDay={dayClock ? addToMyDay : undefined}
                     onDelete={(task) => void requestTaskDeletion(task)}
                     onSetStatus={setTaskStatus}
                     onSetCategory={setTaskCategory}
+                    onSetPriority={setTaskPriority}
                     revision={revision}
                     subtaskRevision={subtaskRevision}
                     focus={focus}

@@ -70,13 +70,13 @@ export function monthsOf(items: readonly Pick<PadViewItem, "createdAtUtc">[]): s
   return [...new Set(items.map((item) => monthKey(item.createdAtUtc)).filter(Boolean))].sort().reverse();
 }
 
-export type PadFilter = { month: string; type: PadType | ""; tagId: string };
+export type PadFilter = { month: string; types: readonly PadType[]; tagId: string };
 
 export function filterPad<T extends PadViewItem>(items: readonly T[], filter: PadFilter): T[] {
   return items.filter(
     (item) =>
       (!filter.month || monthKey(item.createdAtUtc) === filter.month) &&
-      (!filter.type || padType(item) === filter.type) &&
+      (filter.types.length === 0 || filter.types.includes(padType(item))) &&
       (!filter.tagId || item.tagIds.includes(filter.tagId)),
   );
 }
@@ -101,7 +101,8 @@ export type PadExportOptions = {
 export function describeFilter(filter: PadFilter, archived: boolean, tagPath: (tagId: string) => string | undefined): string {
   const parts = [archived ? "archived notes" : "pad notes"];
   if (filter.month) parts.push(monthLabel(filter.month));
-  if (filter.type) parts.push(padTypes.find((entry) => entry.value === filter.type)?.label.toLowerCase() ?? filter.type);
+  if (filter.types.length > 0)
+    parts.push(filter.types.map((type) => padTypes.find((entry) => entry.value === type)?.label.toLowerCase() ?? type).join(" and "));
   if (filter.tagId) parts.push(`#${tagPath(filter.tagId) ?? filter.tagId}`);
   return parts.join(", ");
 }
@@ -140,5 +141,5 @@ export function exportPadMarkdown({ items, textOf, tagPath, filter, archived, ex
 
 /** A file name for the export, such as pad-2026-11.md or pad-notes.md. */
 export function exportFileName(filter: PadFilter, archived: boolean): string {
-  return `${["pad", archived ? "archived" : "", filter.month, filter.type].filter(Boolean).join("-")}.md`;
+  return `${["pad", archived ? "archived" : "", filter.month, ...filter.types].filter(Boolean).join("-")}.md`;
 }

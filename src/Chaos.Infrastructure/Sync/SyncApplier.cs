@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Chaos.Application.Abstractions;
 using Chaos.Application.Activity;
+using Chaos.Application.Tasks;
 using Chaos.Infrastructure.Search;
 using Chaos.Infrastructure.Sqlite;
 using Chaos.Infrastructure.Activity;
@@ -91,6 +92,8 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
             var connection = session.Connection();
             var schema = new SyncSchema(connection);
             var assignmentTasks = new HashSet<string>(StringComparer.Ordinal);
+            var newOccurrences = new HashSet<string>(StringComparer.Ordinal);
+            var changedDelegations = new HashSet<string>(StringComparer.Ordinal);
             SyncSql.Execute(connection, "UPDATE SyncApplyState SET Applying = 1 WHERE Id = 1;");
             SyncSql.Execute(connection, "PRAGMA defer_foreign_keys = ON;");
             try
@@ -119,6 +122,10 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
                         session.Activity.Note(change.Kind, change.EntityKey, outcome == StepResult.Purged ? ActivityOp.Delete : ActivityOp.Upsert);
                     if (outcome == StepResult.Applied && change.Kind is "task_assignee" or "task")
                         assignmentTasks.Add(change.EntityKey.Split('|')[0]);
+                    if (outcome == StepResult.Applied && change.Kind == "recurrence_occurrence" && change.Groups.ContainsKey("create"))
+                        newOccurrences.Add(change.EntityKey);
+                    if (outcome == StepResult.Applied && change.Kind == "task_delegation" && change.Groups.ContainsKey("state"))
+                        changedDelegations.Add(change.EntityKey);
                     Count(outcome, change.ChangeId, ref applied, ref purged, ref skipped, parked);
                     if (outcome is StepResult.Parked)
                     {
@@ -161,6 +168,10 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
                             session.Activity.Note(change.Kind, change.EntityKey, outcome == StepResult.Purged ? ActivityOp.Delete : ActivityOp.Upsert);
                         if (outcome == StepResult.Applied && change.Kind is "task_assignee" or "task")
                             assignmentTasks.Add(change.EntityKey.Split('|')[0]);
+                        if (outcome == StepResult.Applied && change.Kind == "recurrence_occurrence" && change.Groups.ContainsKey("create"))
+                            newOccurrences.Add(change.EntityKey);
+                        if (outcome == StepResult.Applied && change.Kind == "task_delegation" && change.Groups.ContainsKey("state"))
+                            changedDelegations.Add(change.EntityKey);
                         parked.Remove(changeId);
                         Count(outcome, change.ChangeId, ref applied, ref purged, ref skipped, parked);
                         DeleteParked(connection, changeId);
@@ -189,6 +200,22 @@ public sealed partial class SyncApplier(SqliteApplicationStore store, TimeProvid
             finally
             {
                 SyncSql.Execute(connection, "UPDATE SyncApplyState SET Applying = 0 WHERE Id = 1;");
+            }
+
+            foreach (var delegation in changedDelegations)
+                await DelegationCommands.ResolveSyncedDeclineAsync(session, delegation, token);
+
+            foreach (var occurrence in newOccurrences)
+            {
+                try
+                {
+                    await RecurrenceCommands.RestoreSyncedSuccessorRemindersAsync(session, occurrence, clock.GetUtcNow(), token);
+                }
+                catch (JsonException)
+                {
+                    Attention(connection, "sync.unexpected", "recurrence_occurrence", occurrence,
+                        "The recurrence template could not be read. Relative reminders were not copied.");
+                }
             }
 
             foreach (var taskId in assignmentTasks)

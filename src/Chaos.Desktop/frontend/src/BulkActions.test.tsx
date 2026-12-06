@@ -159,3 +159,66 @@ test("select all, priority for everyone, and leaving select mode", async () => {
   assert.equal(screen.queryByRole("checkbox", { name: "Select Alpha" }), null);
   cleanup();
 });
+
+for (const [kind, destination, sectionId] of [
+  ["List", "Review", "review"],
+  ["Project", "No section", null],
+] as const) {
+  test(`the ${kind.toLowerCase()} task menu moves the task within its container`, async () => {
+    const item = task("a", "Alpha", { containerId: "client-work", sectionId: "drafts" });
+    const { props } = page([item]);
+    const moves: Parameters<typeof props.containerApi.moveTask>[0][] = [];
+    render(
+      <ListPage
+        {...props}
+        containerId={item.containerId}
+        selected={{
+          id: item.containerId,
+          kind,
+          name: "Client work",
+          version: "1",
+          deadlineDate: null,
+          defaultCategory: null,
+          archived: false,
+        }}
+        sections={[
+          { id: "drafts", title: "Drafts", version: "1" },
+          { id: "review", title: "Review", version: "1" },
+        ]}
+        run={async (action) => {
+          await action();
+        }}
+        containerApi={{
+          ...props.containerApi,
+          progress: async () => ({ ok: true, doneCount: 0, totalCount: 1, doneSubtaskCount: 0, totalSubtaskCount: 0, error: null }),
+          moveTask: async (request) => {
+            moves.push(request);
+            return {
+              ok: true,
+              task: { ...item, sectionId: request.sectionId },
+              operationId: request.operationId,
+              error: null,
+              warning: null,
+            };
+          },
+        }}
+      />,
+      { container: dom.window.document.body },
+    );
+    try {
+      fireEvent.contextMenu(screen.getByRole("button", { name: item.title }));
+      fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Move to section" }), { key: "ArrowRight" });
+      const submenu = within(await screen.findByRole("menu", { name: "Move to section" }));
+      assert.equal(submenu.getByRole("menuitem", { name: "Drafts" }).getAttribute("aria-disabled"), "true");
+      fireEvent.click(submenu.getByRole("menuitem", { name: destination }));
+      await waitFor(() =>
+        assert.deepEqual(
+          moves.map(({ taskId, expectedVersion, containerId, sectionId }) => ({ taskId, expectedVersion, containerId, sectionId })),
+          [{ taskId: item.id, expectedVersion: item.version, containerId: item.containerId, sectionId }],
+        ),
+      );
+    } finally {
+      cleanup();
+    }
+  });
+}

@@ -16,7 +16,10 @@ public sealed class SqliteRecurrenceStore(SqliteConnection connection) : IRecurr
     public async Task<RecurrenceSeriesRecord?> GetSeriesAsync(string id, CancellationToken ct)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM RecurrenceSeries WHERE Id=$id";
+        command.CommandText = """
+            SELECT s.*, (SELECT count(*) FROM RecurrenceOccurrences o WHERE o.SeriesId=s.Id AND o.DeletedAtUtc IS NULL) AS LiveOccurrenceCount
+            FROM RecurrenceSeries s WHERE s.Id=$id
+            """;
         command.Parameters.AddWithValue("$id", id);
         using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadSeries(reader) : null;
@@ -114,7 +117,7 @@ public sealed class SqliteRecurrenceStore(SqliteConnection connection) : IRecurr
     private static RecurrenceSeriesRecord ReadSeries(SqliteDataReader reader) => new()
     {
         Id = reader.S("Id"), SpaceId = reader.S("SpaceId"), ContainerId = reader.S("ContainerId"), RuleJson = reader.S("RuleJson"),
-        TemplateJson = reader.S("TemplateJson"), Revision = reader.L("Revision"), ActionableCount = reader.L("ActionableCount"),
+        TemplateJson = reader.S("TemplateJson"), Revision = reader.L("Revision"), ActionableCount = reader.L("LiveOccurrenceCount"),
         EndedAtUtc = reader.In("EndedAtUtc"), RotationJson = reader.Sn("RotationJson"), Version = reader.L("Version"), CreatedAtUtc = reader.I("CreatedAtUtc"),
         UpdatedAtUtc = reader.I("UpdatedAtUtc"), DeletedAtUtc = reader.In("DeletedAtUtc")
     };

@@ -2,8 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { createRoot } from "react-dom/client";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
+import { Capture } from "./Capture.jsx";
+import { CalendarAgenda } from "./CalendarAgenda.jsx";
+import { FeedManagement, FeedViews } from "./FeedViews.jsx";
+import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
+import { WeekAgenda } from "./PlanningViews.jsx";
+import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { assertServerShape } from "./contractSupport.js";
 
@@ -15,6 +20,11 @@ Object.assign(globalThis, {
   HTMLElement: dom.window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
 });
+
+dom.window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+const { createRoot } = await import("react-dom/client");
 
 const ids = {
   personal: "00000000-0000-4000-8000-000000000001",
@@ -163,62 +173,70 @@ test("a viewer's list is read-only while an editor's list can be completed", asy
   }
 });
 
-test("a task whose assignees must each complete it is completed on the desktop; reopening and My Day stay here", async () => {
+test("an assignee can complete their part and then sees who remains", async () => {
   const acted = [];
   const route = { href: `#list/${ids.planning}` };
   const studio = { ...spaces[1], role: 2, canChange: true };
-  const each = (extra = {}) =>
-    task({ canChange: true, eachMustComplete: true, assignees: [person(ids.omar, "Omar"), person(ids.me, "Mina", true)], ...extra });
-  const onAct = (item, action) => acted.push(action);
-  assertServerShape("WebTask", each());
-  const list = await render(<TaskList tasks={[each()]} route={route} canWrite act={onAct} />);
+  const each = task({ canChange: true, eachMustComplete: true, assignees: [person(ids.omar, "Omar"), person(ids.me, "Mina", true)] });
+  const onAct = (_, action) => acted.push(action);
+  const list = await render(<TaskList tasks={[each]} route={route} canWrite act={onAct} />);
   try {
     const check = list.host.querySelector("button.task-check");
-    assert.equal(check.disabled, true);
-    assert.equal(check.getAttribute("aria-label"), "Complete on desktop");
-    assert.equal(check.getAttribute("title"), "Complete on desktop");
+    assert.equal(check.disabled, false);
+    assert.match(check.getAttribute("aria-label"), /^My part complete/);
+    await act(async () => check.click());
+    assert.deepEqual(acted, ["complete"]);
   } finally {
     await list.close();
   }
 
-  const open = await render(
-    <TaskDetail task={each()} list={studio.lists[0]} space={studio} back={route.href} canWrite offline={false} act={onAct} />,
-  );
+  const submitted = {
+    ...each,
+    assignees: [each.assignees[0], { ...each.assignees[1], completedAt: "2026-11-24T10:00:00Z" }],
+  };
+  assertServerShape("WebTask", submitted);
+  const detail = await render(<TaskDetail task={submitted} list={studio.lists[0]} space={studio} back={route.href} canWrite act={onAct} />);
   try {
-    assert.match(open.host.querySelector(".task-actions .inline-hint").textContent, /Each assignee completes their part on desktop/);
-    const [myDay] = open.host.querySelectorAll(".task-actions button");
-    assert.equal(myDay.textContent, "Add to My Day");
-    assert.equal(myDay.disabled, false);
-    await act(async () => {
-      myDay.click();
-    });
-    assert.deepEqual(acted, ["add-to-my-day"]);
+    assert.match(detail.host.textContent, /Waiting for Omar/);
+    assert.doesNotMatch(detail.host.textContent, /My part complete/);
   } finally {
-    await open.close();
+    await detail.close();
   }
 
-  const done = await render(
-    <TaskDetail
-      task={each({ status: 4, isTerminal: true })}
-      list={studio.lists[0]}
-      space={studio}
-      back={route.href}
-      canWrite
-      offline={false}
-      act={onAct}
-    />,
-  );
+  const viewer = await render(<TaskList tasks={[{ ...each, canChange: false }]} route={route} canWrite act={onAct} />);
   try {
-    assert.equal(done.host.querySelector(".task-actions .inline-hint"), null);
-    const [reopen] = done.host.querySelectorAll(".task-actions button");
-    assert.equal(reopen.textContent, "Reopen task");
-    assert.equal(reopen.disabled, false);
-    await act(async () => {
-      reopen.click();
-    });
-    assert.deepEqual(acted, ["add-to-my-day", "reopen"]);
+    assert.equal(viewer.host.querySelector("button.task-check").disabled, true);
   } finally {
-    await done.close();
+    await viewer.close();
+  }
+});
+
+test("a recurring task can be completed and the next occurrence shows its date and host", async () => {
+  const acted = [];
+  const original = task({ isRecurring: true, canChange: true });
+  const view = await render(<TaskDetail task={original} back="#my-day" canWrite act={(_, action) => acted.push(action)} />);
+  try {
+    const complete = [...view.host.querySelectorAll("button")].find((button) => button.textContent === "Complete occurrence");
+    await act(async () => complete.click());
+    assert.deepEqual(acted, ["complete"]);
+  } finally {
+    await view.close();
+  }
+
+  const completed = {
+    ...original,
+    isTerminal: true,
+    status: 4,
+    nextOccurrence: { id: ids.entry, date: "2026-11-25", assignees: [person(ids.omar, "Omar")] },
+  };
+  assertServerShape("WebTask", completed);
+  const next = await render(<TaskDetail task={completed} back="#my-day" canWrite />);
+  try {
+    const link = next.host.querySelector(`a[href^="#task/${ids.entry}"]`);
+    assert.match(link.textContent, /Next occurrence/);
+    assert.match(link.parentElement.textContent, /Omar/);
+  } finally {
+    await next.close();
   }
 });
 
@@ -311,5 +329,353 @@ test("a personal task has no space or assignee row and can be completed", async 
     assert.deepEqual(acted, ["complete"]);
   } finally {
     await view.close();
+  }
+});
+
+test("task editor keeps a failed draft and retries only edited fields", async () => {
+  const submissions = [];
+  let closed = 0;
+  const view = await render(
+    <TaskEditDialog
+      task={task({ notes: "Original notes", plannedDate: "2026-11-25", dueDate: "2026-11-26" })}
+      onCancel={() => closed++}
+      onSubmit={(body) => {
+        submissions.push(body);
+        return submissions.length === 2;
+      }}
+    />,
+  );
+  try {
+    const notes = view.host.querySelector("textarea");
+    await act(async () => {
+      const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+      set.call(notes, "Draft from phone");
+      notes.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      notes.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      [...view.host.querySelectorAll("button")].find((button) => button.textContent === "Plan tomorrow").click();
+    });
+    const form = view.host.querySelector("form");
+    await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.match(view.host.querySelector("[role=alert]").textContent, /Could not confirm the save/);
+    assert.equal(notes.value, "Draft from phone");
+    assert.equal(closed, 0);
+    await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(submissions, Array(2).fill({ notes: "Draft from phone", planOffset: 1 }));
+    assert.equal(closed, 1);
+  } finally {
+    await view.close();
+  }
+});
+
+test("a viewer can move a shared task in their own My Day", async () => {
+  const moves = [];
+  const view = await render(
+    <TaskList
+      tasks={[task(), task({ id: ids.omar, title: "Second task" })]}
+      route={{ kind: "today", href: "#my-day" }}
+      canWrite
+      move={(...args) => moves.push(args)}
+    />,
+  );
+  try {
+    const up = view.host.querySelector('button[aria-label="Move Book the studio up"]');
+    const down = view.host.querySelector('button[aria-label="Move Book the studio down"]');
+    assert.equal(up.disabled, true);
+    assert.equal(down.disabled, false);
+    await act(async () => down.click());
+    assert.deepEqual(moves, [[ids.task, ids.omar, false]]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("Calendar lists fourteen dates and keeps the selected range and space in navigation", async () => {
+  const start = "2026-12-29";
+  const selectedSpace = ids.studio;
+  const meeting = {
+    id: "meeting",
+    title: "Design review",
+    allDay: false,
+    startUtc: "2026-12-29T09:00:00Z",
+    endUtc: "2026-12-29T09:30:00Z",
+    start: "09:00",
+    end: "09:30",
+    videoUrl: "https://example.test/join",
+    webUrl: null,
+    color: null,
+    busy: true,
+  };
+  const planned = {
+    taskId: ids.task,
+    title: "Book the studio",
+    spaceId: ids.studio,
+    kind: "planned",
+    time: "11:30:00",
+    estimateMinutes: 45,
+  };
+  const days = Array.from({ length: 14 }, (_, offset) => ({
+    date: new Date(Date.UTC(2026, 11, 29 + offset)).toISOString().slice(0, 10),
+    entries: offset === 0 ? [planned] : offset === 13 ? [{ ...planned, kind: "due", time: null, estimateMinutes: null }] : [],
+    meetings: offset === 0 ? [meeting] : [],
+  }));
+  const agenda = {
+    start,
+    today: start,
+    previous: "2026-12-15",
+    next: "2027-01-12",
+    meetingsAsOf: null,
+    meetingsPending: false,
+    meetingsStale: false,
+    days,
+  };
+  assertServerShape("WebCalendar", agenda);
+  const view = await render(<CalendarAgenda agenda={agenda} spaces={spaces} selectedSpace={null} />);
+  try {
+    const sections = view.host.querySelectorAll(".calendar-day");
+    assert.equal(sections.length, 14);
+    assert.deepEqual(
+      [...sections[0].querySelectorAll(".row-title")].map((row) => row.textContent),
+      ["Design reviewMeeting · 09:00–09:30", "Book the studioPlanned · 11:30 · 45 min · Studio"],
+    );
+    assert.equal(sections[0].querySelector('[aria-label="Join Design review"]').href, meeting.videoUrl);
+    assert.match(sections[13].textContent, /Book the studioDue/);
+    const taskLink = sections[0].querySelector('a[href^="#task"]').getAttribute("href");
+    assert.equal(new URLSearchParams(taskLink.split("?")[1]).get("from"), `#calendar?start=${start}`);
+    assert.equal(view.host.querySelector('[aria-label="Next 14 days"]').getAttribute("href"), "#calendar?start=2027-01-12");
+    const select = view.host.querySelector("select");
+    assert.deepEqual(
+      [...select.options].map((option) => option.textContent),
+      ["All spaces", "Personal", "Studio"],
+    );
+    await act(async () => {
+      select.value = selectedSpace;
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    assert.equal(window.location.hash, `#calendar?start=${start}&space=${selectedSpace}`);
+  } finally {
+    await view.close();
+  }
+});
+
+test("the weekly agenda shows a planned entry and its separate deadline", async () => {
+  const week = {
+    start: "2026-11-23",
+    entries: [{ task: task(), plannedDate: "2026-11-24", dueDate: "2026-11-26" }],
+  };
+  assertServerShape("WebWeek", week);
+  const view = await render(<WeekAgenda week={week} />);
+  try {
+    const entries = [...view.host.querySelectorAll("li a")];
+    assert.equal(entries.length, 2);
+    assert.match(entries[0].textContent, /Planned/);
+    assert.match(entries[1].textContent, /Due/);
+    assert.equal(entries[1].getAttribute("href"), `#task/${ids.task}?from=%23week`);
+  } finally {
+    await view.close();
+  }
+});
+
+test("quick capture keeps a daily draft and its request ID while retrying", async () => {
+  const requests = [];
+  const view = await render(
+    <Capture
+      lists={[]}
+      spaces={[]}
+      hasWritableList={false}
+      onCancel={() => {}}
+      onSubmit={(kind, input) => {
+        requests.push({ kind, ...input });
+        return requests.length > 1;
+      }}
+    />,
+  );
+  try {
+    const select = view.host.querySelector("#capture-kind");
+    await act(async () => {
+      select.value = "daily";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    const field = view.host.querySelector("textarea");
+    await act(async () => {
+      const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+      set.call(field, "A note for today");
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    const submit = () => view.host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => submit());
+    assert.equal(field.value, "A note for today");
+    assert.match(view.host.querySelector("[role=alert]").textContent, /Could not confirm/);
+    await act(async () => submit());
+    assert.equal(requests[0].kind, "daily");
+    assert.equal(requests[0].markdown, "A note for today");
+    assert.deepEqual(requests[1], requests[0]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("saved view results keep server order and link back to the same view page", async () => {
+  const viewRow = { id: ids.planning, spaceId: ids.studio, name: "Priority work" };
+  const first = task({ title: "Zulu" });
+  const second = task({ id: ids.entry, title: "Alpha" });
+  const href = `#view/${viewRow.id}?offset=0`;
+  const data = { view: viewRow, tasks: [first, second], offset: 0, total: 2 };
+  assertServerShape("WebSavedViewPage", data);
+  const view = await render(<ViewResults data={data} route={{ kind: "view", href }} />);
+  try {
+    const links = [...view.host.querySelectorAll("a.task-link")];
+    assert.deepEqual(
+      links.map((link) => link.textContent.trim()),
+      ["Zulu", "Alpha"],
+    );
+    assert.equal(links[0].getAttribute("href"), `#task/${first.id}?from=${encodeURIComponent(href)}`);
+  } finally {
+    await view.close();
+  }
+});
+
+test("standard views link to the seven task collections and retain paging when opening a task", async () => {
+  const picker = await render(<StandardViewPicker />);
+  try {
+    assert.deepEqual(
+      [...picker.host.querySelectorAll("a.list-row")].map((link) => link.textContent.trim()),
+      ["Today", "Upcoming", "Overdue", "Waiting", "Recently completed", "Assigned to me", "Delegated by me"],
+    );
+  } finally {
+    await picker.close();
+  }
+
+  const href = "#standard/delegated?offset=100";
+  const data = { tasks: [task()], offset: 100, total: 101 };
+  assertServerShape("WebStandardViewPage", data);
+  const result = await render(<ViewResults data={data} route={{ kind: "standard", name: "delegated", href }} />);
+  try {
+    assert.equal(result.host.querySelector("h1").textContent, "Delegated by me");
+    assert.equal(result.host.querySelector("a.task-link").getAttribute("href"), `#task/${ids.task}?from=${encodeURIComponent(href)}`);
+    assert.equal(result.host.querySelector("nav a").getAttribute("href"), "#standard/delegated?offset=0");
+  } finally {
+    await result.close();
+  }
+});
+
+test("feed management opens individual feeds and can follow and unfollow subscriptions", async () => {
+  const feed = { id: ids.task, title: "Publisher", url: "https://example.test/rss" };
+  const response = {
+    articles: [{ id: "fresh", title: "Fresh article", link: "https://example.test/article", publishedAt: null, excerpt: "<p>Excerpt</p>" }],
+  };
+  assertServerShape("WebFeed", feed);
+  assertServerShape("WebFeedArticles", response);
+  let requests = 0;
+  const loadArticles = async () => {
+    requests++;
+    return response;
+  };
+  const changes = [];
+  const save = async (path, body) => {
+    changes.push({ path, body });
+    return true;
+  };
+  const list = await render(<FeedManagement feeds={[feed]} canWrite save={save} />);
+  try {
+    assert.equal(list.host.querySelector("a.list-row").getAttribute("href"), `#feeds/${feed.id}`);
+    const field = list.host.querySelector("#feed-url");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(field, " https://new.example/rss ");
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      list.host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await act(async () => list.host.querySelector('button[aria-label="Unfollow Publisher"]').click());
+    assert.deepEqual(changes, [
+      { path: "/feeds/follow", body: { url: "https://new.example/rss" } },
+      { path: `/feeds/${feed.id}/unfollow`, body: null },
+    ]);
+    assert.equal(field.value, "");
+  } finally {
+    await list.close();
+  }
+
+  const reader = await render(<FeedViews feeds={[feed]} id={feed.id} session={{ deviceId: "device" }} loadArticles={loadArticles} />);
+  try {
+    assert.equal(requests, 1);
+    assert.equal(reader.host.querySelector("article a").getAttribute("href"), response.articles[0].link);
+    assert.equal(reader.host.querySelector("article p").textContent, "<p>Excerpt</p>");
+  } finally {
+    await reader.close();
+  }
+});
+
+test("a shared reader shows its owner space and file links, and clears when the item is gone", async () => {
+  const page = {
+    id: ids.task,
+    title: "Shared reference",
+    spaceId: ids.studio,
+    markdown: "Body",
+    position: 0,
+    attachments: [{ id: ids.entry, name: "Reference file" }],
+  };
+  assertServerShape("WebPage", page);
+  const route = { kind: "pages", id: page.id };
+  const visible = await render(<ReadingView route={route} data={page} spaces={spaces} />);
+  try {
+    assert.match(visible.host.textContent, /Studio/);
+    assert.equal(visible.host.querySelector(`a[href="/v1/web/attachments/${ids.entry}"]`).textContent, "Reference file");
+  } finally {
+    await visible.close();
+  }
+  const removed = await render(<ReadingView route={route} data={null} spaces={spaces.slice(0, 1)} />);
+  try {
+    assert.match(removed.host.textContent, /Item unavailable/);
+    assert.doesNotMatch(removed.host.textContent, /Shared reference|Reference file|Body/);
+  } finally {
+    await removed.close();
+  }
+});
+
+test("Pages opens subpages in sibling order and keeps links to their parent", async () => {
+  const page = (id, title, parentId, options = {}) => ({ id, title, parentId, position: 0, spaceId: ids.studio, markdown: "", ...options });
+  const parent = page(ids.task, "Projects");
+  const child = page(ids.planning, "Zulu", parent.id);
+  const sibling = page(ids.entry, "Alpha", parent.id, { position: 1 });
+  const grandchild = page(ids.removed, "Draft", child.id);
+  const orphan = page(ids.me, "Recovered", ids.personal);
+  const foreign = page(ids.omar, "Personal reference", parent.id, { spaceId: ids.personal });
+  const daily = page(ids.inbox, "Daily log", parent.id, { dailyDate: "2026-12-05" });
+  const pages = [child, grandchild, parent, orphan, foreign, daily, sibling];
+  pages.forEach((item) => assertServerShape("WebPage", item));
+
+  const route = { kind: "pages" };
+  const links = (view, selector = "a.list-row") => [...view.host.querySelectorAll(selector)].map((link) => link.getAttribute("href"));
+  const href = (item) => `#pages/${item.id}`;
+  const index = await render(<ReadingView route={route} data={pages} spaces={spaces} />);
+  try {
+    assert.deepEqual(links(index), [href(foreign), href(parent), href(orphan), href(daily)]);
+    assert.match(index.host.textContent, /2 subpages/);
+    assert.match(index.host.textContent, /Daily pages/);
+  } finally {
+    await index.close();
+  }
+
+  const root = await render(<ReadingView route={{ ...route, id: parent.id }} data={parent} spaces={spaces} pages={pages} />);
+  try {
+    assert.deepEqual(links(root, 'section[aria-label="Subpages"] a'), [href(child), href(sibling)]);
+  } finally {
+    await root.close();
+  }
+
+  const nested = await render(<ReadingView route={{ ...route, id: child.id }} data={child} spaces={spaces} pages={pages} />);
+  try {
+    assert.deepEqual(links(nested, "a.back, a.list-row"), [href(parent), href(grandchild)]);
+  } finally {
+    await nested.close();
+  }
+
+  const fromSearch = { ...route, id: grandchild.id, back: "#search?q=draft" };
+  const found = await render(<ReadingView route={fromSearch} data={grandchild} spaces={spaces} pages={pages} />);
+  try {
+    assert.deepEqual(links(found, "a"), [fromSearch.back, href(child)]);
+  } finally {
+    await found.close();
   }
 });

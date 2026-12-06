@@ -107,6 +107,7 @@ async function readOffline(path) {
     if (source) record = { ...source, data: source.data.tasks.find((task) => task.id === id) };
   }
   return {
+    deviceId: snapshot.deviceId,
     data: record?.data ?? null,
     updatedAt: record?.updatedAt,
     spaces,
@@ -230,14 +231,15 @@ export function useMobileData(path) {
         if (signal.aborted) return;
         const options = { signal, session };
         const listPicker = request("/lists", options);
-        const [data, groups, appearance] = await Promise.all([
+        const [data, groups, appearance, pages] = await Promise.all([
           path === "/lists" ? listPicker : request(path, options),
           listPicker,
           request("/appearance", options),
+          path.startsWith("/pages/") ? request("/pages", options) : null,
         ]);
         if (signal.aborted) return;
         const spaces = groups.spaces;
-        setState({ mode: "ready", path, data, spaces, lists: spaces.flatMap((space) => space.lists), appearance, session });
+        setState({ mode: "ready", path, data, spaces, lists: spaces.flatMap((space) => space.lists), appearance, session, pages });
         void storeViews(session.deviceId, path, data, groups, appearance).catch(() => undefined);
       } catch (error) {
         if (signal.aborted) return;
@@ -264,7 +266,7 @@ export function useMobileData(path) {
     state.path === path
       ? state
       : { ...emptyView, lists: state.lists, spaces: state.spaces, session: state.session, appearance: state.appearance };
-  return { ...current, connected, refresh };
+  return { ...current, connected, refresh, revision };
 }
 
 export async function writeTask(session, path, body) {
@@ -273,4 +275,8 @@ export async function writeTask(session, path, body) {
 
 export async function searchContent(session, query, signal) {
   return request(`/search?q=${encodeURIComponent(query)}`, { session, signal });
+}
+
+export async function readFeedArticles(session, id, signal) {
+  return request(`/feeds/${id}/articles`, { session, signal });
 }

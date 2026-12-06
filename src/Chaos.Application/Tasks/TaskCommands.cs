@@ -795,7 +795,7 @@ public sealed class TaskCommands(IApplicationStore store, IIdGenerator ids, Time
         var applied = await ApplyTaskUpdateAsync(session, updated, task.Version, token);
 
         if (applied.RecurrenceOccurrenceKey is not null && targetStatus == TaskItemStatus.Done)
-            await RecurrenceCommands.AdvanceAsync(session, ids, applied, now, token);
+            await RecurrenceCommands.AdvanceAsync(session, applied, now, token);
 
         return applied;
     }

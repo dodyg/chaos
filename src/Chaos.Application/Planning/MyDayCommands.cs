@@ -22,6 +22,9 @@ public enum DaySuggestionReason
 
 public sealed record DaySuggestion(TaskRecord Task, string ContainerName, DaySuggestionReason Reason);
 
+/// <summary>A named group of the day's tasks on My Day. Sections belong to one day plan and never change a task.</summary>
+public sealed record DaySection(string Id, string Name);
+
 /// <summary>The profile's local today and when the next local date begins (for rollover refresh).</summary>
 public sealed record DayClock(DateOnly Today, DateTimeOffset NextDayStartsAtUtc, string ZoneId);
 
@@ -43,10 +46,15 @@ public sealed record DaySummary(
     int BusyMinutes = 0,
     int FreeMinutes = 0,
     bool MeetingsDontFit = false,
-    IReadOnlyList<CalendarMeeting>? Meetings = null);
+    IReadOnlyList<CalendarMeeting>? Meetings = null,
+    IReadOnlyList<DaySection>? Sections = null,
+    IReadOnlyDictionary<string, string>? SectionOf = null);
 
 public sealed record DayItemCommand(string OperationId, DateOnly Date, string TaskId);
 public sealed record DayMoveCommand(string OperationId, DateOnly Date, string TaskId, int Index);
+public sealed record DaySectionsCommand(string OperationId, DateOnly Date, IReadOnlyList<DaySection> Sections);
+/// <param name="SectionId">The section to put the task under; null takes it out of any section.</param>
+public sealed record DayAssignSectionCommand(string OperationId, DateOnly Date, string TaskId, string? SectionId);
 /// <summary>Carries open items of <see cref="FromDate"/> to the next date; null task IDs means every open item.</summary>
 public sealed record DayCarryOverCommand(string OperationId, DateOnly FromDate, IReadOnlyList<string>? TaskIds);
 /// <param name="Changed">How many items this operation added, removed, moved or carried.</param>
@@ -258,9 +266,18 @@ public sealed class MyDayCommands(IApplicationStore store, TimeProvider clock)
 
                 var wanted = command.TaskIds is null ? null : new HashSet<string>(command.TaskIds, StringComparer.Ordinal);
                 var carried = 0;
+                // The next day gets the sections of this one unless it already has its own.
+                var sourceSections = DayPlanning.ReadSections(source);
+                if (sourceSections.Count > 0 && DayPlanning.ReadSections(target).Count == 0)
+                {
+                    target = await DayPlanning.SetSectionsAsync(session, target, sourceSections, now, token);
+                }
+
+                var targetSections = DayPlanning.ReadSections(target).Select(section => section.Id).ToHashSet(StringComparer.Ordinal);
                 foreach (var item in await OpenItemsAsync(session, source.Id, token))
                 {
-                    if ((wanted is null || wanted.Contains(item.TaskId)) && await DayPlanning.PlaceAsync(session, target, item.TaskId, DayPlanItemOrigin.CarryOver, now, token))
+                    var section = item.SectionId is { } id && targetSections.Contains(id) ? id : null;
+                    if ((wanted is null || wanted.Contains(item.TaskId)) && await DayPlanning.PlaceAsync(session, target, item.TaskId, DayPlanItemOrigin.CarryOver, now, token, section))
                     {
                         carried++;
                     }
@@ -269,6 +286,92 @@ public sealed class MyDayCommands(IApplicationStore store, TimeProvider clock)
                 return carried;
             },
             ct);
+
+    private const int MaxSections = 30;
+    private const int MaxSectionNameLength = 60;
+
+    /// <summary>
+    /// Replaces the day's section list (names, order, additions, removals). Tasks under a section that is gone
+    /// fall back to no section. Each device sends the whole list; the latest write wins.
+    /// </summary>
+    public Task<DayChangeResult> SetSectionsAsync(DaySectionsCommand command, CancellationToken ct = default)
+    {
+        var sections = ValidateSections(command.Sections);
+        return MutateAsync(command.OperationId, "myday.sections", new { date = command.Date, sections }, command.Date, async (session, _, plan, now, token) =>
+        {
+            var current = DayPlanning.ReadSections(plan);
+            if (current.SequenceEqual(sections))
+            {
+                return 0;
+            }
+
+            await DayPlanning.SetSectionsAsync(session, plan, sections, now, token);
+            var kept = sections.Select(section => section.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var item in await session.DayPlans.ListItemsAsync(plan.Id, includeRemoved: false, token))
+            {
+                if (item.SectionId is { } id && !kept.Contains(id))
+                {
+                    await DayPlanning.UpdateItemAsync(session, item with { SectionId = null, UpdatedAtUtc = now, Version = item.Version + 1 }, item.Version, token);
+                }
+            }
+
+            return 1;
+        }, ct);
+    }
+
+    /// <summary>Puts a task under one of the day's sections, or takes it out of its section. The task itself is not edited.</summary>
+    public Task<DayChangeResult> AssignSectionAsync(DayAssignSectionCommand command, CancellationToken ct = default) =>
+        MutateAsync(command.OperationId, "myday.assignSection", new { date = command.Date, taskId = command.TaskId, sectionId = command.SectionId }, command.Date, async (session, _, plan, now, token) =>
+        {
+            var item = await session.DayPlans.FindItemAsync(plan.Id, command.TaskId, token);
+            if (item is null || item.RemovedAtUtc is not null)
+            {
+                throw AppException.NotFound("This task is not on this day any more. Refresh My Day.");
+            }
+
+            if (command.SectionId is { } id && !DayPlanning.ReadSections(plan).Any(section => section.Id == id))
+            {
+                throw AppException.Validation("sectionId", "This section no longer exists. Refresh My Day.");
+            }
+
+            if (item.SectionId == command.SectionId)
+            {
+                return 0;
+            }
+
+            await DayPlanning.UpdateItemAsync(session, item with { SectionId = command.SectionId, UpdatedAtUtc = now, Version = item.Version + 1 }, item.Version, token);
+            return 1;
+        }, ct);
+
+    private static IReadOnlyList<DaySection> ValidateSections(IReadOnlyList<DaySection>? sections)
+    {
+        sections ??= [];
+        if (sections.Count > MaxSections)
+        {
+            throw AppException.Validation("sections", $"A day can have at most {MaxSections} sections.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var clean = new List<DaySection>();
+        foreach (var section in sections)
+        {
+            var id = section.Id?.Trim() ?? string.Empty;
+            var name = section.Name?.Trim() ?? string.Empty;
+            if (id.Length is 0 or > 64 || !seen.Add(id))
+            {
+                throw AppException.Validation("sections", "Each section needs its own ID.");
+            }
+
+            if (name.Length is 0 || name.Length > MaxSectionNameLength)
+            {
+                throw AppException.Validation("sections", $"A section name needs 1 to {MaxSectionNameLength} characters.");
+            }
+
+            clean.Add(new DaySection(id, name));
+        }
+
+        return clean;
+    }
 
     private async Task<DayChangeResult> MutateAsync(
         string operationId,
@@ -328,8 +431,12 @@ public sealed class MyDayCommands(IApplicationStore store, TimeProvider clock)
         var plan = await session.DayPlans.FindAsync(context.Profile.Id, date, token);
         if (plan is null)
         {
-            return new DaySummary(date, ClockOf(context), false, 0, 0, 0, 0, availability.TotalMinutes, availability.WorkMinutes, 0, busy, free, false, meetings.Meetings);
+            return new DaySummary(date, ClockOf(context), false, 0, 0, 0, 0, availability.TotalMinutes, availability.WorkMinutes, 0, busy, free, false, meetings.Meetings, []);
         }
+
+        var sections = DayPlanning.ReadSections(plan);
+        var sectionIds = sections.Select(section => section.Id).ToHashSet(StringComparer.Ordinal);
+        var sectionOf = new Dictionary<string, string>(StringComparer.Ordinal);
 
         int open = 0, finished = 0, minutes = 0, unknown = 0, work = 0;
         foreach (var item in await session.DayPlans.ListItemsAsync(plan.Id, includeRemoved: false, token))
@@ -338,6 +445,11 @@ public sealed class MyDayCommands(IApplicationStore store, TimeProvider clock)
             if (task is null || await session.Containers.GetAsync(task.ContainerId, token) is null)
             {
                 continue;
+            }
+
+            if (item.SectionId is { } sectionId && sectionIds.Contains(sectionId))
+            {
+                sectionOf[task.Id] = sectionId;
             }
 
             if (task.IsTerminal)
@@ -362,7 +474,7 @@ public sealed class MyDayCommands(IApplicationStore store, TimeProvider clock)
         }
 
         return new DaySummary(date, ClockOf(context), true, open, finished, minutes, unknown, availability.TotalMinutes, availability.WorkMinutes, work,
-            busy, free, busy > 0 && minutes > free, meetings.Meetings);
+            busy, free, busy > 0 && minutes > free, meetings.Meetings, sections, sectionOf);
     }
 
     /// <summary>The day's available and work time from My Week: a confirmed override, else the weekday rule, else the default.</summary>

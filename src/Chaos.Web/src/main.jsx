@@ -10,22 +10,25 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Rss,
   Search,
   StickyNote,
   WifiOff,
-  X,
 } from "lucide-react";
-import { forgetOfflineSession, useMobileData, writeTask } from "./mobileData.js";
-import { canChangeIn, ListPicker, roleSentence, spaceOf, TaskDetail, TaskList, VIEWER } from "./TaskViews.jsx";
+import { forgetOfflineSession, readFeedArticles, useMobileData, writeTask } from "./mobileData.js";
+import { canChangeIn, ListPicker, namesOf, roleSentence, spaceOf, TaskDetail, TaskList, VIEWER } from "./TaskViews.jsx";
 import { usePwa } from "./usePwa.js";
-import { MarkdownNotes } from "./MarkdownNotes.jsx";
+import { TaskEditDialog } from "./TaskEditDialog.jsx";
+import { WeekAgenda } from "./PlanningViews.jsx";
+import { CalendarAgenda, calendarHref } from "./CalendarAgenda.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
-import DrawingView from "./DrawingView.jsx";
+import { FeedViews } from "./FeedViews.jsx";
+import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Capture } from "./Capture.jsx";
 import { applyTheme, defaultTheme, parseTheme } from "../../Chaos.Desktop/frontend/src/appearance";
 import { dayBackgroundStyle, sceneBackgroundStyle } from "./appearance.js";
 import { pageContent } from "./pageContent.js";
@@ -42,21 +45,55 @@ function getRoute(hash) {
   const [kind, value] = path.split("/");
   const id = value?.toLowerCase();
   if (kind === "search") return { kind, path: "/today", query: new URLSearchParams(query).get("q") ?? "", tab: "search" };
+  if (kind === "feeds") return { kind, manage: value === "manage", id: guid.test(id) ? id : null, path: "/feeds", tab: "feeds" };
   if (kind === "list" && guid.test(id)) return { kind, id, path: `/lists/${id}/tasks`, href: `#list/${id}`, tab: "lists" };
+  if (kind === "views") return { kind, path: "/views", tab: "lists" };
+  if (kind === "standard-views") return { kind, path: "/lists", tab: "lists" };
+  if ((kind === "view" && guid.test(id)) || kind === "assigned" || (kind === "standard" && Object.hasOwn(standardViews, value))) {
+    const requested = Number(new URLSearchParams(query).get("offset"));
+    const offset = Number.isSafeInteger(requested) && requested > 0 && requested <= 2147483647 ? requested : 0;
+    if (kind === "view") return { kind, id, path: `/views/${id}?offset=${offset}`, href: `#view/${id}?offset=${offset}`, tab: "lists" };
+    const name = kind === "assigned" ? "assigned" : value;
+    return {
+      kind: "standard",
+      name,
+      path: `/standard-views/${name}?offset=${offset}`,
+      href: `#standard/${name}?offset=${offset}`,
+      tab: "lists",
+    };
+  }
+  if (kind === "week") return { kind, path: "/week", href: "#week", tab: "today" };
+  if (kind === "calendar") {
+    const params = new URLSearchParams(query);
+    const start = params.get("start");
+    const space = params.get("space")?.toLowerCase();
+    const selectedSpace = guid.test(space) ? space : null;
+    const href = calendarHref(/^\d{4}-\d{2}-\d{2}$/.test(start ?? "") ? start : null, selectedSpace);
+    return { kind, path: `/${href.slice(1)}`, selectedSpace, tab: "today" };
+  }
   if (kind === "task" && guid.test(id)) {
     const from = new URLSearchParams(query).get("from");
+    const fromCalendar = /^#calendar(?:\?|$)/.test(from ?? "");
     const back =
-      from === "#lists" || from?.startsWith("#search?") || from === "#search" || (from?.startsWith("#list/") && guid.test(from.slice(6)))
+      fromCalendar ||
+      from === "#week" ||
+      from === "#assigned" ||
+      /^#standard\/[a-z-]+\?offset=\d+$/.test(from ?? "") ||
+      from === "#lists" ||
+      /^#view\/[0-9a-f-]{36}\?offset=\d+$/.test(from ?? "") ||
+      from?.startsWith("#search?") ||
+      from === "#search" ||
+      (from?.startsWith("#list/") && guid.test(from.slice(6)))
         ? from
         : "#my-day";
-    return { kind, id, path: `/tasks/${id}`, back, tab: back === "#my-day" ? "today" : "lists" };
+    return { kind, id, path: `/tasks/${id}`, back, tab: fromCalendar || back === "#my-day" || back === "#week" ? "today" : "lists" };
   }
   if (kind === "pad" || kind === "pages") {
     const from = new URLSearchParams(query).get("from");
     return {
       kind,
       id: guid.test(id) ? id : null,
-      path: `/${kind}`,
+      path: guid.test(id) ? `/${kind}/${id}` : `/${kind}`,
       tab: kind,
       back: from === "#search" || from?.startsWith("#search?") ? from : null,
     };
@@ -90,11 +127,18 @@ function App() {
     }
   }, [view.appearance?.theme]);
   const [composer, setComposer] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const inFlight = useRef(false);
   const canWrite = view.mode === "ready" && view.connected;
-  const canAdd = canWrite && view.lists.some((list) => !list.isArchived && canChangeIn(view.spaces, list.spaceId));
+  const hasWritableList = view.lists.some((list) => !list.isArchived && canChangeIn(view.spaces, list.spaceId));
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timeout = window.setTimeout(() => setFeedback((current) => (current === feedback ? null : current)), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
 
   async function save(path, body, message) {
     if (!canWrite || inFlight.current) return false;
@@ -102,12 +146,12 @@ function App() {
     setBusy(true);
     setFeedback(null);
     try {
-      await writeTask(view.session, path, body);
+      const result = await writeTask(view.session, path, body);
       if (path === "/signout") {
         await forgetOfflineSession();
         location.replace("/app/");
       } else {
-        setFeedback({ text: message });
+        setFeedback({ text: typeof message === "function" ? message(result) : message });
         view.refresh();
       }
       return true;
@@ -123,21 +167,35 @@ function App() {
 
   function act(task, action) {
     const message = {
-      complete: "Task completed.",
+      complete: (updated) => {
+        if (updated.nextOccurrence) {
+          const { date, assignees } = updated.nextOccurrence;
+          const hosts = namesOf(assignees);
+          return `Next occurrence ${readDate(date)}${hosts ? ` · ${hosts}` : ""}.`;
+        }
+        if (updated.eachMustComplete && !updated.isTerminal) {
+          const waiting = namesOf(updated.assignees.filter((assignee) => !assignee.completedAt));
+          if (waiting) return `Your completion was recorded. Waiting for ${waiting}.`;
+        }
+        return "Task completed.";
+      },
       reopen: "Task reopened.",
       "add-to-my-day": "Task added to My Day.",
       "remove-from-my-day": "Task removed from My Day.",
     }[action];
-    void save(`/tasks/${task.id}/${action}`, null, message);
+    return save(`/tasks/${task.id}/${action}`, null, message);
   }
 
   const hasNavigation = view.mode !== "signed-out";
   const busyLabel = busy ? "Saving…" : feedback?.text;
-  const page = route.kind === "pages" && route.id && Array.isArray(view.data) ? view.data.find((item) => item.id === route.id) : null;
+  const page = view.connected && route.kind === "pages" && route.id ? view.data : null;
   const pageBackground = page ? sceneBackgroundStyle(pageContent(page.markdown).background) : undefined;
-  const background = route.kind === "today" ? dayBackgroundStyle(view.appearance?.background) : pageBackground;
+  const personalBackground = route.kind === "today" || route.kind === "feeds" ? dayBackgroundStyle(view.appearance?.background) : undefined;
+  const feedBackground = route.kind === "feeds" ? personalBackground : undefined;
+  const contentBackground = route.kind === "today" ? personalBackground : pageBackground;
   return (
     <>
+      {feedBackground && <div className="feed-backdrop" aria-hidden="true" style={feedBackground} />}
       <a
         className="skip"
         href="#content"
@@ -206,8 +264,8 @@ function App() {
 
       <main
         id="content"
-        className={`content ${background ? (page ? "page-content" : "day-content") : ""}`}
-        style={background}
+        className={`content ${feedBackground ? "feed-content" : contentBackground ? (page ? "page-content" : "day-content") : ""}`}
+        style={contentBackground}
         tabIndex={-1}
       >
         {pwa.reloadForUpdate && (
@@ -242,9 +300,29 @@ function App() {
             </Button>
           </section>
         ) : (
-          <Screen route={route} view={view} canWrite={canWrite && !busy} act={act} />
+          <Screen
+            route={route}
+            view={view}
+            canWrite={canWrite && !busy}
+            act={act}
+            save={save}
+            edit={(task) => setEditing({ task, deviceId: view.session.deviceId })}
+          />
         )}
       </main>
+
+      {editing &&
+        route.id === editing.task.id &&
+        ((view.mode === "offline" && view.deviceId === editing.deviceId) ||
+          (view.session?.deviceId === editing.deviceId && view.data?.canChange)) && (
+          <TaskEditDialog
+            task={editing.task}
+            disabled={!canWrite || busy}
+            busy={busy}
+            onCancel={() => setEditing(null)}
+            onSubmit={(body) => save(`/tasks/${editing.task.id}/edit`, body, "Task updated.")}
+          />
+        )}
 
       {hasNavigation && (
         <footer className="dock">
@@ -266,37 +344,66 @@ function App() {
                 <BookOpen />
                 Pages
               </a>
+              <a href="#feeds" aria-current={route.tab === "feeds" ? "page" : undefined}>
+                <Rss />
+                Feeds
+              </a>
             </nav>
-            <Button className="mobile-action" disabled={!canAdd || busy} onClick={() => setComposer(true)}>
+            <Button
+              className="mobile-action"
+              aria-label="Capture"
+              disabled={!canWrite || busy}
+              onClick={() => setComposer(view.session.deviceId)}
+            >
               <Plus size={21} />
-              Add task
+              <span className="dock-capture-label">Capture</span>
             </Button>
           </div>
         </footer>
       )}
 
-      {composer && (
-        <Capture
-          lists={view.lists.filter((list) => !list.isArchived && canChangeIn(view.spaces, list.spaceId))}
-          spaces={view.spaces}
-          listId={route.kind === "list" ? route.id : undefined}
-          disabled={!canWrite || busy}
-          onCancel={() => setComposer(false)}
-          onSubmit={async (body) => {
-            const saved = await save("/tasks", body, "Task added.");
-            if (saved) setComposer(false);
-            return saved;
-          }}
-        />
-      )}
+      {composer &&
+        view.mode !== "signed-out" &&
+        (view.session?.deviceId === composer || (view.mode === "offline" && view.deviceId === composer)) && (
+          <Capture
+            lists={view.lists.filter((list) => !list.isArchived && canChangeIn(view.spaces, list.spaceId))}
+            spaces={view.spaces}
+            hasWritableList={hasWritableList}
+            listId={route.kind === "list" ? route.id : undefined}
+            disabled={!canWrite || busy}
+            onCancel={() => setComposer(false)}
+            onSubmit={async (kind, body) => {
+              const [path, message] = {
+                task: ["/tasks", "Task added."],
+                pad: ["/pad", "Pad note saved."],
+                daily: ["/pages/daily/append", "Daily page updated."],
+              }[kind];
+              const saved = await save(path, body, message);
+              if (saved) setComposer(false);
+              return saved;
+            }}
+          />
+        )}
     </>
   );
 }
 
-function Screen({ route, view, canWrite, act }) {
-  const { data, mode, lists, spaces } = view;
+function Screen({ route, view, canWrite, act, save, edit }) {
+  const { mode, lists, spaces } = view;
+  const onlineReference = ["pad", "pages", "view", "views", "standard", "feeds", "calendar"].includes(route.kind);
+  const data = onlineReference && !view.connected ? null : view.data;
   if (route.kind === "search" && mode !== "loading" && mode !== "error")
-    return <SearchScreen initialQuery={route.query} session={view.session} offline={mode === "offline" || !view.connected} />;
+    return (
+      <SearchScreen
+        initialQuery={route.query}
+        session={view.session}
+        revision={view.revision}
+        offline={mode === "offline" || !view.connected}
+        canWrite={canWrite}
+        dayTaskIds={data?.tasks.map((task) => task.id)}
+        addToDay={(task) => act(task, "add-to-my-day")}
+      />
+    );
   if (mode === "loading")
     return (
       <p className="placeholder" role="status">
@@ -311,23 +418,33 @@ function Screen({ route, view, canWrite, act }) {
         <Button variant="outline" className="mobile-action" onClick={view.refresh}>
           Try again
         </Button>
+        {route.kind === "calendar" && route.path !== "/calendar" && (
+          <Button asChild variant="link" className="text-button">
+            <a href="#calendar">Open today’s calendar</a>
+          </Button>
+        )}
       </div>
     );
   if (!data)
     return (
       <div className="empty">
         <h1>
-          {route.kind === "today"
-            ? "My Day"
-            : route.kind === "task"
-              ? "Task"
-              : route.kind === "pad"
-                ? "Personal pad"
-                : route.kind === "pages"
-                  ? "Pages"
-                  : "Lists"}
+          {{
+            today: "My Day",
+            week: "My Week",
+            calendar: "Calendar",
+            assigned: "Assigned to me",
+            task: "Task",
+            pad: "Personal pad",
+            pages: "Pages",
+            feeds: "Feeds",
+          }[route.kind] ?? "Lists"}
         </h1>
-        <p>This view has not been saved on this device. Reconnect to open it.</p>
+        <p>
+          {route.kind === "calendar"
+            ? "Reconnect to view your calendar."
+            : "This view has not been saved on this device. Reconnect to open it."}
+        </p>
         <Button asChild variant="link" className="text-button">
           <a href="#my-day">Back to My Day</a>
         </Button>
@@ -343,11 +460,43 @@ function Screen({ route, view, canWrite, act }) {
         canWrite={canWrite}
         offline={mode === "offline"}
         act={act}
+        edit={edit}
+        send={save}
       />
     );
   }
-  if (route.kind === "lists") return <ListPicker spaces={data.spaces} />;
-  if (route.kind === "pad" || route.kind === "pages") return <ReadingView route={route} items={data} />;
+  if (route.kind === "week") return <WeekAgenda week={data} />;
+  if (route.kind === "calendar") return <CalendarAgenda agenda={data} spaces={spaces} selectedSpace={route.selectedSpace} />;
+  if (route.kind === "feeds")
+    return (
+      <FeedViews
+        feeds={data}
+        id={route.id}
+        manage={route.manage}
+        session={view.session}
+        loadArticles={readFeedArticles}
+        canWrite={canWrite}
+        save={save}
+      />
+    );
+  if (route.kind === "standard-views") return <StandardViewPicker />;
+  if (route.kind === "lists")
+    return (
+      <>
+        <nav className="list-shortcuts" aria-label="List shortcuts">
+          <a className="back" href="#standard-views">
+            Standard views
+          </a>
+          <a className="back" href="#views">
+            Saved views
+          </a>
+        </nav>
+        <ListPicker spaces={data.spaces} />
+      </>
+    );
+  if (route.kind === "views") return <ViewPicker views={data} spaces={spaces} />;
+  if (route.kind === "view" || route.kind === "standard") return <ViewResults data={data} route={route} canWrite={canWrite} act={act} />;
+  if (route.kind === "pad" || route.kind === "pages") return <ReadingView route={route} data={data} spaces={spaces} pages={view.pages} />;
 
   const today = route.kind === "today";
   // A shared list carries its space and the caller's role there; a viewer reads it, as on the desktop.
@@ -375,6 +524,16 @@ function Screen({ route, view, canWrite, act }) {
           {open.length} open
         </Badge>
       </div>
+      {today && (
+        <nav className="list-shortcuts" aria-label="Planning shortcuts">
+          <a className="back" href="#week">
+            My Week
+          </a>
+          <a className="back" href="#calendar">
+            Calendar
+          </a>
+        </nav>
+      )}
       {space?.isShared && (
         <p className={viewer ? "notice" : "reading-meta"} role={viewer ? "status" : undefined}>
           {space.name} · {roleSentence(space.role)}
@@ -417,7 +576,21 @@ function Screen({ route, view, canWrite, act }) {
           </p>
         </div>
       )}
-      {open.length > 0 && <TaskList tasks={open} route={route} canWrite={canWrite} act={act} />}
+      {today && mode === "ready" && <CarryDay key={data.date} date={data.date} canWrite={canWrite} save={save} />}
+      {open.length > 0 && (
+        <TaskList
+          tasks={open}
+          route={route}
+          canWrite={canWrite}
+          act={act}
+          move={
+            today
+              ? (taskId, relativeTo, before) =>
+                  save("/today/move", { date: data.date, taskId, relativeTo, before }, "My Day order updated.")
+              : undefined
+          }
+        />
+      )}
       {closed.length > 0 && (
         <section className="closed-tasks">
           <h2>
@@ -430,212 +603,34 @@ function Screen({ route, view, canWrite, act }) {
   );
 }
 
-function ReadingView({ route, items }) {
-  const isPad = route.kind === "pad";
-  const label = isPad ? "Personal pad" : "Pages";
-  const selected = items.find((item) => item.id === route.id);
-  const markdown = selected ? (isPad ? selected.markdown : pageContent(selected.markdown).body) : "";
-  const title = (item) =>
-    isPad
-      ? item.kind === 1
-        ? "Drawing"
-        : item.markdown
-            .split("\n")
-            .map((line) => line.replace(/!?\[([^\]]*)\]\(chaos:attachment\/[0-9a-fA-F-]+\)/g, "$1").replace(/^\s*#+\s*/, ""))
-            .find((line) => line.trim())
-            ?.slice(0, 100) || "Empty note"
-      : item.title || "Untitled";
-  if (route.id)
-    return (
-      <>
-        <a className="back" href={route.back ?? `#${route.kind}`}>
-          <ChevronLeft size={18} />
-          {route.back ? "Search" : label}
-        </a>
-        {selected ? (
-          <>
-            <div className="screen-heading task-heading">
-              <h1>{title(selected)}</h1>
-            </div>
-            {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
-            {isPad && selected.kind === 1 ? (
-              selected.strokes ? (
-                <DrawingView strokes={selected.strokes} width={selected.drawingWidth} height={selected.drawingHeight} />
-              ) : (
-                <p className="reading-meta">This drawing has not synced yet.</p>
-              )
-            ) : markdown.trim() ? (
-              <MarkdownNotes>{markdown}</MarkdownNotes>
-            ) : (
-              <p className="reading-meta">No content.</p>
-            )}
-          </>
-        ) : (
-          <div className="empty">
-            <h1>Item unavailable</h1>
-            <p>It may have been deleted or is no longer synced.</p>
-          </div>
-        )}
-      </>
-    );
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const location = (item) => {
-    if (item.dailyDate) return `Daily page - ${readDate(item.dailyDate)}`;
-    const parents = [],
-      seen = new Set([item.id]);
-    let parent = byId.get(item.parentId);
-    while (parent && !seen.has(parent.id)) {
-      seen.add(parent.id);
-      parents.unshift(parent.title || "Untitled");
-      parent = byId.get(parent.parentId);
-    }
-    return parents.join(" / ");
-  };
-  const rows = (entries) => (
-    <ul className="rows">
-      {entries.map((item) => (
-        <li key={item.id}>
-          <a className="list-row" href={`#${route.kind}/${item.id}`}>
-            <span className="list-icon">{isPad ? <StickyNote /> : item.dailyDate ? <CalendarDays /> : <BookOpen />}</span>
-            <span className="row-title">
-              {title(item)}
-              {(isPad ? item.isArchived : location(item)) && <small>{isPad ? "Archived" : location(item)}</small>}
-            </span>
-            <ChevronRight className="row-arrow" size={18} />
-          </a>
-        </li>
-      ))}
-    </ul>
-  );
-  const pages = isPad ? [] : items.filter((item) => !item.dailyDate);
-  const dailyPages = isPad
-    ? []
-    : items.filter((item) => item.dailyDate).sort((a, b) => b.dailyDate.localeCompare(a.dailyDate) || a.id.localeCompare(b.id));
+function CarryDay({ date, canWrite, save }) {
+  const previous = new Date(date + "T00:00:00Z");
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  const yesterday = previous.toISOString().slice(0, 10);
+  const [fromDate, setFromDate] = useState(yesterday);
   return (
-    <>
-      <div className="screen-heading">
-        <h1>{label}</h1>
-        <Badge variant="secondary" className="count">
-          {items.length}
-        </Badge>
-      </div>
-      {!items.length ? (
-        <div className="empty">
-          <div className="empty-icon">{isPad ? <StickyNote /> : <BookOpen />}</div>
-          <h2>No synced {isPad ? "notes" : "pages"} yet</h2>
-          <p>Notes and pages synced from your desktop will appear here.</p>
-        </div>
-      ) : isPad ? (
-        rows(items)
-      ) : (
-        <>
-          {pages.length > 0 && (
-            <section className="page-section" aria-labelledby="pages-heading">
-              <h2 id="pages-heading">
-                Pages <span>{pages.length}</span>
-              </h2>
-              {rows(pages)}
-            </section>
-          )}
-          {dailyPages.length > 0 && (
-            <section className="page-section" aria-labelledby="daily-pages-heading">
-              <h2 id="daily-pages-heading">
-                Daily pages <span>{dailyPages.length}</span>
-              </h2>
-              {rows(dailyPages)}
-            </section>
-          )}
-        </>
-      )}
-    </>
-  );
-}
-
-function Capture({ lists, spaces, listId, disabled, onCancel, onSubmit }) {
-  const dialog = useRef(null);
-  const request = useRef(null);
-  const [error, setError] = useState(null);
-  const [title, setTitle] = useState("");
-  const [list, setList] = useState(lists.find((item) => item.id === listId)?.id ?? lists.find((item) => item.isInbox)?.id ?? "");
-  const [planned, setPlanned] = useState("");
-  useEffect(() => {
-    dialog.current.showModal();
-  }, []);
-
-  async function submit(event) {
-    event.preventDefault();
-    const cleaned = title.trim();
-    if (!cleaned || Array.from(cleaned).length > 500) {
-      setError("Enter a task title of up to 500 characters.");
-      return;
-    }
-    setError(null);
-    const input = { title: cleaned, listId: list || null, plannedDate: planned || null };
-    const signature = JSON.stringify(input);
-    if (request.current?.signature !== signature) request.current = { signature, id: crypto.randomUUID() };
-    const saved = await onSubmit({ ...input, requestId: request.current.id });
-    if (!saved) setError("Could not confirm the save. Try again when connected.");
-  }
-
-  return (
-    <dialog ref={dialog} className="composer" aria-labelledby="capture-heading" onCancel={onCancel}>
-      <form onSubmit={submit}>
-        <div className="composer-heading">
-          <h2 id="capture-heading">Add task</h2>
-          <Button type="button" variant="ghost" size="icon" className="icon-button" aria-label="Close" onClick={onCancel}>
-            <X />
-          </Button>
-        </div>
-        <Label htmlFor="title">Title</Label>
+    <details className="carry-day">
+      <summary>Carry unfinished tasks</summary>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save("/today/carry", { date, fromDate }, "Carry-forward complete.");
+        }}
+      >
+        <Label htmlFor="carry-date">From date</Label>
         <Input
-          id="title"
-          autoFocus
+          id="carry-date"
+          type="date"
+          value={fromDate}
+          onChange={(event) => setFromDate(event.target.value)}
+          max={yesterday}
           required
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="What needs doing?"
         />
-        <div className="form-fields">
-          <div>
-            <Label htmlFor="list">List</Label>
-            <NativeSelect id="list" value={list} onChange={(event) => setList(event.target.value)}>
-              <NativeSelectOption value="" disabled>
-                Choose a list
-              </NativeSelectOption>
-              {lists.map((item) => {
-                // A list in a shared space is named with its space, so two lists called "Planning" stay apart.
-                const space = spaceOf(spaces, item.spaceId);
-                return (
-                  <NativeSelectOption key={item.id} value={item.id}>
-                    {space?.isShared ? `${space.name} · ${item.name}` : item.name}
-                  </NativeSelectOption>
-                );
-              })}
-            </NativeSelect>
-          </div>
-          <div>
-            <Label htmlFor="planned">Planned date</Label>
-            <Input
-              id="planned"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={planned}
-              onChange={(event) => setPlanned(event.target.value)}
-            />
-          </div>
-        </div>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <Button className="mobile-action" disabled={disabled || !title.trim() || !list}>
-          <Plus size={20} />
-          Add task
+        <Button type="submit" variant="outline" className="mobile-action" disabled={!canWrite || !fromDate}>
+          Carry to today
         </Button>
       </form>
-    </dialog>
+    </details>
   );
 }
 

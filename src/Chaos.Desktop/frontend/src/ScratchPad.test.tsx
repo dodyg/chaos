@@ -337,7 +337,11 @@ test("browse and export lists notes by month, filters them by type and goes back
   await waitFor(() => assert.ok(screen.getByText("3 entries")));
   assert.equal(screen.getAllByRole("heading", { level: 3 }).length, 2, "one heading per month");
 
-  await user.selectOptions(screen.getByLabelText("Type"), "site");
+  await user.click(screen.getByRole("button", { name: "Sites" }));
+  await waitFor(() => assert.ok(screen.getByText("1 entry")));
+  await user.click(screen.getByRole("button", { name: "Notes" }));
+  await waitFor(() => assert.ok(screen.getByText("3 entries")));
+  await user.click(screen.getByRole("button", { name: "Notes" }));
   await waitFor(() => assert.ok(screen.getByText("1 entry")));
   assert.ok(screen.getByRole("button", { name: "Relate" }));
   assert.equal(screen.queryByRole("button", { name: "Buy milk" }), null);
@@ -355,6 +359,6 @@ test("browse and export lists notes by month, filters them by type and goes back
 
   await user.click(screen.getByRole("button", { name: /Back to the pad/ }));
   await screen.findByRole("heading", { name: "Personal pad" });
-  assert.equal(screen.queryByLabelText("Type"), null, "the pad itself carries no filters");
+  assert.equal(screen.queryByRole("group", { name: "Type" }), null, "the pad itself carries no filters");
   cleanup();
 });

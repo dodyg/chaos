@@ -521,6 +521,16 @@ public sealed class DelegationCommands(IApplicationStore store, IIdGenerator ids
         await MakeSoleAssigneeAsync(session, taskId, delegator, now, token);
     }
 
+    /// <summary>Resolves the delegator's private follow-up after receiving a declined response through sync.</summary>
+    public static async Task ResolveSyncedDeclineAsync(IDataSession session, string id, CancellationToken ct)
+    {
+        if (await session.Delegations.GetAsync(id, ct) is not { State: DelegationState.Declined, DeletedAtUtc: null } delegation
+            || await session.Profiles.GetPrimaryAsync(ct) is not { } profile || delegation.FromMemberId != profile.Id)
+            return;
+
+        await ResolveDelegationFollowUpAsync(session, delegation, delegation.StateChangedAtUtc, ct);
+    }
+
     /// <summary>Ends the delegator's follow-up of a delegation that is over (declined, taken back, done or handed on).</summary>
     private static async Task ResolveDelegationFollowUpAsync(IDataSession session, TaskDelegationRecord delegation, DateTimeOffset now, CancellationToken token)
     {

@@ -158,8 +158,17 @@ test("the tree nests pages; front matter shows as properties and the body alone 
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const editor = (await screen.findByLabelText("Page")) as HTMLTextAreaElement;
   assert.equal(editor.value, "# Plan\nTiles");
+  const properties = screen.getByRole("button", { name: "Properties" });
+  assert.equal(properties.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("region", { name: "Page properties" }), null);
+  fireEvent.click(properties);
+  assert.equal(properties.getAttribute("aria-expanded"), "true");
+  assert.ok(screen.getByRole("region", { name: "Page properties" }));
   assert.equal((screen.getByLabelText("Icon") as HTMLInputElement).value, "🛠️");
   assert.equal((screen.getByLabelText("foo") as HTMLInputElement).value, "bar");
+  fireEvent.click(properties);
+  assert.equal(screen.queryByRole("region", { name: "Page properties" }), null);
+  fireEvent.click(properties);
   assert.ok(screen.getByRole("treeitem", { name: /Kitchen renovation/ }));
   assert.ok(screen.getByRole("navigation", { name: "Contents" }));
   assert.equal(screen.queryByRole("button", { name: /Today's page/ }), null, "Pages lists only pages; daily pages have their own view");
@@ -176,6 +185,9 @@ test("the tree nests pages; front matter shows as properties and the body alone 
   assert.equal(screen.queryByLabelText("Page title"), null);
   assert.equal(screen.queryByLabelText("Icon"), null);
   assert.ok(screen.getByText("Tiles and a sink"));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  assert.equal(screen.getByRole("button", { name: "Properties" }).getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("region", { name: "Page properties" }), null);
 
   // Typing --- on the first line of a page opens the properties panel.
   cleanup();
@@ -198,6 +210,9 @@ test("today's page is stored only once something is written on it", async () => 
   const editor = (await screen.findByLabelText("Daily page")) as HTMLTextAreaElement;
   assert.equal(screen.queryByRole("tree", { name: "Pages" }), null, "the daily view does not show the page tree");
   assert.match(screen.getByRole("status").textContent ?? "", /kept once you write/);
+  fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+  assert.ok(screen.getByRole("region", { name: "Page properties" }));
+  fireEvent.click(screen.getByRole("button", { name: "Properties" }));
   assert.equal(dailyCreates.length, 0);
 
   fireEvent.change(editor, { target: { value: "G" } });

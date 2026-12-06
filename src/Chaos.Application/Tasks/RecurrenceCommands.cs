@@ -199,7 +199,7 @@ public sealed class RecurrenceCommands(IApplicationStore store, IIdGenerator ids
                 Version = task.Version + 1, UpdatedAtUtc = now };
             if (await session.Tasks.UpdateAsync(cancelled, task.Version, token) is null)
                 throw AppException.VersionConflict("This task changed elsewhere.");
-            await AdvanceAsync(session, ids, cancelled, now, token, skipped: true);
+            await AdvanceAsync(session, cancelled, now, token, skipped: true);
             return cancelled;
         }, ct);
 
@@ -404,7 +404,7 @@ public sealed class RecurrenceCommands(IApplicationStore store, IIdGenerator ids
     internal static string Key(DateTime value) => value.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
 
     /// <summary>Completes the active occurrence and creates at most one successor in the same transaction.</summary>
-    internal static async Task AdvanceAsync(IDataSession session, IIdGenerator ids, TaskRecord completed, DateTimeOffset now, CancellationToken ct, bool skipped = false)
+    internal static async Task AdvanceAsync(IDataSession session, TaskRecord completed, DateTimeOffset now, CancellationToken ct, bool skipped = false)
     {
         var occurrence = await session.Recurrence.FindByTaskAsync(completed.Id, ct)
             ?? throw new AppException(AppErrorKind.StorageUnavailable, "The recurrence occurrence could not be found.");
@@ -422,13 +422,9 @@ public sealed class RecurrenceCommands(IApplicationStore store, IIdGenerator ids
         if (await session.Recurrence.UpdateSeriesAsync(touchedSeries, series.Version, ct) is null)
             throw AppException.VersionConflict("The recurrence changed elsewhere.");
         series = touchedSeries;
-        if (series.EndedAtUtc is not null || (rule.EndKind == RecurrenceEndKind.Count && series.ActionableCount >= rule.Count)) return;
-
-        var localNow = TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(rule.ZoneId)).DateTime;
+        if (series.EndedAtUtc is not null) return;
         var prior = DateTime.ParseExact(occurrence.ScheduleKey, "yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
-        var next = rule.UntilDate is { } until && until < DateOnly.FromDateTime(localNow) ? null : rule.Mode == RecurrenceMode.FixedSchedule
-            ? RecurrenceCalculator.NextFixed(rule, prior, localNow, rule.UntilDate ?? DateOnly.MaxValue)
-            : RecurrenceCalculator.AfterCompletion(rule, rule.AnchorTime is null ? localNow.Date : localNow);
+        var next = RecurrenceCalculator.NextOccurrence(rule, prior, now, series.ActionableCount);
         if (next is null) return;
 
         var nominalKey = Key(next.Value);
@@ -439,19 +435,8 @@ public sealed class RecurrenceCommands(IApplicationStore store, IIdGenerator ids
         if (priorOccurrence is { DeletedAtUtc: null })
             throw AppException.VersionConflict("That occurrence already exists. Refresh and reconcile the series.");
         var occurrenceId = priorOccurrence?.Id ?? StorageFormats.NameBasedId(NameBasedId.Names.Occurrence(series.Id, nominalKey));
-        var dayDelta = DateOnly.FromDateTime(next.Value).DayNumber - rule.AnchorDate.DayNumber;
-        DateOnly? Shift(DateOnly? date) => date?.AddDays(dayDelta);
-        var anchor = rule.AnchorDate.ToDateTime(rule.AnchorTime ?? TimeOnly.MinValue);
-        var timeDelta = next.Value - anchor;
-        (DateOnly? Date, TimeOnly? Time) ShiftAnchor(DateOnly? date, TimeOnly? time)
-        {
-            if (date is null) return (null, null);
-            if (rule.Mode != RecurrenceMode.AfterCompletion || time is null) return (Shift(date), time);
-            var shifted = date.Value.ToDateTime(time.Value).Add(timeDelta);
-            return (DateOnly.FromDateTime(shifted), TimeOnly.FromDateTime(shifted));
-        }
-        var planned = ShiftAnchor(template.Task.PlannedDate, template.Task.PlannedTime);
-        var due = ShiftAnchor(template.Task.DueDate, template.Task.DueTime);
+        var planned = RecurrenceCalculator.ShiftAnchor(rule, next.Value, template.Task.PlannedDate, template.Task.PlannedTime);
+        var due = RecurrenceCalculator.ShiftAnchor(rule, next.Value, template.Task.DueDate, template.Task.DueTime);
         var successor = template.Task with
         {
             Id = taskId, ContainerId = completed.ContainerId, SectionId = completed.SectionId,
@@ -475,12 +460,7 @@ public sealed class RecurrenceCommands(IApplicationStore store, IIdGenerator ids
         {
             await session.Tasks.AddAsync(successor, ct);
         }
-        foreach (var reminder in template.ReminderRules ?? [])
-        {
-            if (reminder.Anchor == ReminderAnchor.Absolute) continue;
-            await session.ReminderRules.AddAsync(reminder with { Id = ids.NewId().ToString(), TaskId = taskId,
-                Version = 1, CreatedAtUtc = now, UpdatedAtUtc = now, DeletedAtUtc = null }, ct);
-        }
+        await CopyRelativeRemindersAsync(session, taskId, template.ReminderRules, now, ct);
         foreach (var tagId in template.TagIds ?? []) await session.Tags.AddTaskLinkAsync(taskId, tagId, ct);
         for (var templateIndex = 0; templateIndex < template.Subtasks.Count; templateIndex++)
         {
@@ -527,4 +507,43 @@ public sealed class RecurrenceCommands(IApplicationStore store, IIdGenerator ids
         if (await session.Recurrence.UpdateSeriesAsync(updatedSeries, series.Version, ct) is null)
             throw AppException.VersionConflict("The recurrence changed elsewhere.");
     }
+
+    /// <summary>Restores the account's relative reminders when another member materialized its successor.</summary>
+    public static async Task RestoreSyncedSuccessorRemindersAsync(IDataSession session, string occurrenceId, DateTimeOffset now, CancellationToken ct)
+    {
+        var occurrence = await session.Recurrence.GetOccurrenceAsync(occurrenceId, ct);
+        if (occurrence is not { State: OccurrenceState.Active, DeletedAtUtc: null, TaskId: { } taskId }
+            || taskId != StorageFormats.NameBasedId(NameBasedId.Names.OccurrenceTask(occurrence.SeriesId, occurrence.NominalKey))
+            || await session.Recurrence.GetSeriesAsync(occurrence.SeriesId, ct) is not { } series
+            || series.Revision != occurrence.SeriesRevision)
+            return;
+
+        var template = StoredJsonFormats.ReadSnapshot<TaskAggregateSnapshot>(series.TemplateJson);
+        await CopyRelativeRemindersAsync(session, taskId, template?.ReminderRules, now, ct, fromSync: true);
+    }
+
+    private static async Task CopyRelativeRemindersAsync(IDataSession session, string taskId,
+        IReadOnlyList<ReminderRuleRecord>? rules, DateTimeOffset now, CancellationToken ct, bool fromSync = false)
+    {
+        if (rules is not { Count: > 0 }) return;
+        var profile = await session.Profiles.GetPrimaryAsync(ct);
+        if (profile is null) return;
+        var stored = fromSync ? await session.ReminderRules.ListByTaskAsync(taskId, ct) : [];
+        foreach (var reminder in rules)
+        {
+            if (reminder.Anchor == ReminderAnchor.Absolute || reminder.ProfileId != profile.Id) continue;
+            // Older desktop versions copied reminders with random IDs. Keep those rules and honor tombstones.
+            if (fromSync && stored.Any(row => row.ProfileId == reminder.ProfileId && row.Anchor == reminder.Anchor
+                && row.OffsetMinutes == reminder.OffsetMinutes && row.InsistentMinutes == reminder.InsistentMinutes)) continue;
+            var reminderId = StorageFormats.NameBasedId(NameBasedId.Names.OccurrenceReminder(taskId, reminder.Id));
+            var copy = reminder with { Id = reminderId, TaskId = taskId, Version = 1, CreatedAtUtc = now, UpdatedAtUtc = now, DeletedAtUtc = null };
+            var previous = await session.ReminderRules.GetAsync(reminderId, ct);
+            if (previous is null)
+                await session.ReminderRules.AddAsync(copy, ct);
+            else if (!fromSync && previous.DeletedAtUtc is not null &&
+                await session.ReminderRules.UpdateAsync(copy with { Version = previous.Version + 1, CreatedAtUtc = previous.CreatedAtUtc }, previous.Version, ct) is null)
+                throw AppException.VersionConflict("The recurrence reminder changed elsewhere.");
+        }
+    }
+
 }

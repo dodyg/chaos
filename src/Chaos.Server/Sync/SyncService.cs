@@ -17,7 +17,8 @@ public sealed record PushOutcome(
     long LastSeq,
     IReadOnlyDictionary<string, Guid>? Streams = null);
 
-internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null);
+internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null, bool Atomic = false,
+    IReadOnlySet<string>? DelegationReturnChanges = null);
 public sealed record PullPage(string Json);
 public sealed class AccountUnavailableException() : InvalidOperationException("The account is gone.");
 
@@ -152,6 +153,7 @@ public sealed class SyncService(
             var accepted = new List<string>();
             var rejected = new List<PushRejection>();
             var acceptedStreams = new Dictionary<string, Guid>(StringComparer.Ordinal);
+            var changedOccurrences = new HashSet<(Guid Stream, string Key)>();
             Hlc? highest = null;
             var now = clock.GetUtcNow();
             var tooOld = clientSchema < options.Value.MinClientSchema;
@@ -261,7 +263,8 @@ public sealed class SyncService(
 
                 var permission = agent is not null
                     ? await AgentPermissionAsync(agent.Id, kind, change, route.StreamId, ct)
-                    : await PermissionAsync(account, kind, change, route.StreamId, readable.Roles, ct);
+                    : await PermissionAsync(account, kind, change, route.StreamId, readable.Roles, ct,
+                        returningDelegation: prepared.DelegationReturnChanges?.Contains(entry.ChangeId) == true);
                 if (permission is not null)
                 {
                     rejected.Add(new(entry.ChangeId, permission));
@@ -292,6 +295,8 @@ public sealed class SyncService(
 
                 accepted.Add(entry.ChangeId);
                 acceptedStreams[entry.ChangeId] = route.StreamId;
+                if (change.Kind == "recurrence_occurrence")
+                    changedOccurrences.Add((route.StreamId, change.EntityKey));
                 foreach (var group in change.Groups.Values)
                 {
                     if (highest is null || group.Hlc > highest)
@@ -301,7 +306,17 @@ public sealed class SyncService(
                 }
             }
 
+            if (prepared.Atomic && rejected.Count > 0)
+            {
+                return (null, rejected[0].Reason);
+            }
+
             await db.SaveChangesAsync(ct);
+            if (changedOccurrences.Count > 0)
+            {
+                await ReconcileRecurrencesAsync(changedOccurrences, streams, account, now, ct);
+                await db.SaveChangesAsync(ct);
+            }
             if (acceptedStreams.Values.Contains(accountId))
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -337,6 +352,65 @@ public sealed class SyncService(
         return result;
     }
 
+    internal static Task<List<SyncEntityRow>> RecurrenceRowsAsync(ChaosDbContext db, Guid stream, string seriesId, CancellationToken ct) =>
+        db.SyncEntities.FromSqlInterpolated($"""
+            SELECT * FROM "SyncEntities" WHERE "StreamId" = {stream} AND "Kind" = 'recurrence_occurrence'
+              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND "Groups" -> 'create' -> 'values' ->> 'SeriesId' = {seriesId}
+            """).AsNoTracking().ToListAsync(ct);
+
+    // Desktop applies the same lowest-ID winner locally. Reconcile here as well so an offline
+    // completion that picked a different timed slot cannot leave two actionable tasks on the web.
+    private async Task ReconcileRecurrencesAsync(HashSet<(Guid Stream, string Key)> changed,
+        Dictionary<Guid, SyncStream> streams, Account account, DateTimeOffset now, CancellationToken ct)
+    {
+        var series = new HashSet<(Guid Stream, string Id)>();
+        foreach (var (stream, key) in changed)
+        {
+            var row = await db.SyncEntities.FindAsync([stream, "recurrence_occurrence", key], ct);
+            if (row is { PurgedAt: null, MovedTo: null }
+                && Field(row, "create", "SeriesId") is string id)
+                series.Add((stream, id));
+        }
+
+        foreach (var (stream, id) in series)
+        {
+            var active = (await RecurrenceRowsAsync(db, stream, id, ct))
+                .Where(row => Field(row, "state", "State") is 0L && Field(row, "deleted", "DeletedAtUtc") is null
+                    && Field(row, "task", "TaskId") is string)
+                .OrderBy(row => row.EntityKey, StringComparer.Ordinal).ToArray();
+            if (active.Length < 2) continue;
+            var winnerTask = Field(active[0], "task", "TaskId");
+            foreach (var loser in active.Skip(1))
+            {
+                var taskId = (string)Field(loser, "task", "TaskId")!;
+                await RetireAsync(loser, clearTask: true);
+                if (!Equals(taskId, winnerTask) && await db.SyncEntities.FindAsync([stream, "task", taskId], ct)
+                    is { PurgedAt: null, MovedTo: null } task)
+                    await RetireAsync(task, clearTask: false);
+            }
+
+            async Task RetireAsync(SyncEntityRow row, bool clearTask)
+            {
+                var hybrid = new HybridClock(ServerChangeWriter.DeviceId, clock);
+                var max = SyncJson.ReadGroups(row.Groups).Values.MaxBy(group => group.Hlc);
+                var stamp = max is null ? hybrid.TickLocal() : hybrid.Receive(max.Hlc).Clock;
+                var patch = new Dictionary<string, SyncGroupState>
+                {
+                    ["deleted"] = new(stamp, new SyncGroupValues(new Dictionary<string, object?> { ["DeletedAtUtc"] = now.UtcDateTime.ToString("o") })),
+                };
+                if (clearTask)
+                    patch["task"] = new(stamp, new SyncGroupValues(new Dictionary<string, object?> { ["TaskId"] = null }));
+
+                var changeId = Guid.NewGuid();
+                var change = SyncChange.Upsert(changeId.ToString("D"), row.Kind, row.EntityKey, patch);
+                await MergeAsync(streams[stream], change, changeId, ServerChangeWriter.DeviceId, account.Id, account.ProfileId, now, ct);
+            }
+        }
+
+        static object? Field(SyncEntityRow row, string group, string column) =>
+            SyncJson.ReadGroups(row.Groups).GetValueOrDefault(group)?.Values.Values.GetValueOrDefault(column);
+    }
+
     private string? Validate(SyncChange change, int clientSchema)
     {
         if (kinds.Find(change.Kind) is not { } kind)
@@ -351,7 +425,7 @@ public sealed class SyncService(
 
         if (change.Op == SyncOp.Purge)
         {
-            return change.Groups.Count == 0 ? null : SyncRejection.Invalid;
+            return change.Groups.Count == 0 && change.Kind != "feed_subscription" ? null : SyncRejection.Invalid;
         }
 
         if (change.Groups.Count == 0)
@@ -373,7 +447,27 @@ public sealed class SyncService(
             }
         }
 
+        if (change.Kind == "feed_subscription" && !ValidFeedSubscription(change))
+            return SyncRejection.Invalid;
+
         return null;
+    }
+
+    private static bool ValidFeedSubscription(SyncChange change)
+    {
+        if (!Guid.TryParseExact(change.EntityKey, "D", out _)) return false;
+        return change.Groups.All(pair => pair.Key switch
+        {
+            "create" => pair.Value.Values.Values is { Count: 2 } create
+                && create.GetValueOrDefault("Url") is string { Length: > 0 } url
+                && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Length > 0
+                && Chaos.Domain.Feeds.FeedSubscription.Key(url) == change.EntityKey
+                && create.GetValueOrDefault("CreatedAtUtc") is string created && DateTimeOffset.TryParse(created, out _),
+            "title" => pair.Value.Values.Values is { Count: 1 } title && title.GetValueOrDefault("Title") is string { Length: <= 200 },
+            "deleted" => pair.Value.Values.Values is { Count: 1 } deleted && deleted.TryGetValue("DeletedAtUtc", out var deletedAt)
+                && (deletedAt is null || deletedAt is string at && DateTimeOffset.TryParse(at, out _)),
+            _ => false,
+        });
     }
 
     private async Task<(Guid StreamId, string? Rejection)> RouteAsync(Account account, SyncKindInfo kind, SyncChange change,
@@ -561,7 +655,7 @@ public sealed class SyncService(
     }
 
     private async Task<string?> PermissionAsync(Account account, SyncKindInfo kind, SyncChange change, Guid streamId,
-        IReadOnlyDictionary<Guid, short> roles, CancellationToken ct)
+        IReadOnlyDictionary<Guid, short> roles, CancellationToken ct, bool returningDelegation = false)
     {
         if (kind.Kind == "tag" && change.Groups.TryGetValue("create", out var tagCreate))
         {
@@ -646,7 +740,8 @@ public sealed class SyncService(
             var allowed = required switch
             {
                 SyncWrite.Owner => AllowsOwnerWrite(role),
-                SyncWrite.Editor => role is SpaceMember.OwnerRole or SpaceMember.EditorRole || viewerDiaryAttachment,
+                SyncWrite.Editor => role is SpaceMember.OwnerRole or SpaceMember.EditorRole || viewerDiaryAttachment
+                    || (returningDelegation && role == SpaceMember.ViewerRole && kind.Kind == "task_assignee"),
                 SyncWrite.Commenter => role is SpaceMember.OwnerRole or SpaceMember.EditorRole or SpaceMember.ViewerRole,
                 SyncWrite.Agent => role == SpaceMember.AgentRole, // a proposal is an agent's; a person cannot pose as one (12.6)
                 SyncWrite.Author => (group == "deleted" && role == SpaceMember.OwnerRole && Value(change, "deleted", "DeletedAtUtc") is not null)
@@ -1059,6 +1154,9 @@ public sealed class SyncService(
         {
             return SyncRejection.Purged;
         }
+
+        if (entity is null && change.Kind == "feed_subscription" && !change.Groups.ContainsKey("create"))
+            return SyncRejection.Invalid;
 
         var merge = Merge.Apply(entity is null ? null : SyncJson.ReadGroups(entity.Groups), change);
         if (merge.Winners.Count == 0)

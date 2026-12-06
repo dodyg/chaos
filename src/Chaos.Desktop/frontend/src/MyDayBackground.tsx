@@ -107,10 +107,12 @@ export function DayBackgroundSettings({
   background,
   onSave,
   onClose,
+  title = "My Day background",
 }: {
   background: DayBackground;
   onSave: (background: DayBackground) => boolean;
   onClose?: () => void;
+  title?: string;
 }) {
   const [error, setError] = React.useState("");
   const selection = React.useRef(0);
@@ -138,10 +140,10 @@ export function DayBackgroundSettings({
     reader.readAsDataURL(file);
   }
   return (
-    <section id="day-background-settings" aria-label="My Day background" className="rounded-xl border bg-card p-3">
+    <section id="day-background-settings" aria-label={title} className="rounded-xl border bg-card p-3">
       <div className="flex items-center gap-2 text-sm font-medium">
         <ImagePlus className="size-4" />
-        My Day background
+        {title}
         {onClose && (
           <Button
             type="button"

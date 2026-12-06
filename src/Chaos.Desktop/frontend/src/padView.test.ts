@@ -26,24 +26,33 @@ test("months are listed newest first and filter by creation month", () => {
   assert.deepEqual(monthsOf(items), ["2026-11", "2026-10"]);
   assert.equal(monthKey("not a date"), "");
   assert.deepEqual(
-    filterPad(items, { month: "2026-10", type: "", tagId: "" }).map((entry) => entry.id),
+    filterPad(items, { month: "2026-10", types: [], tagId: "" }).map((entry) => entry.id),
     ["a"],
   );
 });
 
 test("filters combine month, type and tag", () => {
-  const found = filterPad(items, { month: "2026-11", type: "site", tagId: "t2" });
+  const found = filterPad(items, { month: "2026-11", types: ["site"], tagId: "t2" });
   assert.deepEqual(
     found.map((entry) => entry.id),
     ["c"],
   );
 });
 
+test("several types can be chosen at once", () => {
+  const found = filterPad(items, { month: "", types: ["photo", "voice"], tagId: "" });
+  assert.deepEqual(
+    found.map((entry) => entry.id),
+    ["d", "e"],
+  );
+  assert.equal(exportFileName({ month: "2026-11", types: ["photo", "voice"], tagId: "" }, false), "pad-2026-11-photo-voice.md");
+});
+
 test("export groups by month, keeps note text and names tags", () => {
   const text = exportPadMarkdown({
-    items: filterPad(items, { month: "", type: "", tagId: "t1" }),
+    items: filterPad(items, { month: "", types: [], tagId: "t1" }),
     tagPath: (id) => ({ t1: "reading/unread", t2: "ideas" })[id],
-    filter: { month: "", type: "", tagId: "t1" },
+    filter: { month: "", types: [], tagId: "t1" },
     archived: false,
     exportedOn: "2026-12-01",
   });
@@ -58,11 +67,11 @@ test("export says drawings are not included and names the file after the filter"
   const text = exportPadMarkdown({
     items: [items[5]],
     tagPath: () => undefined,
-    filter: { month: "", type: "drawing", tagId: "" },
+    filter: { month: "", types: ["drawing"], tagId: "" },
     archived: false,
     exportedOn: "x",
   });
   assert.match(text, /Drawings are not included/);
-  assert.equal(exportFileName({ month: "2026-11", type: "site", tagId: "" }, false), "pad-2026-11-site.md");
-  assert.equal(exportFileName({ month: "", type: "", tagId: "" }, true), "pad-archived.md");
+  assert.equal(exportFileName({ month: "2026-11", types: ["site"], tagId: "" }, false), "pad-2026-11-site.md");
+  assert.equal(exportFileName({ month: "", types: [], tagId: "" }, true), "pad-archived.md");
 });

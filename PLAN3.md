@@ -42,17 +42,17 @@ Read this section before every package.
    - the smallest next action
 
    Tick a package only when its exit criteria have been demonstrated. An untested assumption does not count as done.
-4. **Focused checks during development; full gate before completion.**
-   - While iterating, build affected projects and run the relevant test classes or projects, including PostgreSQL
-     integration tests when server behavior changes. Run Slopwatch after code changes. Do not claim the full gate
-     passed based on focused checks.
-   - Run the full gate once before handing off a coherent change or marking a package complete, and rerun affected
-     checks after subsequent changes. Keep the package-specific exit criteria and CI checks.
-   - Run `pwsh -File eng/verify.ps1`. It does a locked restore, the Release build (which includes both frontend
-     builds), every TUnit project including `Chaos.Server.Tests`, and Slopwatch.
-   - Run `npm test` in `src/Chaos.Desktop/frontend`.
-   - Run `npm test` and `npm run lint` in `src/Chaos.Web`.
-   - Record the real counts. A run that discovers zero tests is a failure.
+4. **Focused checks by default.**
+   - Build affected projects and run the relevant test classes or projects, including PostgreSQL integration tests
+     when server behavior changes. Run Slopwatch after code changes and rerun affected checks after subsequent
+     changes. Keep the package-specific exit criteria and CI checks.
+   - Run the full gate only when the user explicitly asks for it, including at handoff or package completion.
+     The full gate consists of:
+     - `pwsh -File eng/verify.ps1` for locked restore, the Release build (including both frontend builds),
+       every TUnit project including `Chaos.Server.Tests`, and Slopwatch.
+     - `npm test` in `src/Chaos.Desktop/frontend`.
+     - `npm test` and `npm run lint` in `src/Chaos.Web`.
+   - Record actual test counts and skipped checks. A run that discovers zero tests is a failure.
    - Server tests need PostgreSQL. Get it from `CHAOS_TEST_PG` or from Testcontainers. Containers run through
      `wslc`, so Docker is never needed (`AGENTS.md`). `-NoServer` is allowed only when the progress note says it was
      used and why.

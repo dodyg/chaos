@@ -3,16 +3,48 @@
     "background": "string?",
     "theme": "string?"
   },
+  "WebAssigned": {
+    "tasks": "list<WebTask>"
+  },
   "WebAttachment": {
+    "fileName": "string",
+    "inline": "boolean",
     "mediaType": "string",
     "sha256": "string",
     "streamId": "guid"
+  },
+  "WebCalendar": {
+    "days": "list<WebCalendarDay>",
+    "meetingsAsOf": "datetime?",
+    "meetingsPending": "boolean",
+    "meetingsStale": "boolean",
+    "next": "date?",
+    "previous": "date?",
+    "start": "date",
+    "today": "date"
+  },
+  "WebCalendarDay": {
+    "date": "date",
+    "entries": "list<WebCalendarEntry>",
+    "meetings": "list<WebMeeting>"
+  },
+  "WebCalendarEntry": {
+    "estimateMinutes": "number?",
+    "kind": "string",
+    "spaceId": "guid",
+    "taskId": "guid",
+    "time": "time?",
+    "title": "string"
   },
   "WebCaptureRequest": {
     "listId": "guid?",
     "plannedDate": "date?",
     "requestId": "guid?",
     "title": "string?"
+  },
+  "WebCarryDayRequest": {
+    "date": "date",
+    "fromDate": "date"
   },
   "WebDayMember": {
     "entity": "WebEntity?",
@@ -27,6 +59,47 @@
     "members": "list<WebDayMember>",
     "weekKey": "string?",
     "weekRevision": "number?"
+  },
+  "WebDelegation": {
+    "canRespond": "boolean",
+    "doneDefinition": "string?",
+    "id": "guid",
+    "message": "string?",
+    "response": "string?",
+    "state": "number"
+  },
+  "WebDelegationResponse": {
+    "accept": "boolean",
+    "reason": "string?",
+    "requestId": "guid"
+  },
+  "WebEditTaskRequest": {
+    "dueDate": "date?",
+    "notes": "string?",
+    "planOffset": "number?",
+    "plannedDate": "date?",
+    "setDueDate": "boolean",
+    "setPlannedDate": "boolean",
+    "status": "number?",
+    "title": "string?"
+  },
+  "WebFeed": {
+    "id": "guid",
+    "title": "string",
+    "url": "string"
+  },
+  "WebFeedArticle": {
+    "excerpt": "string?",
+    "id": "string",
+    "link": "string?",
+    "publishedAt": "datetime?",
+    "title": "string"
+  },
+  "WebFeedArticles": {
+    "articles": "list<WebFeedArticle>"
+  },
+  "WebFollowFeed": {
+    "url": "string?"
   },
   "WebList": {
     "id": "guid",
@@ -52,7 +125,19 @@
     "videoUrl": "string?",
     "webUrl": "string?"
   },
+  "WebMoveDayTaskRequest": {
+    "before": "boolean",
+    "date": "date",
+    "relativeTo": "guid",
+    "taskId": "guid"
+  },
+  "WebNextOccurrence": {
+    "assignees": "list<WebPerson>",
+    "date": "date",
+    "id": "guid"
+  },
   "WebNote": {
+    "attachments": "list<WebReferenceFile>?",
     "drawingHeight": "number?",
     "drawingWidth": "number?",
     "id": "guid",
@@ -60,26 +145,47 @@
     "kind": "number",
     "markdown": "string",
     "position": "number",
+    "spaceId": "guid?",
     "strokes": "string?"
   },
   "WebPage": {
+    "attachments": "list<WebReferenceFile>?",
     "dailyDate": "date?",
     "id": "guid",
     "markdown": "string",
     "parentId": "guid?",
     "position": "number",
+    "spaceId": "guid?",
     "title": "string"
   },
   "WebPerson": {
+    "completedAt": "datetime?",
     "isMe": "boolean",
     "memberId": "guid",
     "name": "string"
   },
+  "WebReferenceFile": {
+    "id": "guid",
+    "name": "string"
+  },
+  "WebSavedView": {
+    "id": "guid",
+    "name": "string",
+    "spaceId": "guid"
+  },
+  "WebSavedViewPage": {
+    "offset": "number",
+    "tasks": "list<WebTask>",
+    "total": "number",
+    "view": "WebSavedView"
+  },
   "WebSearchItem": {
     "detail": "string?",
     "id": "guid",
+    "isTerminal": "boolean?",
     "kind": "string",
     "snippet": "string?",
+    "spaceName": "string?",
     "title": "string"
   },
   "WebSearchResult": {
@@ -96,9 +202,15 @@
     "name": "string",
     "role": "number?"
   },
+  "WebStandardViewPage": {
+    "offset": "number",
+    "tasks": "list<WebTask>",
+    "total": "number"
+  },
   "WebTask": {
     "assignees": "list<WebPerson>",
     "canChange": "boolean",
+    "delegation": "WebDelegation?",
     "dueDate": "date?",
     "dueTime": "time?",
     "dueZoneId": "string?",
@@ -108,6 +220,7 @@
     "isRecurring": "boolean",
     "isTerminal": "boolean",
     "listId": "guid",
+    "nextOccurrence": "WebNextOccurrence?",
     "notes": "string?",
     "plannedDate": "date?",
     "plannedTime": "time?",
@@ -118,6 +231,10 @@
     "status": "number",
     "title": "string",
     "updates": "list<WebUpdate>"
+  },
+  "WebTextCapture": {
+    "markdown": "string?",
+    "requestId": "guid"
   },
   "WebToday": {
     "date": "date",
@@ -131,5 +248,14 @@
     "isMine": "boolean",
     "markdown": "string",
     "removedByOwner": "boolean"
+  },
+  "WebWeek": {
+    "entries": "list<WebWeekEntry>",
+    "start": "date?"
+  },
+  "WebWeekEntry": {
+    "dueDate": "date?",
+    "plannedDate": "date?",
+    "task": "WebTask"
   }
 }

@@ -19,7 +19,8 @@ internal sealed record WebSpace(Guid Id, string Name, bool IsShared, short? Role
 internal sealed record WebLists(IReadOnlyList<WebSpace> Spaces);
 
 /// <summary>A member named on a task, as an assignee. <see cref="IsMe"/> is the signed-in person.</summary>
-internal sealed record WebPerson(Guid MemberId, string Name, bool IsMe);
+internal sealed record WebPerson(Guid MemberId, string Name, bool IsMe, DateTimeOffset? CompletedAt = null);
+internal sealed record WebNextOccurrence(Guid Id, DateOnly Date, IReadOnlyList<WebPerson> Assignees);
 
 /// <summary>
 /// A diary entry of a task: an update or a comment, and who wrote it. An entry an owner removed keeps its place with
@@ -39,11 +40,12 @@ internal sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes
     /// <summary>False in a space where the caller is a viewer: the service refuses changes to the task there.</summary>
     public bool CanChange { get; init; }
 
-    /// <summary>
-    /// Every live assignee must complete the task before it is Done. The rule runs on the desktop, so the phone refuses
-    /// Complete (<see cref="WebTaskWrites.ActAsync"/>).
-    /// </summary>
+    /// <summary>Every live assignee must complete their own part before the task is Done.</summary>
     public bool EachMustComplete { get; init; }
+
+    public WebNextOccurrence? NextOccurrence { get; init; }
+
+    public WebDelegation? Delegation { get; init; }
 
     public IReadOnlyList<WebPerson> Assignees { get; init; } = [];
 
@@ -55,13 +57,16 @@ internal sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes
 internal sealed record WebNote(Guid Id, string Markdown, long Kind, long Position, bool IsArchived)
 {
     /// <summary>For a drawing item (Kind 1): the stored strokes JSON and the canvas size it was drawn on.</summary>
+    public Guid? SpaceId { get; init; }
+    public IReadOnlyList<WebReferenceFile>? Attachments { get; init; }
     public string? Strokes { get; init; }
     public long? DrawingWidth { get; init; }
     public long? DrawingHeight { get; init; }
 }
-internal sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position);
-internal sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType);
-internal sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail);
+internal sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null);
+internal sealed record WebReferenceFile(Guid Id, string Name);
+internal sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);
+internal sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail, bool? IsTerminal = null, string? SpaceName = null);
 internal sealed record WebSearchResult(IReadOnlyList<WebSearchItem> Items, bool Truncated);
 internal sealed record WebAppearance(string? Theme, string? Background);
 internal sealed record WebMeeting(string Id, string Title, bool AllDay, DateTimeOffset StartUtc, DateTimeOffset EndUtc, string Start, string End, string? VideoUrl, string? WebUrl, string? Color, bool Busy);
@@ -115,7 +120,7 @@ internal sealed record ReadScope(Account Account, IReadOnlyList<SpaceAccess> Spa
 }
 
 /// <summary>Projects the sync groups of the caller's readable streams into the mobile web views.</summary>
-internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache memberships, TimeProvider clock)
+internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCache memberships, TimeProvider clock)
 {
     internal const int NotStarted = 0;
     internal const int Done = 4;
@@ -148,76 +153,8 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
         return new ReadScope(account, [.. spaces.OrderBy(space => space.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(space => space.Id)]);
     }
 
-    public async Task<IReadOnlyList<WebNote>> PadAsync(Account account, CancellationToken ct)
-    {
-        var rows = await Rows(account.Id, "pad").ToListAsync(ct);
-        var drawings = (await Rows(account.Id, "pad_drawing").ToListAsync(ct))
-            .ToDictionary(row => row.EntityKey, row => new WebEntity(row));
-        return rows.Select(row => (Row: row, Entity: new WebEntity(row)))
-            .Where(item => !item.Entity.IsDeleted && InPersonalSpace(item.Entity, account) && Guid.TryParse(item.Row.EntityKey, out _))
-            .Select(item =>
-            {
-                var kind = item.Entity.Number("create", "Kind") ?? 0;
-                var drawing = kind == 1 ? drawings.GetValueOrDefault(item.Row.EntityKey) : null;
-                return new WebNote(Guid.Parse(item.Row.EntityKey), item.Entity.Text("text", "RawMarkdown") ?? "",
-                    kind, item.Entity.Number("position", "Position") ?? 0,
-                    item.Entity.Text("archived", "ArchivedAtUtc") is not null)
-                {
-                    Strokes = drawing?.Text("strokes", "StrokesJson"),
-                    DrawingWidth = drawing?.Number("strokes", "Width"),
-                    DrawingHeight = drawing?.Number("strokes", "Height"),
-                };
-            })
-            .OrderBy(note => note.IsArchived).ThenBy(note => note.Position).ThenBy(note => note.Id).ToList();
-    }
-
-    /// <summary>
-    /// An image attachment in a stream the caller can read: its stream, blob address and media type. Anything else is not
-    /// served to the PWA.
-    /// </summary>
-    public async Task<WebAttachment?> ImageAttachmentAsync(ReadScope scope, Guid id, CancellationToken ct)
-    {
-        var key = id.ToString("D");
-        var row = await db.SyncEntities.AsNoTracking()
-            .FirstOrDefaultAsync(e => scope.StreamIds.Contains(e.AccountId) && e.Kind == "attachment" && e.EntityKey == key
-                && e.PurgedAt == null && e.MovedTo == null, ct);
-        if (row is null)
-        {
-            return null;
-        }
-
-        var entity = new WebEntity(row);
-        if (entity.IsDeleted || !scope.IsReadable(row.AccountId, entity)
-            || entity.Text("file", "Sha256") is not { Length: > 0 } sha || entity.Text("file", "MediaType") is not { } mediaType
-            || !ImageTypes.Contains(mediaType))
-        {
-            return null;
-        }
-
-        return new WebAttachment(row.AccountId, sha, mediaType);
-    }
-
-    private static readonly HashSet<string> ImageTypes = new(StringComparer.OrdinalIgnoreCase) { "image/png", "image/jpeg", "image/gif", "image/webp" };
-
-    public async Task<IReadOnlyList<WebPage>> PagesAsync(Account account, CancellationToken ct)
-    {
-        var rows = await Rows(account.Id, "page").ToListAsync(ct);
-        return rows.Select(row => (Row: row, Entity: new WebEntity(row)))
-            .Where(item => !item.Entity.IsDeleted && InPersonalSpace(item.Entity, account) && Guid.TryParse(item.Row.EntityKey, out _))
-            .Select(item => new WebPage(Guid.Parse(item.Row.EntityKey), item.Entity.Text("title", "Title") ?? "Untitled",
-                item.Entity.Text("text", "RawMarkdown") ?? "", item.Entity.Id("tree", "ParentPageId"),
-                item.Entity.Date("create", "DailyDate"), item.Entity.Number("position", "Position") ?? 0))
-            .OrderBy(page => page.Position).ThenBy(page => page.Id).ToList();
-    }
-
-    /// <summary>Tasks from every stream the caller can read. Pad notes and pages stay the Personal ones: the PWA shows no shared pad.</summary>
     public async Task<WebSearchResult> SearchAsync(ReadScope scope, string query, CancellationToken ct)
     {
-        if (scope.Account.PersonalSpaceId is null)
-        {
-            return new([], false);
-        }
-
         var streams = scope.StreamIds;
         var rows = await db.SyncEntities.FromSqlInterpolated($"""
             SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
@@ -234,30 +171,30 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
         foreach (var row in rows)
         {
             var entity = new WebEntity(row);
-            var personal = row.AccountId == scope.AccountId && InPersonalSpace(entity, scope.Account);
-            if (entity.IsDeleted || !(row.Kind == "task" ? scope.IsReadable(row.AccountId, entity) : personal)
+            if (entity.IsDeleted || !scope.IsReadable(row.AccountId, entity)
                 || !Guid.TryParse(row.EntityKey, out var id))
             {
                 continue;
             }
 
             var text = entity.Text("text", "RawMarkdown") ?? "";
+            var spaceName = scope.Space(row.AccountId)?.Name;
             if (row.Kind == "task")
             {
                 var task = ReadTask(row.AccountId, row.EntityKey, entity, scope, includeNotes: true);
                 if (task is null || !lists.TryGetValue(task.ListId, out var list)) continue;
-                results.Add(new("task", id, task.Title, SearchSnippet(task.Notes, query), list.Name));
+                results.Add(new("task", id, task.Title, SearchSnippet(task.Notes, query), list.Name, task.IsTerminal, spaceName));
             }
             else if (row.Kind == "page")
             {
                 results.Add(new("page", id, entity.Text("title", "Title") ?? "Untitled", SearchSnippet(text, query),
-                    entity.Date("create", "DailyDate") is { } date ? $"Daily page · {date:yyyy-MM-dd}" : "Page"));
+                    entity.Date("create", "DailyDate") is { } date ? $"Daily page · {date:yyyy-MM-dd}" : "Page", SpaceName: spaceName));
             }
             else if (row.Kind == "pad" && (entity.Number("create", "Kind") ?? 0) == 0)
             {
                 var first = text.Split('\n').FirstOrDefault(line => !string.IsNullOrWhiteSpace(line))?.Trim() ?? "Empty note";
                 results.Add(new("pad", id, first.Length > 100 ? first[..100] : first, SearchSnippet(text, query),
-                    entity.Text("archived", "ArchivedAtUtc") is null ? "Personal pad" : "Archived note"));
+                    entity.Text("archived", "ArchivedAtUtc") is null ? "Pad note" : "Archived note", SpaceName: spaceName));
             }
             if (results.Count > 100) return new(results.Take(100).ToList(), true);
         }
@@ -288,9 +225,9 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
     public async Task<WebToday> TodayAsync(ReadScope scope, CancellationToken ct)
     {
         var (today, zone) = await LocalDayAsync(scope.Account, clock.GetUtcNow(), ct);
-        var meetings = await MeetingsAsync(scope.Account, today, zone, ct);
+        var meetings = MeetingsOn(await MeetingCachesAsync(scope.Account, ct), today, zone);
         var plan = await DayPlanAsync(scope, today, ct);
-        var members = plan?.Members.Where(item => item.IsActive).ToArray() ?? [];
+        var members = plan is null ? [] : OrderedDayMembers(plan).ToArray();
         if (members.Length == 0)
         {
             return new WebToday(today, [], meetings);
@@ -299,28 +236,35 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
         var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists).Select(list => list.Id).ToHashSet();
         var tasks = (await TasksByKeyAsync(scope, members.Select(member => member.TaskKey).Distinct().ToArray(), ct))
             .Where(task => lists.Contains(task.ListId)).ToDictionary(task => task.Id.ToString("D"));
-        return new WebToday(today, [.. members.OrderBy(item => item.Position).ThenBy(item => item.TaskKey, StringComparer.Ordinal)
-            .Select(item => item.TaskKey).Distinct().Where(tasks.ContainsKey).Select(key => tasks[key] with { IsOnMyDay = true })], meetings);
+        var ordered = members.Select(item => item.TaskKey).Distinct().Where(tasks.ContainsKey)
+            .Select(key => tasks[key] with { IsOnMyDay = true }).ToArray();
+        return new WebToday(today, [.. TasksWithAssignees(scope, ordered, await AssigneesAsync(scope, ordered, ct))], meetings);
     }
 
-    private async Task<IReadOnlyList<WebMeeting>> MeetingsAsync(Account account, DateOnly today, TimeZoneInfo zone, CancellationToken ct)
+    internal static IOrderedEnumerable<WebDayMember> OrderedDayMembers(WebDayPlan plan) =>
+        plan.Members.Where(item => item.IsActive).OrderBy(item => item.Position).ThenBy(item => item.TaskKey, StringComparer.Ordinal);
+
+    public async Task<HashSet<string>> OpenDayTaskKeysAsync(ReadScope scope, string[] keys, CancellationToken ct)
     {
-        var sources = (await Rows(account.Id, "calendar_source").ToListAsync(ct)).ToDictionary(row => row.EntityKey, row => new WebEntity(row));
-        var caches = await Rows(account.Id, "calendar_cache").ToListAsync(ct);
-        var start = TimeZoneInfo.ConvertTimeToUtc(today.ToDateTime(TimeOnly.MinValue), zone);
-        var end = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
-        var meetings = new List<WebMeeting>();
-        foreach (var row in caches)
-        {
-            if (!sources.TryGetValue(row.EntityKey, out var source) || source.IsDeleted || source.Number("enabled", "Enabled") != 1) continue;
-            var cache = JsonSerializer.Deserialize<CalendarCacheSnapshot>(row.Groups);
-            if (cache is null) continue;
-            meetings.AddRange(cache.Events.Where(e => e.AllDay ? e.StartDate <= today && e.EndDate > today : e.StartUtc < end && e.EndUtc > start)
-                .Select(e => new WebMeeting(row.EntityKey + ":" + e.ExternalId, e.Title, e.AllDay, e.StartUtc, e.EndUtc,
-                    TimeZoneInfo.ConvertTime(e.StartUtc, zone).ToString("HH:mm", CultureInfo.InvariantCulture),
-                    TimeZoneInfo.ConvertTime(e.EndUtc, zone).ToString("HH:mm", CultureInfo.InvariantCulture), e.VideoUrl, e.WebUrl, source.Text("look", "Color"), e.Busy && source.Number("busy", "CountsAsBusy") == 1)));
-        }
-        return [.. meetings.OrderByDescending(m => m.AllDay).ThenBy(m => m.StartUtc).ThenBy(m => m.Title)];
+        if (keys.Length == 0) return [];
+        var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists).Select(list => list.Id).ToHashSet();
+        return (await TasksByKeyAsync(scope, keys, ct)).Where(task => !task.IsTerminal && lists.Contains(task.ListId))
+            .Select(task => task.Id.ToString("D")).ToHashSet();
+    }
+
+    private sealed record MeetingCache(string SourceId, string? Color, bool CountsAsBusy, CalendarCacheSnapshot? Snapshot);
+
+    private async Task<IReadOnlyList<MeetingCache>> MeetingCachesAsync(Account account, CancellationToken ct)
+    {
+        var sources = (await Rows(account.Id, "calendar_source").ToListAsync(ct))
+            .Select(row => (row.EntityKey, Entity: new WebEntity(row)))
+            .Where(source => !source.Entity.IsDeleted && source.Entity.Number("enabled", "Enabled") == 1)
+            .ToArray();
+        if (sources.Length == 0) return [];
+        var caches = (await Rows(account.Id, "calendar_cache").ToListAsync(ct)).ToDictionary(row => row.EntityKey);
+        return [.. sources.Select(source => new MeetingCache(source.EntityKey, source.Entity.Text("look", "Color"),
+            source.Entity.Number("busy", "CountsAsBusy") == 1,
+            caches.TryGetValue(source.EntityKey, out var row) ? JsonSerializer.Deserialize<CalendarCacheSnapshot>(row.Groups) : null))];
     }
 
     /// <summary>The task with its diary, assignees and My Day membership, or null when the caller cannot read it or its list.</summary>
@@ -339,8 +283,34 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
         {
             IsOnMyDay = plan?.Members.Any(item => item.IsActive && item.TaskKey == taskId.ToString("D")) == true,
             Assignees = assignees,
+            NextOccurrence = state.Task.IsRecurring && state.Task.IsTerminal ? await NextOccurrenceAsync(scope, state.StreamId, state.Entity, ct) : null,
             Updates = await UpdatesAsync(scope, state.StreamId, taskId, ct),
+            Delegation = state.StreamId == scope.AccountId ? null : await TaskDelegationAsync(scope, state.StreamId, taskId, ct),
         };
+    }
+
+    private async Task<WebNextOccurrence?> NextOccurrenceAsync(ReadScope scope, Guid stream, WebEntity task, CancellationToken ct)
+    {
+        var key = task.Text("create", "RecurrenceOccurrenceKey");
+        var row = await Rows([stream], "recurrence_occurrence").SingleOrDefaultAsync(row => row.EntityKey == key, ct);
+        if (row is null) return null;
+        var current = new WebEntity(row);
+        if (current.Text("create", "SeriesId") is not { } seriesId || current.Text("create", "NominalKey") is not { } nominal)
+            return null;
+
+        var next = (await SyncService.RecurrenceRowsAsync(db, stream, seriesId, ct))
+            .Select(item => new WebEntity(item)).Where(item => !item.IsDeleted && item.Id("task", "TaskId") is not null
+                && string.CompareOrdinal(item.Text("create", "NominalKey"), nominal) > 0)
+            .OrderBy(item => item.Text("create", "NominalKey"), StringComparer.Ordinal).FirstOrDefault();
+        if (next?.Id("task", "TaskId") is not { } id
+            || !DateTime.TryParseExact(next.Text("create", "EffectiveLocal"), "yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var local)
+            || await TaskStateAsync(scope, id, ct) is null)
+            return null;
+
+        var assignees = stream == scope.AccountId ? [] :
+            (await AssigneesAsync(scope, stream, [id], ct)).GetValueOrDefault(id) ?? [];
+        return new(id, DateOnly.FromDateTime(local), assignees);
     }
 
     private async Task<IEnumerable<WebTask>> TasksByKeyAsync(ReadScope scope, string[] keys, CancellationToken ct)
@@ -430,6 +400,17 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
         return task is not null && await ListAsync(scope, task.ListId, ct) is not null ? (task, entity, row.AccountId) : null;
     }
 
+    internal async Task<List<SyncEntityRow>> TaskAssigneeRowsAsync(Guid spaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken ct)
+    {
+        var keys = taskIds.Select(id => id.ToString("D")).ToArray();
+        return await db.SyncEntities.FromSqlInterpolated($"""
+            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
+            FROM "SyncEntities"
+            WHERE "StreamId" = {spaceId} AND "Kind" = 'task_assignee' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
+              AND split_part("EntityKey", '|', 1) = ANY({keys})
+            """).AsNoTracking().ToListAsync(ct);
+    }
+
     /// <summary>
     /// The live assignees of tasks in a shared space, by task. Personal tasks have none: assignment exists only in shared
     /// spaces (PLAN3 9.3). Names come from the server's member rows, so a member who left still shows by name.
@@ -437,13 +418,7 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
     private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<WebPerson>>> AssigneesAsync(ReadScope scope, Guid spaceId,
         IReadOnlyCollection<Guid> taskIds, CancellationToken ct)
     {
-        var keys = taskIds.Select(id => id.ToString("D")).ToArray();
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities"
-            WHERE "StreamId" = {spaceId} AND "Kind" = 'task_assignee' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND split_part("EntityKey", '|', 1) = ANY({keys})
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await TaskAssigneeRowsAsync(spaceId, taskIds, ct);
         if (rows.Count == 0)
         {
             return new Dictionary<Guid, IReadOnlyList<WebPerson>>();
@@ -459,7 +434,8 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
         var result = new Dictionary<Guid, IReadOnlyList<WebPerson>>();
         foreach (var group in byTask)
         {
-            result[group.Key] = [.. group.Select(item => Person(scope, members.GetValueOrDefault(item.MemberId!.Value)))
+            result[group.Key] = [.. group.Select(item => Person(scope, members.GetValueOrDefault(item.MemberId!.Value))
+                    with { CompletedAt = item.Entity.Instant("done", "CompletedAtUtc") })
                 .OrderBy(person => members.GetValueOrDefault(person.MemberId)?.JoinedAt ?? DateTimeOffset.MaxValue)
                 .ThenBy(person => person.MemberId)];
         }
@@ -582,15 +558,7 @@ internal sealed class WebReadModel(ChaosDbContext db, SpaceMembershipCache membe
     {
         var account = scope.Account;
         var planKey = NameBasedId.Create(NameBasedId.Names.DayPlan(profile, date)).ToString("D");
-        var earliest = date.AddDays(-Math.Min(6, date.DayNumber)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var week = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities"
-            WHERE "StreamId" = {account.Id} AND "Kind" = 'week_plan' AND "PurgedAt" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'ProfileId' = {profile}
-              AND "Groups" -> 'state' -> 'values' ->> 'State' = '1'
-              AND "Groups" -> 'create' -> 'values' ->> 'WeekStartDate' BETWEEN {earliest} AND {day}
-            ORDER BY "Groups" -> 'create' -> 'values' ->> 'WeekStartDate' DESC, "EntityKey" LIMIT 1
-            """).AsNoTracking().FirstOrDefaultAsync(ct);
+        var week = await ConfirmedWeekAsync(account.Id, profile, date, day, ct);
         var revision = week is null ? null : new WebEntity(week).Number("state", "ConfirmedRevision");
         if (week is null || revision is not > 0)
         {

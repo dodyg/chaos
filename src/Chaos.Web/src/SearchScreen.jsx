@@ -1,26 +1,28 @@
 import React, { useEffect, useState } from "react";
 import { BookOpen, CalendarDays, CheckSquare, ChevronRight, Search, StickyNote } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { searchContent } from "./mobileData.js";
 
 const groups = [
   { kind: "task", label: "Tasks", Icon: CheckSquare },
-  { kind: "pad", label: "Personal pad", Icon: StickyNote },
+  { kind: "pad", label: "Pad", Icon: StickyNote },
   { kind: "page", label: "Pages", Icon: BookOpen },
 ];
 
-export function SearchScreen({ initialQuery, session, offline, search = searchContent }) {
+export function SearchScreen({ initialQuery, session, revision, offline, canWrite, dayTaskIds, addToDay, search = searchContent }) {
   const [query, setQuery] = useState(initialQuery.slice(0, 200));
   const [result, setResult] = useState({ status: "idle", items: [] });
   const trimmed = query.trim();
+  const deviceId = session?.deviceId;
   useEffect(() => {
-    if (!trimmed || offline || !session) {
+    if (!trimmed || offline || !deviceId) {
       setResult({ status: "idle", items: [] });
       return;
     }
     const controller = new AbortController();
     setResult({ status: "loading", items: [] });
     const timer = setTimeout(() => {
-      search(session, trimmed, controller.signal)
+      search({ deviceId }, trimmed, controller.signal)
         .then((data) => {
           if (!controller.signal.aborted) setResult({ status: "ready", ...data });
         })
@@ -32,7 +34,7 @@ export function SearchScreen({ initialQuery, session, offline, search = searchCo
       clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmed, offline, session?.deviceId, search]);
+  }, [trimmed, offline, deviceId, revision, search]);
 
   function change(event) {
     const value = event.target.value;
@@ -69,7 +71,7 @@ export function SearchScreen({ initialQuery, session, offline, search = searchCo
           Connect to search your synced content.
         </p>
       ) : !trimmed ? (
-        <p className="search-status">Search titles and content across your tasks, Personal pad, and pages.</p>
+        <p className="search-status">Search titles and content across your tasks, pads, and pages.</p>
       ) : result.status === "loading" ? (
         <p className="search-status" role="status">
           Searching…
@@ -105,10 +107,23 @@ export function SearchScreen({ initialQuery, session, offline, search = searchCo
                             <span className="list-icon">{item.detail?.startsWith("Daily page") ? <CalendarDays /> : <Icon />}</span>
                             <span className="row-title">
                               {item.title}
-                              <small>{[item.detail, item.snippet].filter(Boolean).join(" · ")}</small>
+                              <small>{[item.spaceName, item.detail, item.snippet].filter(Boolean).join(" · ")}</small>
                             </span>
                             <ChevronRight className="row-arrow" size={18} />
                           </a>
+                          {addToDay && item.kind === "task" && !item.isTerminal && !dayTaskIds?.includes(item.id) && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="icon-button"
+                              aria-label={`Add ${item.title} to My Day`}
+                              title="Add to My Day"
+                              disabled={!canWrite}
+                              onClick={() => addToDay(item)}
+                            >
+                              <CalendarDays size={17} />
+                            </Button>
+                          )}
                         </li>
                       ))}
                     </ul>

@@ -96,6 +96,90 @@ public sealed class WebWriteTests(PostgresServer postgres)
     }
 
     [Test]
+    public async Task EditAndOrder_MobileChangesReachDesktop_AndCarryIsRepeatable()
+    {
+        await using var world = await SyncWorld.StartAsync(postgres);
+        var desktop = await world.AddDeviceAsync();
+        await desktop.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        var tasks = new List<string>();
+        foreach (var title in new[] { "First", "Second", "Carry me", "Finished yesterday" })
+            tasks.Add((await desktop.Tasks.CaptureAsync(new(Guid.NewGuid().ToString("D"), "", title, null))).Task.Id);
+
+        await world.SettleAsync();
+        using var browser = world.Server.NewBrowser();
+        using var signedIn = await WebFlow.SignInAsync(world.Server, browser, SyncWorld.Email);
+        var session = await WebFlow.SessionAsync(browser);
+        var today = (await browser.GetFromJsonAsync<WebToday>("/v1/web/today"))!.Date;
+        var yesterday = today.AddDays(-1);
+        var desktopDay = new MyDayCommands(desktop.Store, desktop.Clock);
+        foreach (var id in tasks.Take(2))
+            await desktopDay.AddAsync(new(Guid.NewGuid().ToString("D"), today, id));
+        foreach (var id in tasks.Skip(2))
+            await desktopDay.AddAsync(new(Guid.NewGuid().ToString("D"), yesterday, id));
+
+        var completed = (await desktop.Tasks.GetAsync(tasks[3]))!;
+        await desktop.Tasks.SetStatusAsync(new(Guid.NewGuid().ToString("D"), completed.Id, completed.Version, TaskItemStatus.Done, null));
+        var idToEdit = tasks[2];
+        var deadline = today.AddDays(5);
+        var scheduled = (await desktop.Tasks.GetAsync(idToEdit))!;
+        var dueTime = new TimeOnly(15, 30);
+        await desktop.Tasks.UpdateDetailsAsync(new(Guid.NewGuid().ToString("D"), idToEdit, scheduled.Version, scheduled.Title,
+            scheduled.Notes, null, null, null, deadline.AddDays(-1), dueTime, "UTC", TaskPriority.Normal, null, CapacityCategory.Personal));
+        await world.SettleAsync();
+
+        var editPath = $"/v1/web/tasks/{idToEdit}/edit";
+        var patch = new { title = "Updated on phone", notes = "Draft from phone", status = 1, planOffset = 1, setDueDate = true, dueDate = deadline };
+        using var edited = await WebFlow.PostAsync(browser, session, editPath, patch);
+        edited.EnsureSuccessStatusCode();
+        using var retry = await WebFlow.PostAsync(browser, session, editPath, patch);
+        retry.EnsureSuccessStatusCode();
+        var carry = new WebCarryDayRequest(today, yesterday);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var carried = await WebFlow.PostAsync(browser, session, "/v1/web/today/carry", carry);
+            await Assert.That(carried.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        }
+
+        var move = new WebMoveDayTaskRequest(today, Guid.Parse(idToEdit), Guid.Parse(tasks[0]), Before: true);
+        using var moved = await WebFlow.PostAsync(browser, session, "/v1/web/today/move", move);
+        await Assert.That(moved.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await browser.GetFromJsonAsync<WebToday>("/v1/web/today"))!.Tasks[0].Id.ToString("D")).IsEqualTo(idToEdit);
+        using var movedBack = await WebFlow.PostAsync(browser, session, "/v1/web/today/move",
+            move with { RelativeTo = Guid.Parse(tasks[1]), Before = false });
+        await Assert.That(movedBack.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await world.SettleAsync();
+
+        var day = (await browser.GetFromJsonAsync<WebToday>("/v1/web/today"))!;
+        await Assert.That(string.Join(",", day.Tasks.Select(task => task.Id.ToString("D")))).IsEqualTo(string.Join(",", tasks.Take(3)));
+        var onDesktop = (await desktop.Tasks.GetAsync(idToEdit))!;
+        await Assert.That(onDesktop.Title).IsEqualTo("Updated on phone");
+        await Assert.That(onDesktop.Notes).IsEqualTo("Draft from phone");
+        await Assert.That(onDesktop.Status).IsEqualTo(TaskItemStatus.InProgress);
+        await Assert.That(onDesktop.PlannedDate).IsEqualTo(today.AddDays(1));
+        await Assert.That(onDesktop.DueDate).IsEqualTo(deadline);
+        await Assert.That(onDesktop.DueTime).IsEqualTo(dueTime);
+        await Assert.That(onDesktop.DueZoneId).IsEqualTo("UTC");
+        await Assert.That(await desktop.TextAsync($"SELECT CAST(Position AS TEXT) FROM DayPlanItems WHERE TaskId = '{idToEdit}' AND DayPlanId IN (SELECT Id FROM DayPlans WHERE LocalDate = '{today:yyyy-MM-dd}');"))
+            .IsEqualTo("2048");
+
+        using var cleared = await WebFlow.PostAsync(browser, session, editPath, new { setPlannedDate = true });
+        cleared.EnsureSuccessStatusCode();
+        var current = (await cleared.Content.ReadFromJsonAsync<WebTask>())!;
+        await Assert.That(current.PlannedDate).IsNull();
+        await Assert.That(current.DueDate).IsEqualTo(deadline);
+        await Assert.That(current.DueTime).IsEqualTo(dueTime);
+        await Assert.That(current.IsOnMyDay).IsTrue();
+        await world.SettleAsync();
+        await Assert.That((await desktop.Tasks.GetAsync(idToEdit))!.PlannedDate).IsNull();
+
+        await desktop.Tasks.UpdateDetailsAsync(new(Guid.NewGuid().ToString("D"), idToEdit,
+            (await desktop.Tasks.GetAsync(idToEdit))!.Version, "Edited on desktop",
+            onDesktop.Notes, null, null, null, deadline, null, null, TaskPriority.Normal, null, CapacityCategory.Personal));
+        await world.SettleAsync();
+        await Assert.That((await browser.GetFromJsonAsync<WebTask>($"/v1/web/tasks/{idToEdit}"))!.Title).IsEqualTo("Edited on desktop");
+    }
+
+    [Test]
     public async Task Complete_ConcurrentDesktopEdit_PreservesTitleAndRecordsReplacedStatus()
     {
         await using var world = await SyncWorld.StartAsync(postgres);

@@ -5,6 +5,8 @@ using Chaos.Server.Blobs;
 using Chaos.Server.Data;
 using Chaos.Server.Sync;
 using Chaos.Server.Web;
+using Chaos.Application.Abstractions;
+using Chaos.Infrastructure.Feeds;
 using Chaos.ServiceDefaults;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.StaticFiles;
@@ -35,6 +37,10 @@ builder.Services.AddBlobService(builder.Configuration, builder.Environment);
 builder.Services.AddWebSessions(builder.Environment);
 builder.Services.AddScoped<WebReadModel>();
 builder.Services.AddScoped<WebTaskWrites>();
+builder.Services.AddScoped<WebRecurrence>();
+builder.Services.AddSingleton<IFeedFetcher>(_ => WebFeedSource.CreateFetcher());
+builder.Services.AddScoped<IFeedParser, RocketFeedParser>();
+builder.Services.AddScoped<WebFeedSource>();
 
 builder.Services.AddProblemDetails();
 builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
@@ -120,7 +126,7 @@ app.MapServiceEndpoints();
 app.MapMcpAuth();
 app.MapServiceMcp();
 app.MapInvitePages();
-app.MapWebSessionEndpoints().MapWebReads().MapWebWrites();
+app.MapWebSessionEndpoints().MapWebReads().MapWebFeeds().MapWebWrites();
 
 await app.RunAsync();
 

@@ -7,6 +7,7 @@ import {
   queryRpc,
   type DayClockResponse,
   type DaySummaryResponse,
+  type PageResponse,
   type QueryRowResponse,
   type TaskQueryRequest,
   type TaskResponse,
@@ -29,6 +30,7 @@ const { render, screen, waitFor, cleanup, fireEvent, within } = await import("@t
 const userEvent = (await import("@testing-library/user-event")).default;
 const { MyDay, addDays, nextCheckDelay, laneToDayIndex, dayMarkdown } = await import("./MyDay");
 const { TaskStaleness } = await import("./TaskStaleness");
+const { taskDragType } = await import("./tags");
 
 function task(id: string, title: string, patch: Partial<TaskResponse> = {}): TaskResponse {
   return {
@@ -88,12 +90,21 @@ const summary = (date: string, today: string, open = 0): DaySummaryResponse => (
   freeMinutes: 480,
   meetingsDontFit: false,
   meetings: [],
+  sections: [],
+  taskSections: [],
 });
 
 /** A fake day service: one chosen task per date in `days`, suggestions for today, and a log of changes. */
 function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: TaskResponse[] = [], reason = "Overdue") {
   const calls: { method: string; request: unknown }[] = [];
   const queries: TaskQueryRequest[] = [];
+  let sections: { id: string; name: string }[] = [];
+  const assigned: Record<string, string> = {};
+  const withSections = (day: DaySummaryResponse): DaySummaryResponse => ({
+    ...day,
+    sections,
+    taskSections: Object.entries(assigned).map(([taskId, sectionId]) => ({ taskId, sectionId })),
+  });
   const change = (method: string) => async (request: { date?: string; fromDate?: string }) => {
     calls.push({ method, request });
     return { ok: true, day: summary(request.date ?? request.fromDate ?? today, today), changed: 1, replayed: false, error: null };
@@ -103,7 +114,7 @@ function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: T
     clock: async () => ({ ok: true, clock: clock(today), error: null }),
     open: async (request: { date: string | null }) => ({
       ok: true,
-      day: summary(request.date ?? today, today, (days[request.date ?? today] ?? []).length),
+      day: withSections(summary(request.date ?? today, today, (days[request.date ?? today] ?? []).length)),
       error: null,
     }),
     suggestions: async () => ({
@@ -111,6 +122,18 @@ function fakes(today: string, days: Record<string, TaskResponse[]>, suggested: T
       suggestions: suggested.map((item) => ({ task: item, containerName: "Inbox", reason })),
       error: null,
     }),
+    sections: async (request: { date: string; sections: { id: string; name: string }[] }) => {
+      calls.push({ method: "sections", request });
+      sections = request.sections;
+      for (const [taskId, id] of Object.entries(assigned)) if (!sections.some((s) => s.id === id)) delete assigned[taskId];
+      return { ok: true, day: withSections(summary(request.date, today)), changed: 1, replayed: false, error: null };
+    },
+    assignSection: async (request: { date: string; taskId: string; sectionId: string | null }) => {
+      calls.push({ method: "assignSection", request });
+      if (request.sectionId) assigned[request.taskId] = request.sectionId;
+      else delete assigned[request.taskId];
+      return { ok: true, day: withSections(summary(request.date, today)), changed: 1, replayed: false, error: null };
+    },
     add: change("add"),
     remove: change("remove"),
     move: change("move"),
@@ -338,10 +361,12 @@ test("chosen tasks can be reordered with a drag handle or keyboard and removed f
   cleanup();
 });
 
-test("chosen tasks offer completion and a status menu while earlier days remain read-only", async () => {
+test("chosen tasks offer completion and task submenus while earlier days remain read-only", async () => {
   const item = task("a", "Plan the meeting");
   const { api, query } = fakes("2026-11-10", { "2026-11-10": [item], "2026-11-09": [item] });
   const changes: string[] = [];
+  const categories: string[] = [];
+  const priorities: string[] = [];
   const user = userEvent.setup({ document: dom.window.document });
   render(
     <MyDay
@@ -354,20 +379,37 @@ test("chosen tasks offer completion and a status menu while earlier days remain 
       onOpen={() => {}}
       onChanged={() => {}}
       onSetStatus={(_, status) => changes.push(status)}
+      onSetCategory={(_, category) => categories.push(category)}
+      onSetPriority={(_, priority) => priorities.push(priority)}
     />,
     { container: dom.window.document.body },
   );
   await user.click(await screen.findByRole("checkbox", { name: "Mark Plan the meeting as done" }));
   assert.deepEqual(changes, ["Done"]);
   fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
-  const menu = await screen.findByRole("menu", { name: "Status for Plan the meeting" });
-  assert.equal(within(menu).queryByRole("menuitem", { name: "Done" }), null);
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "In Progress" }));
+  const menu = await screen.findByRole("menu", { name: "Actions for Plan the meeting" });
+  assert.equal(within(menu).queryByRole("menuitem", { name: "In Progress" }), null);
+  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Set status" }), { key: "ArrowRight" });
+  const statusMenu = await screen.findByRole("menu", { name: "Set status" });
+  assert.equal(within(statusMenu).queryByRole("menuitem", { name: "Done" }), null);
+  fireEvent.click(within(statusMenu).getByRole("menuitem", { name: "In Progress" }));
   assert.deepEqual(changes, ["Done", "InProgress"]);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
+  assert.equal(screen.queryByRole("menuitem", { name: "Work" }), null);
+  fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Category" }), { key: "ArrowRight" });
+  fireEvent.click(within(await screen.findByRole("menu", { name: "Category" })).getByRole("menuitem", { name: "Work" }));
+  assert.deepEqual(categories, ["Work"]);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
+  fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Set Priority" }), { key: "ArrowRight" });
+  fireEvent.click(within(await screen.findByRole("menu", { name: "Set Priority" })).getByRole("menuitem", { name: "Urgent" }));
+  assert.deepEqual(priorities, ["Urgent"]);
   await user.click(screen.getByRole("button", { name: "Previous day" }));
   await screen.findByRole("heading", { name: "Yesterday" });
   await screen.findByRole("button", { name: "Plan the meeting" });
   assert.equal(screen.queryByRole("checkbox", { name: "Mark Plan the meeting as done" }), null);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Plan the meeting" }));
+  const pastMenu = await screen.findByRole("menu", { name: "Actions for Plan the meeting" });
+  assert.equal(within(pastMenu).queryByRole("menuitem", { name: "Set Priority" }), null);
   cleanup();
 });
 
@@ -472,9 +514,29 @@ test("dayMarkdown lists meetings and tasks as Markdown", () => {
   assert.equal(dayMarkdown("D", [], [], []), "# D\n\nNothing chosen.\n");
 });
 
-test("the Copy button puts the day's Markdown on the clipboard", async () => {
+test("My Day renders and copies the selected date's daily page body with its tasks", async () => {
   const written: string[] = [];
-  const { api, query } = fakes("2026-11-10", { "2026-11-10": [task("a", "Plan the meeting")] });
+  const today = "2026-11-10";
+  const { api, query } = fakes(today, { [today]: [task("a", "Plan the meeting")] });
+  const frontMatter = "---\nbackground: clouds\n---\n";
+  const body = "A **decision** was made.\n\n- Send the summary.";
+  const page: PageResponse = {
+    id: "daily",
+    spaceId: "space",
+    parentPageId: null,
+    title: today,
+    markdown: frontMatter + body,
+    dailyDate: today,
+    version: "1",
+    draftVersion: "0",
+    createdAtUtc: today + "T09:00:00Z",
+    updatedAtUtc: today + "T09:00:00Z",
+    deleted: false,
+    icon: null,
+    tagIds: [],
+    tasks: [],
+    backlinks: [],
+  };
   const user = userEvent.setup({ document: dom.window.document });
   Object.defineProperty(dom.window.navigator, "clipboard", {
     value: {
@@ -484,6 +546,56 @@ test("the Copy button puts the day's Markdown on the clipboard", async () => {
     },
     configurable: true,
   });
+  render(
+    <MyDay
+      clock={clock(today)}
+      revision={0}
+      selectedTaskId={null}
+      busy={false}
+      api={api}
+      queryApi={query}
+      pageApi={{
+        getDaily: async ({ date }) => ({
+          ok: true,
+          page: date === today ? page : { ...page, dailyDate: date, markdown: frontMatter },
+          error: null,
+        }),
+      }}
+      onOpen={() => {}}
+      onChanged={() => {}}
+    />,
+    { container: dom.window.document.body },
+  );
+  try {
+    await screen.findByText("Plan the meeting");
+    const notes = within(await screen.findByRole("region", { name: "Daily page" }));
+    assert.equal(notes.getByText("decision").tagName, "STRONG");
+    assert.equal(notes.getByRole("listitem").textContent, "Send the summary.");
+    assert.equal(notes.queryByText(/background:/), null);
+
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await screen.findByRole("button", { name: "Copied" });
+    assert.match(
+      written[0],
+      /^# My Day: .*2026\n\n## Daily page\n\nA \*\*decision\*\* was made\.\n\n- Send the summary\.\n\n## Tasks\n\n- \[ \] Plan the meeting \(Inbox\)\n$/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    await screen.findByRole("heading", { name: "Yesterday" });
+    assert.equal(screen.queryByRole("region", { name: "Daily page" }), null);
+    const copy = screen.getByRole<HTMLButtonElement>("button", { name: /^Cop(y|ied)$/ });
+    await waitFor(() => assert.equal(copy.disabled, false));
+    await user.click(copy);
+    await waitFor(() => assert.equal(written.length, 2));
+    assert.match(written[1], /^# My Day: .*2026\n\nNothing chosen\.\n$/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("tasks can be organized under sections that are saved with the day", async () => {
+  const { api, query, calls } = fakes("2026-11-10", { "2026-11-10": [task("a", "First"), task("b", "Second")] });
+  const user = userEvent.setup({ document: dom.window.document });
   render(
     <MyDay
       clock={clock("2026-11-10")}
@@ -497,9 +609,39 @@ test("the Copy button puts the day's Markdown on the clipboard", async () => {
     />,
     { container: dom.window.document.body },
   );
-  await screen.findByText("Plan the meeting");
-  await user.click(screen.getByRole("button", { name: /Copy/ }));
-  await screen.findByRole("button", { name: /Copied/ });
-  assert.match(written[0], /^# My Day: .*2026\n\n## Tasks\n\n- \[ \] Plan the meeting \(Inbox\)\n$/);
-  cleanup();
+  await screen.findByText("Second");
+  assert.equal(screen.queryByRole("region", { name: "Morning section" }), null);
+  await user.click(screen.getByRole("button", { name: "Section" }));
+  await user.type(screen.getByRole("textbox", { name: "Section name" }), "Morning");
+  await user.click(screen.getByRole("button", { name: "Add section" }));
+  const morning = await screen.findByRole("region", { name: "Morning section" });
+  assert.ok(within(morning).getByText("Nothing here yet.", { exact: false }));
+  assert.ok(within(screen.getByRole("region", { name: "Tasks without a section" })).getByText("Second"));
+
+  const dataTransfer = { types: [taskDragType], dropEffect: "", getData: () => "b" };
+  fireEvent.dragOver(morning, { dataTransfer });
+  fireEvent.drop(morning, { dataTransfer });
+  await waitFor(() => assert.ok(within(screen.getByRole("list", { name: "Morning tasks" })).getByText("Second")));
+  assert.ok(within(screen.getByRole("list", { name: "Tasks without a section" })).getByText("First"));
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["sections", "assignSection"],
+    "only the sections are written, never the tasks",
+  );
+  const sectionId = (calls[0].request as { sections: { id: string }[] }).sections[0].id;
+  assert.deepEqual({ ...(calls[1].request as object), operationId: "" }, { operationId: "", date: "2026-11-10", taskId: "b", sectionId });
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: "First" }));
+  assert.equal(screen.queryByRole("menuitem", { name: "Morning" }), null);
+  fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Move to section" }), { key: "ArrowRight" });
+  const moveMenu = await screen.findByRole("menu", { name: "Move to section" });
+  assert.equal(within(moveMenu).getByRole("menuitem", { name: "No section" }).getAttribute("aria-disabled"), "true");
+  fireEvent.click(within(moveMenu).getByRole("menuitem", { name: "Morning" }));
+  await waitFor(() => assert.ok(within(screen.getByRole("list", { name: "Morning tasks" })).getByText("First")));
+  assert.equal(calls[2].method, "assignSection");
+  assert.deepEqual({ ...(calls[2].request as object), operationId: "" }, { operationId: "", date: "2026-11-10", taskId: "a", sectionId });
+
+  await user.click(screen.getByRole("button", { name: "Delete section Morning" }));
+  await waitFor(() => assert.equal(screen.queryByRole("region", { name: "Morning section" }), null));
+  assert.ok(screen.getByText("Second"));
 });

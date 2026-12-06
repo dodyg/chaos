@@ -115,17 +115,13 @@ export function CategoryMenuItems({
   category,
   busy,
   onSelect,
-  separator = true,
 }: {
   category: string;
   busy: boolean;
   onSelect: (category: Category) => void;
-  separator?: boolean;
 }) {
   return (
     <>
-      {separator && <ContextMenu.Separator className="my-1 h-px bg-border" />}
-      <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Category</ContextMenu.Label>
       {categories.map((value) => (
         <ContextMenu.Item
           key={value}

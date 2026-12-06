@@ -54,6 +54,7 @@ import { taskDragType } from "./tags";
 import { rowClass } from "./taskRow";
 import { useSpaceRole } from "./Sharing";
 import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
+import { PrioritySubmenu, SectionSubmenu, TaskSubmenu } from "./TaskSubmenu";
 import { AssigneeChips, useAssigneeChips } from "./assignees";
 import { BulkBar } from "./BulkBar";
 import { CategoryEdge, CategoryMenuItems, asCategory, categoryIcon, categoryTone, type Category, type Focus } from "./category";
@@ -93,9 +94,11 @@ export function ListPage({
   editingId,
   setEditing,
   onOpen,
+  onAddToMyDay,
   onDelete,
   onSetStatus,
   onSetCategory,
+  onSetPriority,
   revision,
   subtaskRevision,
   focus,
@@ -132,9 +135,11 @@ export function ListPage({
   editingId: string | null;
   setEditing: React.Dispatch<React.SetStateAction<TaskResponse | null>>;
   onOpen: (task: TaskResponse, viewing: boolean) => void;
+  onAddToMyDay?: (task: TaskResponse) => void;
   onDelete: (task: TaskResponse) => void;
   onSetStatus: (task: TaskResponse, status: string) => void;
   onSetCategory: (task: TaskResponse, category: Category) => void;
+  onSetPriority: (task: TaskResponse, priority: string) => void;
   revision: number;
   subtaskRevision: number;
   focus: Focus;
@@ -213,6 +218,7 @@ export function ListPage({
   const sectionedTasks = completionFilter === "all" ? visibleTasks.filter((task) => !isFinished(task.status)) : visibleTasks;
   const finishedTasks = completionFilter === "all" ? visibleTasks.filter((task) => isFinished(task.status)) : [];
   const unsectioned = sectionedTasks.filter((task) => task.sectionId === null);
+  const sectionChoices = sections.map((section) => ({ id: section.id, name: section.title }));
   const knownSectionIds = new Set(sections.map((section) => section.id));
   const unknownSections = [
     ...new Set(sectionedTasks.map((task) => task.sectionId).filter((id): id is string => id !== null && !knownSectionIds.has(id))),
@@ -289,6 +295,15 @@ export function ListPage({
   function reorderTask(task: TaskResponse, insertionIndex: number) {
     void run(() => taskApi.reorder({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, insertionIndex }));
   }
+  function moveTaskToSection(task: TaskResponse, sectionId: string | null) {
+    if (locked || !containerId || task.containerId !== containerId || task.sectionId === sectionId) return false;
+    void run(
+      () => containerApi.moveTask({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, containerId, sectionId }),
+      (saved) =>
+        setEditing((current) => (current?.id === saved.id ? { ...current, sectionId: saved.sectionId, version: saved.version } : current)),
+    );
+    return true;
+  }
   function sectionDropTarget(sectionId: string | null) {
     const key = sectionId ?? "";
     return {
@@ -306,16 +321,7 @@ export function ListPage({
         setSectionDrop(null);
         if (event.defaultPrevented || locked || !containerId || !Array.from(event.dataTransfer.types ?? []).includes(taskDragType)) return;
         const task = tasks.find((item) => item.id === event.dataTransfer.getData(taskDragType));
-        if (!task || task.containerId !== containerId || task.sectionId === sectionId) return;
-        event.preventDefault();
-        void run(
-          () =>
-            containerApi.moveTask({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, containerId, sectionId }),
-          (saved) =>
-            setEditing((current) =>
-              current?.id === saved.id ? { ...current, sectionId: saved.sectionId, version: saved.version } : current,
-            ),
-        );
+        if (task && moveTaskToSection(task, sectionId)) event.preventDefault();
       },
     };
   }
@@ -455,37 +461,58 @@ export function ListPage({
               </ContextMenu.Trigger>
               <ContextMenu.Portal>
                 <ContextMenu.Content
-                  aria-label={`Status for ${task.title}`}
+                  aria-label={`Actions for ${task.title}`}
                   className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
                 >
-                  <QuickDiaryMenuItem busy={locked} onSelect={() => setDiaryTask(task)} />
-                  <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Set status</ContextMenu.Label>
-                  {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
+                  {!isFinished(task.status) && (
                     <ContextMenu.Item
-                      key={status}
-                      disabled={locked || status === task.status}
+                      disabled={busy || !onAddToMyDay}
                       className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
-                      onSelect={() =>
-                        void run(
-                          () =>
-                            taskApi.setStatus({
-                              operationId: operationId(),
-                              taskId: task.id,
-                              expectedVersion: task.version,
-                              status,
-                              subtaskChoice: null,
-                            }),
-                          (saved) =>
-                            setEditing((current) =>
-                              current?.id === saved.id ? { ...current, status: saved.status, version: saved.version } : current,
-                            ),
-                        )
-                      }
+                      onSelect={() => onAddToMyDay?.(task)}
                     >
-                      {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
+                      Add to My Day
                     </ContextMenu.Item>
-                  ))}
-                  <CategoryMenuItems category={task.category} busy={locked} onSelect={(category) => onSetCategory(task, category)} />
+                  )}
+                  <QuickDiaryMenuItem busy={locked} onSelect={() => setDiaryTask(task)} />
+                  <TaskSubmenu label="Set status" disabled={locked}>
+                    {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
+                      <ContextMenu.Item
+                        key={status}
+                        disabled={locked || status === task.status}
+                        className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+                        onSelect={() =>
+                          void run(
+                            () =>
+                              taskApi.setStatus({
+                                operationId: operationId(),
+                                taskId: task.id,
+                                expectedVersion: task.version,
+                                status,
+                                subtaskChoice: null,
+                              }),
+                            (saved) =>
+                              setEditing((current) =>
+                                current?.id === saved.id ? { ...current, status: saved.status, version: saved.version } : current,
+                              ),
+                          )
+                        }
+                      >
+                        {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
+                      </ContextMenu.Item>
+                    ))}
+                  </TaskSubmenu>
+                  <PrioritySubmenu priority={task.priority} disabled={locked} onSelect={(priority) => onSetPriority(task, priority)} />
+                  <TaskSubmenu label="Category" disabled={locked}>
+                    <CategoryMenuItems category={task.category} busy={locked} onSelect={(category) => onSetCategory(task, category)} />
+                  </TaskSubmenu>
+                  {boardable && sectionChoices.length > 0 && (
+                    <SectionSubmenu
+                      sections={sectionChoices}
+                      sectionId={task.sectionId}
+                      disabled={locked}
+                      onSelect={(sectionId) => moveTaskToSection(task, sectionId)}
+                    />
+                  )}
                 </ContextMenu.Content>
               </ContextMenu.Portal>
             </ContextMenu.Root>

@@ -1,3 +1,4 @@
+using Chaos.Domain.Views;
 using System.Text;
 using System.Text.Json;
 using Chaos.Application.Abstractions;
@@ -443,27 +444,23 @@ public sealed class SqliteTaskQueryStore : ITaskQueryStore
     /// A custom view's sort (PLAN2 §11.2). Dates sort with empty values last in either direction, so a
     /// descending sort never puts the undated tasks first; every key is non-NULL for the cursor.
     /// </summary>
-    private static IReadOnlyList<SortKey> CustomKeys(ViewSort? sort)
-    {
-        var descending = sort?.Descending ?? false;
-        static SortKey[] Dated(string column, string time, bool descending) =>
-        [
-            new($"({column} IS NULL)", false),
-            new($"COALESCE({column}, '')", descending),
-            new($"COALESCE({time}, '24:00:00')", descending),
-        ];
-
-        return (sort?.Field ?? "due") switch
+    private static IReadOnlyList<SortKey> CustomKeys(ViewSort? sort) =>
+        [.. ViewSortOrder.Keys(sort?.Field, sort?.Descending ?? false).Select(key => new SortKey(key.Value switch
         {
-            "planned" => [.. Dated("t.PlannedDate", "t.PlannedTime", descending), new("t.Priority", true)],
-            "priority" => [new("t.Priority", descending), .. Dated("t.DueDate", "t.DueTime", false)],
-            "created" => [new("t.CreatedAtUtc", descending)],
-            "changed" => [new("t.UpdatedAtUtc", descending)],
-            "title" => [new("lower(t.Title)", descending)],
-            "manual" => [new("c.Position", descending), new("t.Position", descending)],
-            _ => [.. Dated("t.DueDate", "t.DueTime", descending), new("t.Priority", true)],
-        };
-    }
+            ViewSortValue.DueEmpty => "(t.DueDate IS NULL)",
+            ViewSortValue.DueDate => "COALESCE(t.DueDate, '')",
+            ViewSortValue.DueTime => "COALESCE(t.DueTime, '24:00:00')",
+            ViewSortValue.PlannedEmpty => "(t.PlannedDate IS NULL)",
+            ViewSortValue.PlannedDate => "COALESCE(t.PlannedDate, '')",
+            ViewSortValue.PlannedTime => "COALESCE(t.PlannedTime, '24:00:00')",
+            ViewSortValue.Priority => "t.Priority",
+            ViewSortValue.Created => "t.CreatedAtUtc",
+            ViewSortValue.Changed => "t.UpdatedAtUtc",
+            ViewSortValue.Title => "lower(t.Title)",
+            ViewSortValue.ListPosition => "c.Position",
+            ViewSortValue.TaskPosition => "t.Position",
+            _ => throw new ArgumentOutOfRangeException(nameof(key)),
+        }, key.Descending))];
 
     private sealed class PlanBuilder
     {

@@ -1,0 +1,293 @@
+import React from "react";
+import {
+  AlarmClock,
+  BookOpen,
+  CalendarCheck,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  Handshake,
+  Hourglass,
+  StickyNote,
+  User,
+} from "lucide-react";
+import { MarkdownNotes } from "./MarkdownNotes.jsx";
+import DrawingView from "./DrawingView.jsx";
+import { TaskList } from "./TaskViews.jsx";
+import { pageContent } from "./pageContent.js";
+
+const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+const readDate = (date) => shortDate.format(new Date(date + "T00:00:00Z"));
+const spaceName = (spaces, id) => spaces.find((space) => space.id === id)?.name ?? "Personal";
+
+export const standardViews = {
+  today: { title: "Today", icon: CalendarCheck },
+  upcoming: { title: "Upcoming", icon: CalendarDays },
+  overdue: { title: "Overdue", icon: AlarmClock },
+  waiting: { title: "Waiting", icon: Hourglass },
+  "recently-completed": { title: "Recently completed", icon: CircleCheck },
+  assigned: { title: "Assigned to me", icon: User },
+  delegated: { title: "Delegated by me", icon: Handshake },
+};
+
+export function StandardViewPicker() {
+  return (
+    <>
+      <a className="back" href="#lists">
+        Lists
+      </a>
+      <div className="screen-heading">
+        <h1>Standard views</h1>
+      </div>
+      <ul className="rows">
+        {Object.entries(standardViews).map(([name, { title, icon: Icon }]) => (
+          <li key={name}>
+            <a className="list-row" href={`#standard/${name}`}>
+              <span className="list-icon">
+                <Icon size={18} />
+              </span>
+              <span className="row-title">{title}</span>
+              <ChevronRight className="row-arrow" size={18} />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function groupBySpace(items, spaces) {
+  const groups = new Map();
+  for (const item of items) {
+    const id = item.spaceId ?? "";
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(item);
+  }
+  return [...groups]
+    .map(([id, entries]) => [id, spaceName(spaces, id), entries])
+    .sort((a, b) => spaces.findIndex((space) => space.id === a[0]) - spaces.findIndex((space) => space.id === b[0]));
+}
+
+export function ViewPicker({ views, spaces }) {
+  return (
+    <>
+      <a className="back" href="#lists">
+        Lists
+      </a>
+      <div className="screen-heading">
+        <h1>Saved views</h1>
+      </div>
+      {views.length === 0 && <p className="reading-meta">Saved views from desktop appear here.</p>}
+      {groupBySpace(views, spaces).map(([id, name, items]) => (
+        <section className="page-section" key={id}>
+          <h2>{name}</h2>
+          <ul className="rows">
+            {items.map((item) => (
+              <li key={item.id}>
+                <a className="list-row" href={`#view/${item.id}`}>
+                  {item.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}
+
+export function ViewResults({ data, route, canWrite, act }) {
+  const standard = route.kind === "standard";
+  const title = standard ? standardViews[route.name].title : data.view.name;
+  const back = standard ? { href: "#standard-views", text: "Standard views" } : { href: "#views", text: "Saved views" };
+  const href = standard ? `#standard/${route.name}` : `#view/${data.view.id}`;
+  const { tasks, offset, total } = data;
+  return (
+    <>
+      <a className="back" href={back.href}>
+        {back.text}
+      </a>
+      <div className="screen-heading">
+        <h1>{title}</h1>
+      </div>
+      {tasks.length ? (
+        <TaskList tasks={tasks} route={route} canWrite={canWrite} act={act} />
+      ) : (
+        <p className="reading-meta">{total ? "There are no results on this page." : "No tasks match this view."}</p>
+      )}
+      {(offset > 0 || offset + tasks.length < total) && (
+        <nav className="list-shortcuts" aria-label="Result pages">
+          {offset > 0 && (
+            <a className="back" href={`${href}?offset=${Math.max(0, offset - 100)}`}>
+              Previous
+            </a>
+          )}
+          {offset + tasks.length < total && tasks.length > 0 && (
+            <a className="back" href={`${href}?offset=${offset + tasks.length}`}>
+              Next
+            </a>
+          )}
+        </nav>
+      )}
+    </>
+  );
+}
+
+function pageHierarchy(pages) {
+  const byId = new Map(pages.map((page) => [page.id, page]));
+  const parents = new Map();
+  const children = new Map();
+  const directParent = (page) => {
+    const parent = byId.get(page.parentId);
+    return !page.dailyDate && parent && !parent.dailyDate && parent.spaceId === page.spaceId ? parent : undefined;
+  };
+  for (const page of pages) {
+    const parent = directParent(page);
+    if (!parent) continue;
+    const visited = new Set();
+    let ancestor = parent;
+    while (ancestor && ancestor.id !== page.id && !visited.has(ancestor.id)) {
+      visited.add(ancestor.id);
+      ancestor = directParent(ancestor);
+    }
+    // Keep pages in a broken loop reachable from the index.
+    if (ancestor?.id === page.id) continue;
+    parents.set(page.id, parent);
+    if (!children.has(parent.id)) children.set(parent.id, []);
+    children.get(parent.id).push(page);
+  }
+  return { parents, children };
+}
+
+export function ReadingView({ route, data, spaces, pages }) {
+  const isPad = route.kind === "pad";
+  const label = isPad ? "Pad" : "Pages";
+  const selected = route.id ? data : null;
+  const items = route.id ? [] : data;
+  const { parents, children } = pageHierarchy(isPad ? [] : route.id ? (pages ?? []) : items);
+  const parent = selected && parents.get(selected.id);
+  const subpages = (selected && children.get(selected.id)) ?? [];
+  const markdown = selected ? (isPad ? selected.markdown : pageContent(selected.markdown).body) : "";
+  const title = (item) =>
+    isPad
+      ? item.kind === 1
+        ? "Drawing"
+        : item.markdown
+            .split("\n")
+            .map((line) => line.replace(/!?\[([^\]]*)\]\(chaos:attachment\/[0-9a-fA-F-]+\)/g, "$1").replace(/^\s*#+\s*/, ""))
+            .find((line) => line.trim())
+            ?.slice(0, 100) || "Empty note"
+      : item.title || "Untitled";
+  const rows = (entries) =>
+    entries.length > 0 && (
+      <ul className="rows">
+        {entries.map((item) => {
+          const count = children.get(item.id)?.length;
+          const subtitle = isPad
+            ? item.isArchived && "Archived"
+            : item.dailyDate
+              ? readDate(item.dailyDate)
+              : count && (count === 1 ? "1 subpage" : `${count} subpages`);
+          return (
+            <li key={item.id}>
+              <a className="list-row" href={`#${route.kind}/${item.id}`}>
+                <span className="list-icon">{isPad ? <StickyNote /> : item.dailyDate ? <CalendarDays /> : <BookOpen />}</span>
+                <span className="row-title">
+                  {title(item)}
+                  {subtitle && <small>{subtitle}</small>}
+                </span>
+                <ChevronRight className="row-arrow" size={18} />
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  if (route.id)
+    return (
+      <>
+        <a className="back" href={route.back ?? (parent ? `#pages/${parent.id}` : `#${route.kind}`)}>
+          <ChevronLeft size={18} />
+          {route.back ? "Search" : parent ? title(parent) : label}
+        </a>
+        {selected ? (
+          <>
+            <div className="screen-heading task-heading">
+              <h1>{title(selected)}</h1>
+            </div>
+            {selected.spaceId && <p className="reading-meta">{spaceName(spaces, selected.spaceId)}</p>}
+            {route.back && parent && (
+              <p className="reading-meta">
+                In <a href={`#pages/${parent.id}`}>{title(parent)}</a>
+              </p>
+            )}
+            {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
+            {isPad && selected.kind === 1 ? (
+              selected.strokes ? (
+                <DrawingView strokes={selected.strokes} width={selected.drawingWidth} height={selected.drawingHeight} />
+              ) : (
+                <p className="reading-meta">This drawing has not synced yet.</p>
+              )
+            ) : markdown.trim() ? (
+              <MarkdownNotes>{markdown}</MarkdownNotes>
+            ) : (
+              <p className="reading-meta">No content.</p>
+            )}
+            {selected.attachments?.length > 0 && (
+              <section className="page-section">
+                <h2>Attachments</h2>
+                <ul className="rows">
+                  {selected.attachments.map((file) => (
+                    <li key={file.id}>
+                      <a className="list-row" href={`/v1/web/attachments/${file.id}`} target="_blank" rel="noopener noreferrer">
+                        {file.name}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {subpages.length > 0 && (
+              <section className="page-section" aria-label="Subpages">
+                <h2>Subpages</h2>
+                {rows(subpages)}
+              </section>
+            )}
+          </>
+        ) : (
+          <div className="empty">
+            <h1>Item unavailable</h1>
+            <p>It may have been deleted or is no longer synced.</p>
+          </div>
+        )}
+      </>
+    );
+  const groups = groupBySpace(items, spaces);
+  return (
+    <>
+      <div className="screen-heading">
+        <h1>{label}</h1>
+      </div>
+      {items.length === 0 && <p className="reading-meta">No synced {isPad ? "notes" : "pages"} yet.</p>}
+      {groups.map(([id, name, entries]) => (
+        <section className="page-section" key={id}>
+          <h2>{name}</h2>
+          {isPad ? (
+            rows(entries)
+          ) : (
+            <>
+              {rows(entries.filter((item) => !item.dailyDate && !parents.has(item.id)))}
+              {entries.some((item) => item.dailyDate) && (
+                <>
+                  <h3>Daily pages</h3>
+                  {rows(entries.filter((item) => item.dailyDate).sort((a, b) => b.dailyDate.localeCompare(a.dailyDate)))}
+                </>
+              )}
+            </>
+          )}
+        </section>
+      ))}
+    </>
+  );
+}

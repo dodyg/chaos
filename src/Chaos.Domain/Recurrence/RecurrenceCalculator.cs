@@ -5,6 +5,25 @@ namespace Chaos.Domain.Recurrence;
 /// <summary>Pure local-calendar calculations; materialization and actionable counts belong to the caller.</summary>
 public static class RecurrenceCalculator
 {
+    public static DateTime? NextOccurrence(RecurrenceRule rule, DateTime previous, DateTimeOffset completedAt, long actionableCount)
+    {
+        if (rule.EndKind == RecurrenceEndKind.Count && actionableCount >= rule.Count) return null;
+        var local = TimeZoneInfo.ConvertTime(completedAt, TimeZoneInfo.FindSystemTimeZoneById(rule.ZoneId)).DateTime;
+        if (rule.UntilDate is { } until && until < DateOnly.FromDateTime(local)) return null;
+        return rule.Mode == RecurrenceMode.FixedSchedule
+            ? NextFixed(rule, previous, local, rule.UntilDate ?? DateOnly.MaxValue)
+            : AfterCompletion(rule, rule.AnchorTime is null ? local.Date : local);
+    }
+
+    public static (DateOnly? Date, TimeOnly? Time) ShiftAnchor(RecurrenceRule rule, DateTime next, DateOnly? date, TimeOnly? time)
+    {
+        if (date is null) return (null, null);
+        if (rule.Mode != RecurrenceMode.AfterCompletion || time is null)
+            return (date.Value.AddDays(DateOnly.FromDateTime(next).DayNumber - rule.AnchorDate.DayNumber), time);
+        var shifted = date.Value.ToDateTime(time.Value).Add(next - rule.AnchorDate.ToDateTime(rule.AnchorTime ?? TimeOnly.MinValue));
+        return (DateOnly.FromDateTime(shifted), TimeOnly.FromDateTime(shifted));
+    }
+
     /// <summary>
     /// Select the next fixed slot after the previous nominal key, suppressing missed slots.
     /// All-day slots remain eligible throughout their local date; timed slots must not have passed.

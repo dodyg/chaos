@@ -52,6 +52,7 @@ public static class NameBasedId
         public static string Occurrence(string seriesId, string nominalKey) => $"occurrence:{seriesId}:{nominalKey}";
         public static string OccurrenceTask(string seriesId, string nominalKey) => $"occurrencetask:{seriesId}:{nominalKey}";
         public static string OccurrenceSubtask(string occurrenceTaskId, int templateIndex) => $"occurrencesubtask:{occurrenceTaskId}:{templateIndex}";
+        public static string OccurrenceReminder(string occurrenceTaskId, string templateReminderId) => $"occurrencereminder:{occurrenceTaskId}:{templateReminderId}";
         public static string Summary(string profileId, string kind, DateOnly periodStart, int revision) => $"summary:{profileId}:{kind}:{StorageDate(periodStart)}:{revision}";
         public static string Availability(string profileId, int weekday) => $"availability:{profileId}:{weekday}";
         public static string AvailabilityOverride(string profileId, DateOnly date) => $"availabilityoverride:{profileId}:{StorageDate(date)}";

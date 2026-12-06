@@ -289,6 +289,9 @@ const subtasks: SubtaskResponse[] = [
   { id: "sub-2", taskId: "task-2", title: "Add the admin screen", notes: "", status: "NotStarted", version: "1" },
 ];
 const dayPlans = new Map<string, string[]>([[today, ["task-1", "task-2", "task-3", "task-4"]]]);
+/** My Day sections per date, and the section of each chosen task as "date|taskId". */
+const daySections = new Map<string, { id: string; name: string }[]>();
+const taskSections = new Map<string, string>();
 const undo: UndoEntryResponse[] = [];
 /** A long trash, so the bounded deleted-notes list can be seen. */
 const deletedPadNotes: PadItemResponse[] = Array.from(
@@ -499,6 +502,11 @@ function daySummary(date: string): DaySummaryResponse {
     freeMinutes: Math.max(0, 480 - dayMeetings(date).filter((m) => m.busy).length * 60),
     meetingsDontFit: false,
     meetings: dayMeetings(date),
+    sections: daySections.get(date) ?? [],
+    taskSections: chosen.flatMap((t) => {
+      const sectionId = taskSections.get(`${date}|${t.id}`);
+      return sectionId ? [{ taskId: t.id, sectionId }] : [];
+    }),
   };
 }
 function clock() {
@@ -2586,6 +2594,17 @@ const handlers: Record<string, Handler> = {
     const plan = (dayPlans.get(r.date) ?? []).filter((id) => id !== r.taskId);
     plan.splice(r.index, 0, r.taskId);
     dayPlans.set(r.date, plan);
+    return dayChange(r.date);
+  },
+  "myDay.sections": (r: { date: string; sections: { id: string; name: string }[] }) => {
+    const kept = new Set(r.sections.map((s) => s.id));
+    daySections.set(r.date, r.sections);
+    for (const [key, sectionId] of [...taskSections]) if (key.startsWith(`${r.date}|`) && !kept.has(sectionId)) taskSections.delete(key);
+    return dayChange(r.date);
+  },
+  "myDay.assignSection": (r: { date: string; taskId: string; sectionId: string | null }) => {
+    if (r.sectionId) taskSections.set(`${r.date}|${r.taskId}`, r.sectionId);
+    else taskSections.delete(`${r.date}|${r.taskId}`);
     return dayChange(r.date);
   },
   "myDay.carryOver": (r: { fromDate: string }) => {

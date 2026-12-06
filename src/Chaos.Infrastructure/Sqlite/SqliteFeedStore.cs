@@ -1,10 +1,11 @@
 using Chaos.Application.Abstractions;
 using Chaos.Application.Contracts;
+using Chaos.Domain.Feeds;
 using Microsoft.Data.Sqlite;
 
 namespace Chaos.Infrastructure.Sqlite;
 
-/// <summary>Subscribed feeds, their articles and read state, and the refresh interval (migration 052). All device-local.</summary>
+/// <summary>Feed subscriptions and this device's article cache and refresh settings.</summary>
 public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Application.Activity.IActivityRecorder? activity = null) : IFeedStore
 {
     private void Note(string key) => activity?.Note("feed", key, Chaos.Application.Activity.ActivityOp.Upsert);
@@ -61,6 +62,11 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
             ("$attempt", StorageFormats.Optional(feed.LastAttemptUtc)), ("$success", StorageFormats.Optional(feed.LastSuccessUtc)),
             ("$error", feed.LastError), ("$etag", feed.ETag), ("$modified", feed.LastModified));
         await command.ExecuteNonQueryAsync(ct);
+        using var subscription = Command("""
+            INSERT INTO FeedSubscriptions (Id, Url, Title, CreatedAtUtc, DeletedAtUtc) VALUES ($id, $url, $title, $created, NULL)
+            ON CONFLICT (Id) DO UPDATE SET Title = excluded.Title, DeletedAtUtc = NULL;
+            """, ("$id", FeedSubscription.Key(feed.Url)), ("$url", feed.Url), ("$title", feed.Title), ("$created", StorageFormats.Instant(feed.CreatedAtUtc)));
+        await subscription.ExecuteNonQueryAsync(ct);
     }
 
     public async Task SaveFeedAsync(FeedRecord feed, CancellationToken ct)
@@ -72,13 +78,21 @@ public sealed class SqliteFeedStore(SqliteConnection connection, Chaos.Applicati
             """, ("$id", feed.Id), ("$title", feed.Title), ("$site", feed.SiteUrl), ("$attempt", StorageFormats.Optional(feed.LastAttemptUtc)),
             ("$success", StorageFormats.Optional(feed.LastSuccessUtc)), ("$error", feed.LastError), ("$etag", feed.ETag), ("$modified", feed.LastModified));
         await command.ExecuteNonQueryAsync(ct);
+        using var subscription = Command("UPDATE FeedSubscriptions SET Title = $title WHERE Url = $url AND DeletedAtUtc IS NULL AND Title <> $title;",
+            ("$title", feed.Title), ("$url", feed.Url));
+        await subscription.ExecuteNonQueryAsync(ct);
     }
 
     public async Task DeleteFeedAsync(string id, CancellationToken ct)
     {
         Note(id);
-        using var command = Command("DELETE FROM Feeds WHERE Id = $id;", ("$id", id));
+        using var command = Command("""
+            UPDATE FeedSubscriptions SET DeletedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE Url = (SELECT Url FROM Feeds WHERE Id = $id);
+            """, ("$id", id));
         await command.ExecuteNonQueryAsync(ct);
+        using var delete = Command("DELETE FROM Feeds WHERE Id = $id;", ("$id", id));
+        await delete.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<int> UpsertItemsAsync(string feedId, IReadOnlyList<FeedItemRecord> items, CancellationToken ct)

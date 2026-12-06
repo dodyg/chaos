@@ -1,6 +1,7 @@
 import React from "react";
 import { feedsRpc, siteRpc, type FeedDto, type FeedItemDto } from "#neoastra";
-import { BookmarkPlus, Check, ExternalLink, ListChecks, RefreshCw } from "lucide-react";
+import { BookmarkPlus, Check, ExternalLink, ImagePlus, ListChecks, RefreshCw } from "lucide-react";
+import { DayBackgroundSettings, type DayBackground } from "./MyDayBackground";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, InlineError, PageHeader } from "@/components/common";
@@ -118,7 +119,11 @@ export function Feeds({
   pollMs = 30000,
   debounceMs = 300,
   siteApi = siteRpc,
+  background,
+  onBackgroundChange,
 }: {
+  background?: DayBackground;
+  onBackgroundChange?: (background: DayBackground) => boolean;
   api?: FeedsApi;
   openExternal: (url: string) => void;
   pollMs?: number;
@@ -137,6 +142,7 @@ export function Feeds({
   const [padBusy, setPadBusy] = React.useState<string | null>(null);
   const [padAdded, setPadAdded] = React.useState<Set<string>>(new Set());
   const [page, setPage] = React.useState<"river" | "manage">("river");
+  const [showBackground, setShowBackground] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -255,6 +261,20 @@ export function Feeds({
         subtitle="One river of news from every feed you follow."
         actions={
           <>
+            {background && onBackgroundChange && (
+              <Button
+                type="button"
+                variant={showBackground ? "secondary" : "outline"}
+                size="icon"
+                aria-label="Feeds background"
+                title="Change the background"
+                aria-expanded={showBackground}
+                aria-controls="day-background-settings"
+                onClick={() => setShowBackground((value) => !value)}
+              >
+                <ImagePlus />
+              </Button>
+            )}
             <Button type="button" variant="outline" disabled={busy || feeds.length === 0} onClick={() => void refreshNow()}>
               <RefreshCw /> Refresh now
             </Button>
@@ -264,6 +284,15 @@ export function Feeds({
           </>
         }
       />
+
+      {background && onBackgroundChange && showBackground && (
+        <DayBackgroundSettings
+          title="Background"
+          background={background}
+          onSave={onBackgroundChange}
+          onClose={() => setShowBackground(false)}
+        />
+      )}
 
       {error && <InlineError>{error}</InlineError>}
       {notice && (

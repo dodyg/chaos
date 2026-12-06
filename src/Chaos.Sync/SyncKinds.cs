@@ -72,8 +72,8 @@ public static class SyncKinds
         new("reminder_acknowledgement", 1, 195, false, ["decision"]),
         new("waiting_detail", 1, 200, false, ["create", "person", "deleted"]),
         new("follow_up", 1, 210, false, new SyncGroupInfo[] { new("create", 1), new("kind", 1), new("schedule", 1), new("resolved", 1), new("deleted", 1), new("delegation", 10) }),
-        new("day_plan", 1, 220, false, ["create", "seed", "initialized"]),
-        new("day_plan_item", 1, 230, false, ["create", "position", "removed"]),
+        new("day_plan", 1, 220, false, new SyncGroupInfo[] { new("create", 1), new("seed", 1), new("initialized", 1), new("sections", 16) }),
+        new("day_plan_item", 1, 230, false, new SyncGroupInfo[] { new("create", 1), new("position", 1), new("removed", 1), new("section", 16) }),
         new("week_plan", 1, 240, false, ["create", "state"]),
         new("week_goal", 1, 250, false, ["create", "title", "position", "project", "outcome"]),
         new("week_goal_task", 2, 260, false, ["deleted"]),
@@ -95,6 +95,7 @@ public static class SyncKinds
         new("page_task_link", 2, 420, false, ["anchor"]),
         new("page_tag", 2, 430, false, ["deleted"]),
         new("attachment", 1, 440, true, ["create", "name", "file", "deleted"]),
+        new("feed_subscription", 1, 546, false, new SyncGroupInfo[] { new("create", 17), new("title", 17), new("deleted", 17) }),
     ];
 
     public static readonly IReadOnlyList<SyncKindInfo> All = [.. Definitions.Select(Describe)];
@@ -104,6 +105,7 @@ public static class SyncKinds
         var route = kind.Kind switch
         {
             "profile" or "view_alert_setting" or "space_notification_setting" or "google_account" or "calendar_source" or "calendar_event_link" or "time_block_event" or "reminder_rule" or "reminder_acknowledgement" or "waiting_detail" or "follow_up" or "day_plan" or "day_plan_item" or "week_plan" or "week_goal" or "week_goal_task" or "week_assignment" or "availability_rule" or "week_availability_override" or "summary" or "import_batch" or "imported_item" or "local_agent" or "local_agent_access" => new SyncRoute(SyncRouteKind.Account),
+            "feed_subscription" => new SyncRoute(SyncRouteKind.Account),
             "space" => new SyncRoute(SyncRouteKind.OwnSpace, KeyPart: 0),
             "space_member" => new SyncRoute(SyncRouteKind.ServerOnly),
             "tag" => new SyncRoute(SyncRouteKind.OwnSpace, Column: "SpaceId", Group: "create"),

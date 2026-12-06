@@ -246,7 +246,12 @@ public static class SyncCatalog
             ApplyOrder: 65),
         new SyncTable("CalendarEvents", "calendar_event", SyncMode.LocalOnly, ["SourceId", "ExternalId"], ApplyOrder: 532), // each device fetches its own cache (PLAN2 §10.2)
         new SyncTable("CalendarSourceState", "calendar_source_state", SyncMode.LocalOnly, ["SourceId"], ApplyOrder: 533), // this device's fetch state, ETag included
-        new SyncTable("Feeds", "feed", SyncMode.LocalOnly, ["Id"], ApplyOrder: 547), // RSS subscriptions are per device
+        new SyncTable("FeedSubscriptions", "feed_subscription", SyncMode.Merge, ["Id"],
+            Groups: [new("create", ["Url", "CreatedAtUtc"]), new("title", ["Title"]), new("deleted", ["DeletedAtUtc"])],
+            DeterministicIndexes: [new("sqlite_autoindex_FeedSubscriptions_2",
+                "FeedSubscription.Key derives the same entity ID from the URL on each device, and the server validates it.")],
+            ApplyOrder: 546),
+        new SyncTable("Feeds", "feed", SyncMode.LocalOnly, ["Id"], ApplyOrder: 547), // RSS fetch state stays per device
         new SyncTable("FeedItems", "feed_item", SyncMode.LocalOnly, ["FeedId", "ExternalId"], ApplyOrder: 548),
         new SyncTable("FeedSettings", "feed_setting", SyncMode.LocalOnly, ["Id"], ApplyOrder: 549),
         new SyncTable("GoogleAccountState", "google_account_state", SyncMode.LocalOnly, ["AccountId"], ApplyOrder: 534), // this device's sign-in problems (P6)
@@ -512,6 +517,7 @@ public static class SyncCatalog
                 new("create", ["ProfileId", "LocalDate", "CreatedAtUtc"]),
                 new("seed", ["SeededWeekPlanId", "SeededWeekRevision"]),
                 new("initialized", ["InitializedAtUtc"]),
+                new("sections", ["SectionsJson"]),
             ],
             LocalColumns: ["Version"],
             UniqueRules: [new("UX_DayPlans_ProfileDate", SyncUniqueRuleKind.RepointChildren,
@@ -524,6 +530,7 @@ public static class SyncCatalog
                 new("create", ["DayPlanId", "TaskId", "Kind", "Origin", "AddedAtUtc", "CreatedAtUtc"]),
                 new("position", ["Position"]),
                 new("removed", ["RemovedAtUtc"]),
+                new("section", ["SectionId"]),
             ],
             LocalColumns: ["Version"],
             UniqueRules: [new("UX_DayPlanItems_PlanTask", SyncUniqueRuleKind.KeepLowestRetireOther,
@@ -761,7 +768,7 @@ public static class SyncCatalog
         new SyncTable("TextBase", "text_base", SyncMode.LocalOnly, ["Kind", "EntityKey"], ApplyOrder: 544), // last agreed text for three-way merge (§9.9)
         new SyncTable("CollaborationNotices", "collaboration_notice", SyncMode.LocalOnly, ["Id"], ApplyOrder: 543),
         new SyncTable("TimeBlockState", "time_block_state", SyncMode.LocalOnly, ["Id"], ApplyOrder: 545), // the runner's Google change-feed position (Q16)
-        new SyncTable("LocalAgentTokens", "local_agent_token", SyncMode.LocalOnly, ["Id"], ApplyOrder: 546), // a local agent's token hashes: this device's, never synced (Q17)
+        new SyncTable("LocalAgentTokens", "local_agent_token", SyncMode.LocalOnly, ["Id"], ApplyOrder: 550), // a local agent's token hashes: this device's, never synced (Q17)
         new SyncTable("ActivityLog", "activity_log", SyncMode.LocalOnly, ["Seq"], ApplyOrder: 535), // system event stream (PLAN2 §6.4)
         new SyncTable("ActivityLogEntities", "activity_log_entity", SyncMode.LocalOnly, ["Seq", "Kind", "EntityKey"], ApplyOrder: 536),
         new SyncTable("ActivityCursors", "activity_cursor", SyncMode.LocalOnly, ["Consumer"], ApplyOrder: 537),

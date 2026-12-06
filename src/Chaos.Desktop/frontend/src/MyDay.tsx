@@ -2,8 +2,7 @@ import React from "react";
 import { DateText } from "./dates";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TaskStaleness } from "./TaskStaleness";
-import { ContextMenu } from "radix-ui";
-import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
+import { TaskContextMenu } from "./TaskContextMenu";
 import {
   myDayRpc,
   queryRpc,
@@ -12,17 +11,23 @@ import {
   type DayClockResponse,
   type DaySuggestionResponse,
   type DaySummaryResponse,
+  type pageRpc,
   type QueryRowResponse,
   type TaskQueryRequest,
   type TaskResponse,
 } from "#neoastra";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CalendarArrowUp,
   Check,
   Copy,
   ImagePlus,
+  ListPlus,
   NotebookPen,
+  Pencil,
+  Trash2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -35,24 +40,26 @@ import {
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Count, EmptyState, InlineError, PageHeader, PriorityBadge, StatusBadge, isFinished, label, statuses } from "@/components/common";
+import { Count, EmptyState, InlineError, PageHeader, PriorityBadge, StatusBadge, isFinished, label } from "@/components/common";
 import { createLatestRequest } from "./latestRequest";
 import { useDragReorder } from "./dragReorder";
 import { taskDragType } from "./tags";
 import { FollowUps } from "./Reminders";
 import { MeetingsToday, meetingLink, meetingTime, sortMeetings } from "./meetings";
 import { DayBackgroundSettings, type DayBackground } from "./MyDayBackground";
+import { splitPage } from "./frontMatter";
+import { MarkdownPreview, type MarkdownLinks } from "./markdown";
 import {
-  CategoryEdge,
-  CategoryMenuItems,
-  asCategory,
-  categories,
-  categoryIcon,
-  categoryTone,
-  laneTotals,
-  type Category,
-  type Focus,
-} from "./category";
+  addSection,
+  groupBySection,
+  maxSectionName,
+  moveSection,
+  removeSection,
+  renameSection,
+  type DaySection,
+  type SectionGroup,
+} from "./daySections";
+import { CategoryEdge, asCategory, categories, categoryIcon, categoryTone, laneTotals, type Category, type Focus } from "./category";
 
 const operationId = () => crypto.randomUUID();
 
@@ -195,12 +202,14 @@ export function laneToDayIndex(day: readonly string[], lane: readonly string[], 
     : dayWithout.indexOf(laneWithout[laneWithout.length - 1]) + 1;
 }
 
-/** The day's meetings and tasks as a Markdown list, ready to paste into notes or a message. */
+/** The day's meetings, notes and tasks as Markdown, ready to paste into notes or a message. */
 export function dayMarkdown(
   heading: string,
   meetings: readonly CalendarMeetingDto[],
   open: readonly QueryRowResponse[],
   finished: readonly QueryRowResponse[],
+  sections: readonly SectionGroup<QueryRowResponse>[] = [],
+  dailyBody = "",
 ) {
   const text = (value: string) => value.replace(/\s+/g, " ").trim();
   const lines = [`# ${heading}`];
@@ -213,6 +222,7 @@ export function dayMarkdown(
       );
     }
   }
+  if (dailyBody.trim()) lines.push("", "## Daily page", "", dailyBody.trimEnd());
   const item = (row: QueryRowResponse, mark: string) => {
     const task = row.task;
     const details = [
@@ -224,7 +234,12 @@ export function dayMarkdown(
     ].filter(Boolean);
     return `- [${mark}] ${text(task.title)}${details.length ? ` (${details.join(", ")})` : ""}`;
   };
-  if (open.length > 0) lines.push("", "## Tasks", "", ...open.map((row) => item(row, " ")));
+  if (open.length > 0 && sections.some((group) => group.section)) {
+    for (const group of sections) {
+      if (group.rows.length === 0) continue;
+      lines.push("", `## ${group.section ? text(group.section.name) : "No section"}`, "", ...group.rows.map((row) => item(row, " ")));
+    }
+  } else if (open.length > 0) lines.push("", "## Tasks", "", ...open.map((row) => item(row, " ")));
   if (finished.length > 0) lines.push("", "## Finished", "", ...finished.map((row) => item(row, "x")));
   if (lines.length === 1) lines.push("", "Nothing chosen.");
   return lines.join("\n") + "\n";
@@ -243,6 +258,8 @@ export function MyDay({
   busy,
   api = myDayRpc,
   queryApi = queryRpc,
+  pageApi,
+  links,
   waitingApi,
   onOpen,
   onView,
@@ -252,6 +269,7 @@ export function MyDay({
   onBackgroundChange,
   focus = null,
   onSetCategory,
+  onSetPriority,
   onOpenDailyPage,
 }: {
   clock: DayClockResponse | null;
@@ -260,6 +278,8 @@ export function MyDay({
   busy: boolean;
   api?: typeof myDayRpc;
   queryApi?: typeof queryRpc;
+  pageApi?: Pick<typeof pageRpc, "getDaily">;
+  links?: MarkdownLinks;
   waitingApi?: typeof waitingRpc;
   onOpen: (task: TaskResponse) => void;
   onView?: (task: TaskResponse) => void;
@@ -270,11 +290,13 @@ export function MyDay({
   /** Work/Personal focus; null shows both, split into Work and Personal lanes. */
   focus?: Focus;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
+  onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** Opens the daily page of the shown day. */
   onOpenDailyPage?: (date: string) => void;
 }) {
   const today = clock?.today ?? null;
   const [day, setDay] = React.useState<string | null>(today);
+  const [dailyPage, setDailyPage] = React.useState<{ date: string; body: string; error?: string } | null>(null);
   const [summary, setSummary] = React.useState<DaySummaryResponse | null>(null);
   const [open, setOpen] = React.useState<QueryRowResponse[]>([]);
   const [finished, setFinished] = React.useState<QueryRowResponse[]>([]);
@@ -285,6 +307,9 @@ export function MyDay({
   const [laneDrop, setLaneDrop] = React.useState<Category | null>(null);
   const [showBackground, setShowBackground] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+  const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
+  const [newSection, setNewSection] = React.useState<string | null>(null);
+  const [renaming, setRenaming] = React.useState<{ id: string; name: string } | null>(null);
   const requests = React.useRef(createLatestRequest());
   const shownToday = React.useRef(today);
   const drag = useDragReorder();
@@ -296,6 +321,24 @@ export function MyDay({
     setDay((current) => (current === null || current === shownToday.current ? today : current));
     shownToday.current = today;
   }, [today]);
+
+  React.useEffect(() => {
+    if (!day || !pageApi) return;
+    const request = new AbortController();
+    async function load(date: string, pages: Pick<typeof pageRpc, "getDaily">) {
+      try {
+        const result = await pages.getDaily({ date }, { signal: request.signal });
+        if (!result.ok) throw new Error(result.error?.message ?? "Could not load the daily page.");
+        const body = result.page && !result.page.deleted ? splitPage(result.page.markdown).body : "";
+        if (!request.signal.aborted) setDailyPage({ date, body });
+      } catch (e) {
+        if (!request.signal.aborted)
+          setDailyPage({ date, body: "", error: e instanceof Error ? e.message : "Could not load the daily page." });
+      }
+    }
+    void load(day, pageApi);
+    return () => request.abort();
+  }, [day, pageApi, revision]);
 
   React.useEffect(() => {
     if (day === null || today === null) return;
@@ -348,12 +391,63 @@ export function MyDay({
       </p>
     );
   const editable = day >= today;
+  const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
+  const dailyBody = currentDailyPage?.body ?? "";
   const tomorrow = addDays(day, 1);
   const canCarry = tomorrow >= today && open.length > 0;
   const disabled = busy || working;
+  const sections: DaySection[] = (summary?.sections ?? []).map((section) => ({ id: section.id, name: section.name }));
+  const sectioned = sections.length > 0;
+  const taskSections = Object.fromEntries((summary?.taskSections ?? []).map((pair) => [pair.taskId, pair.sectionId]));
+  const sectionGroups = groupBySection(sections, taskSections, open, (row) => row.task.id);
+  const saveSections = (next: DaySection[]) =>
+    change(() => api.sections({ operationId: operationId(), date: day, sections: next }), "Could not save the sections.", false);
+  const assignSection = (taskId: string, sectionId: string | null) =>
+    change(
+      () => api.assignSection({ operationId: operationId(), date: day, taskId, sectionId }),
+      "Could not move the task to that section.",
+      false,
+    );
+  function submitNewSection(event: React.FormEvent) {
+    event.preventDefault();
+    if (newSection?.trim()) void saveSections(addSection(sections, newSection));
+    setNewSection(null);
+  }
+  function submitRename(event: React.FormEvent) {
+    event.preventDefault();
+    if (renaming) void saveSections(renameSection(sections, renaming.id, renaming.name));
+    setRenaming(null);
+  }
+  /** A section accepts a task row dragged onto it; "No section" (id null) takes it back out. */
+  function sectionDropTarget(sectionId: string | null) {
+    const key = sectionId ?? "";
+    const accepts = (event: React.DragEvent<HTMLElement>) =>
+      editable && !disabled && Array.from(event.dataTransfer.types ?? []).includes(taskDragType);
+    return {
+      onDragOver: (event: React.DragEvent<HTMLElement>) => {
+        if (!accepts(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        setSectionDrop(key);
+      },
+      onDragLeave: (event: React.DragEvent<HTMLElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSectionDrop(null);
+      },
+      onDrop: (event: React.DragEvent<HTMLElement>) => {
+        setSectionDrop(null);
+        if (event.defaultPrevented || !accepts(event)) return;
+        const taskId = event.dataTransfer.getData(taskDragType);
+        if (!open.some((row) => row.task.id === taskId)) return;
+        event.preventDefault();
+        void assignSection(taskId, sectionId);
+      },
+    };
+  }
   async function copyDay() {
     try {
-      await navigator.clipboard.writeText(dayMarkdown(`My Day: ${longDate(day!)}`, summary?.meetings ?? [], open, finished));
+      await navigator.clipboard.writeText(
+        dayMarkdown(`My Day: ${longDate(day!)}`, summary?.meetings ?? [], open, finished, sectionGroups, dailyBody),
+      );
       setCopied(true);
       setError(null);
       setTimeout(() => setCopied(false), 2500);
@@ -402,7 +496,8 @@ export function MyDay({
   }
   const rowList = (rows: QueryRowResponse[], name: string, group: string) => {
     const laneOrder = rows.map((row) => row.task.id);
-    const toDay = (taskId: string, laneIndex: number) => (lanes ? laneToDayIndex(order, laneOrder, taskId, laneIndex) : laneIndex);
+    const toDay = (taskId: string, laneIndex: number) =>
+      lanes || sectioned ? laneToDayIndex(order, laneOrder, taskId, laneIndex) : laneIndex;
     return (
       <ol className="grid gap-1" aria-label={name}>
         {rows.map((row, index) => (
@@ -416,6 +511,10 @@ export function MyDay({
             onView={onView}
             onSetStatus={editable ? onSetStatus : undefined}
             onSetCategory={onSetCategory}
+            onSetPriority={editable ? onSetPriority : undefined}
+            sections={editable && sectioned ? sections : undefined}
+            sectionId={taskSections[row.task.id] ?? null}
+            onSetSection={(taskId, sectionId) => void assignSection(taskId, sectionId)}
             reorderTarget={drag.target(laneOrder, index, group, disabled || !editable, (id, laneIndex) => move(id, toDay(id, laneIndex)))}
             dragHandle={
               editable &&
@@ -501,7 +600,20 @@ export function MyDay({
               variant="ghost"
               size="sm"
               className="mr-1"
-              title="Copy this day's meetings and tasks as Markdown"
+              title="Add a section to organize the tasks on My Day"
+              disabled={!editable || disabled}
+              onClick={() => setNewSection("")}
+            >
+              <ListPlus />
+              Section
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mr-1"
+              title="Copy this day's meetings, notes and tasks as Markdown"
+              disabled={summary?.date !== day || (!!pageApi && !currentDailyPage)}
               onClick={() => void copyDay()}
             >
               {copied ? <Check /> : <Copy />}
@@ -613,8 +725,36 @@ export function MyDay({
           remainingMinutes={summary.remainingMinutes}
         />
       )}
+      {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
+      {dailyBody.trim() && (
+        <section aria-label="Daily page" className="grid gap-2 rounded-lg border bg-card p-3">
+          <h2 className="font-semibold">Daily page</h2>
+          <MarkdownPreview source={dailyBody} links={links} />
+        </section>
+      )}
 
-      {open.length === 0 ? (
+      {newSection !== null && (
+        <form onSubmit={submitNewSection} className="flex items-center gap-2" aria-label="New section">
+          <input
+            autoFocus
+            value={newSection}
+            maxLength={maxSectionName}
+            aria-label="Section name"
+            placeholder="Section name, for example Morning"
+            className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            onChange={(event) => setNewSection(event.target.value)}
+            onKeyDown={(event) => event.key === "Escape" && setNewSection(null)}
+          />
+          <Button type="submit" size="sm" disabled={!newSection.trim()}>
+            Add section
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setNewSection(null)}>
+            Cancel
+          </Button>
+        </form>
+      )}
+
+      {open.length === 0 && !sectioned ? (
         <EmptyState title={editable ? "Nothing chosen yet." : "Nothing was left open on this day."}>
           {day === today
             ? "Pick from the suggestions below or add a task from its editor."
@@ -622,6 +762,74 @@ export function MyDay({
               ? "Carry tasks over or add them from a task's editor."
               : "Finished tasks are listed below."}
         </EmptyState>
+      ) : sectioned ? (
+        <div className="grid gap-4">
+          {sectionGroups.map(({ section, rows }, position) => (
+            <section
+              key={section?.id ?? "none"}
+              aria-label={section ? `${section.name} section` : "Tasks without a section"}
+              {...sectionDropTarget(section?.id ?? null)}
+              className={cn(
+                "grid gap-1.5 rounded-lg py-1 transition-colors",
+                sectionDrop === (section?.id ?? "") && "bg-accent/40 ring-1 ring-primary",
+              )}
+            >
+              {section ? (
+                <div className="flex items-center gap-1 border-b pb-1">
+                  {renaming?.id === section.id ? (
+                    <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2" aria-label={`Rename ${section.name}`}>
+                      <input
+                        autoFocus
+                        value={renaming.name}
+                        maxLength={maxSectionName}
+                        aria-label="Section name"
+                        className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        onChange={(event) => setRenaming({ id: section.id, name: event.target.value })}
+                        onKeyDown={(event) => event.key === "Escape" && setRenaming(null)}
+                      />
+                      <Button type="submit" size="sm" disabled={!renaming.name.trim()}>
+                        Save
+                      </Button>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(null)}>
+                        Cancel
+                      </Button>
+                    </form>
+                  ) : (
+                    <>
+                      <h3 className="flex min-w-0 flex-1 items-center text-xs font-semibold tracking-wider text-muted-foreground uppercase [overflow-wrap:anywhere]">
+                        {section.name}
+                        <Count>{rows.length}</Count>
+                      </h3>
+                      {editable && (
+                        <SectionActions
+                          section={section}
+                          first={position === 1}
+                          last={position === sectionGroups.length - 1}
+                          onMove={(offset) => void saveSections(moveSection(sections, section.id, offset))}
+                          onRename={() => setRenaming({ id: section.id, name: section.name })}
+                          onDelete={() => void saveSections(removeSection(sections, section.id))}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                rows.length > 0 && (
+                  <h3 className="flex items-center border-b pb-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                    No section<Count>{rows.length}</Count>
+                  </h3>
+                )
+              )}
+              {rows.length === 0
+                ? section && (
+                    <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
+                      Nothing here yet.{editable && " Drag a task here or use its right-click menu."}
+                    </p>
+                  )
+                : rowList(rows, section ? `${section.name} tasks` : "Tasks without a section", `${day}|section|${section?.id ?? "none"}`)}
+            </section>
+          ))}
+        </div>
       ) : lanes ? (
         <div className="grid gap-4">
           {lanes.map((lane) => (
@@ -701,6 +909,7 @@ export function MyDay({
                 onView={onView}
                 onSetStatus={editable ? onSetStatus : undefined}
                 onSetCategory={onSetCategory}
+                onSetPriority={editable ? onSetPriority : undefined}
               />
             ))}
           </ol>
@@ -730,6 +939,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onSetPriority={onSetPriority}
                 badge={<Badge variant="outline">{reasonText[item.reason] ?? item.reason}</Badge>}
               >
                 <Button
@@ -752,6 +962,45 @@ export function MyDay({
   );
 }
 
+function SectionActions({
+  section,
+  first,
+  last,
+  onMove,
+  onRename,
+  onDelete,
+}: {
+  section: DaySection;
+  first: boolean;
+  last: boolean;
+  onMove: (offset: -1 | 1) => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const action = (name: string, icon: React.ReactNode, onClick: () => void, disabled = false) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="text-muted-foreground"
+      disabled={disabled}
+      aria-label={`${name} ${section.name}`}
+      title={name}
+      onClick={onClick}
+    >
+      {icon}
+    </Button>
+  );
+  return (
+    <div className="flex gap-0.5">
+      {action("Move up", <ArrowUp />, () => onMove(-1), first)}
+      {action("Move down", <ArrowDown />, () => onMove(1), last)}
+      {action("Rename", <Pencil />, onRename)}
+      {action("Delete section", <Trash2 />, onDelete)}
+    </div>
+  );
+}
+
 function DayRow({
   revision,
   row,
@@ -761,6 +1010,10 @@ function DayRow({
   onView,
   onSetStatus,
   onSetCategory,
+  onSetPriority,
+  sections,
+  sectionId = null,
+  onSetSection,
   badge,
   children,
   dragHandle,
@@ -774,6 +1027,11 @@ function DayRow({
   onView?: (task: TaskResponse) => void;
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
+  onSetPriority?: (task: TaskResponse, priority: string) => void;
+  /** My Day sections to offer in the context menu; omitted when there are none or the day is read-only. */
+  sections?: readonly DaySection[];
+  sectionId?: string | null;
+  onSetSection?: (taskId: string, sectionId: string | null) => void;
   badge?: React.ReactNode;
   children?: React.ReactNode;
   dragHandle?: React.ReactNode;
@@ -781,119 +1039,93 @@ function DayRow({
 }) {
   const task = row.task;
   const done = task.status === "Done" || task.status === "Cancelled";
-  const [diaryOpen, setDiaryOpen] = React.useState(false);
   return (
     <li data-task-row={task.id}>
-      {diaryOpen && <QuickDiaryDialog task={task} onClose={() => setDiaryOpen(false)} />}
-      <ContextMenu.Root>
-        <ContextMenu.Trigger asChild>
-          <div
-            {...reorderTarget}
-            draggable={!busy}
-            onDragStart={(event) => {
-              event.dataTransfer.effectAllowed = "copy";
-              event.dataTransfer.setData(taskDragType, task.id);
-              event.dataTransfer.setData("text/plain", task.title);
-            }}
-            className={cn(
-              "flex min-h-11 items-center gap-2 rounded-lg border bg-card py-1.5 pr-2 pl-1.5 shadow-xs hover:border-input",
-              selected && "border-primary ring-1 ring-primary",
-              done && "[&_[data-slot=row-title]]:text-muted-foreground [&_[data-slot=row-title]]:line-through",
-            )}
-          >
-            <CategoryEdge category={task.category} />
-            {onSetStatus && (
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-primary"
-                aria-label={`Mark ${task.title} as done`}
-                checked={task.status === "Done"}
-                disabled={busy}
-                onChange={(e) => onSetStatus(task, e.target.checked ? "Done" : "NotStarted")}
-              />
-            )}
-            {dragHandle}
-            <div className="grid min-w-0 flex-1 gap-1">
-              <div className="flex min-w-0 items-center gap-1">
-                <button
-                  type="button"
-                  data-slot="row-title"
-                  className="w-fit rounded-sm px-1 py-0.5 text-left font-medium [overflow-wrap:anywhere] outline-none hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  disabled={busy}
-                  onClick={() => onOpen(task)}
-                >
-                  {task.title}
-                </button>
-                <GitHubTaskMark taskId={task.id} version={task.version} revision={revision} />
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
-                {badge}
-                <span className="inline-flex items-center gap-1">
-                  <FolderKanban className="size-3.5" />
-                  {row.containerName}
-                </span>
-                {task.dueDate && <DateText kind="due" date={task.dueDate} time={task.dueTime} />}
-                {task.plannedDate && <DateText kind="planned" date={task.plannedDate} time={task.plannedTime} />}
-                {task.estimateMinutes !== null && (
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="size-3.5" />
-                    {task.estimateMinutes} min
-                  </span>
-                )}
-                <StatusBadge status={task.status} />
-                <TaskStaleness task={task} lastActivityAtUtc={row.lastActivityAtUtc} revision={revision} />
-                <PriorityBadge priority={task.priority} />
-              </div>
-            </div>
-            {onView && (
-              <Button
+      <TaskContextMenu
+        task={task}
+        busy={busy}
+        onSetStatus={onSetStatus}
+        onSetCategory={onSetCategory}
+        onSetPriority={onSetPriority}
+        sections={sections}
+        sectionId={sectionId}
+        onSetSection={onSetSection}
+      >
+        <div
+          {...reorderTarget}
+          draggable={!busy}
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = "copy";
+            event.dataTransfer.setData(taskDragType, task.id);
+            event.dataTransfer.setData("text/plain", task.title);
+          }}
+          className={cn(
+            "flex min-h-11 items-center gap-2 rounded-lg border bg-card py-1.5 pr-2 pl-1.5 shadow-xs hover:border-input",
+            selected && "border-primary ring-1 ring-primary",
+            done && "[&_[data-slot=row-title]]:text-muted-foreground [&_[data-slot=row-title]]:line-through",
+          )}
+        >
+          <CategoryEdge category={task.category} />
+          {onSetStatus && (
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              aria-label={`Mark ${task.title} as done`}
+              checked={task.status === "Done"}
+              disabled={busy}
+              onChange={(e) => onSetStatus(task, e.target.checked ? "Done" : "NotStarted")}
+            />
+          )}
+          {dragHandle}
+          <div className="grid min-w-0 flex-1 gap-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <button
                 type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
+                data-slot="row-title"
+                className="w-fit rounded-sm px-1 py-0.5 text-left font-medium [overflow-wrap:anywhere] outline-none hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 disabled={busy}
-                aria-label={`View ${task.title}`}
-                title="View"
-                onClick={() => onView(task)}
+                onClick={() => onOpen(task)}
               >
-                <Eye />
-              </Button>
-            )}
-            {children}
+                {task.title}
+              </button>
+              <GitHubTaskMark taskId={task.id} version={task.version} revision={revision} />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
+              {badge}
+              <span className="inline-flex items-center gap-1">
+                <FolderKanban className="size-3.5" />
+                {row.containerName}
+              </span>
+              {task.dueDate && <DateText kind="due" date={task.dueDate} time={task.dueTime} />}
+              {task.plannedDate && <DateText kind="planned" date={task.plannedDate} time={task.plannedTime} />}
+              {task.estimateMinutes !== null && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="size-3.5" />
+                  {task.estimateMinutes} min
+                </span>
+              )}
+              <StatusBadge status={task.status} />
+              <TaskStaleness task={task} lastActivityAtUtc={row.lastActivityAtUtc} revision={revision} />
+              <PriorityBadge priority={task.priority} />
+            </div>
           </div>
-        </ContextMenu.Trigger>
-        <ContextMenu.Portal>
-          <ContextMenu.Content
-            aria-label={`Status for ${task.title}`}
-            className="z-50 min-w-44 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-          >
-            <QuickDiaryMenuItem busy={busy} separator={!!(onSetStatus || onSetCategory)} onSelect={() => setDiaryOpen(true)} />
-            {onSetStatus && (
-              <>
-                <ContextMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">Set status</ContextMenu.Label>
-                {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
-                  <ContextMenu.Item
-                    key={status}
-                    disabled={busy || status === task.status}
-                    className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
-                    onSelect={() => onSetStatus(task, status)}
-                  >
-                    {isFinished(task.status) ? "Reopen (previous status)" : label(status)}
-                  </ContextMenu.Item>
-                ))}
-              </>
-            )}
-            {onSetCategory && (
-              <CategoryMenuItems
-                category={task.category}
-                busy={busy}
-                separator={!!onSetStatus}
-                onSelect={(category) => onSetCategory(task, category)}
-              />
-            )}
-          </ContextMenu.Content>
-        </ContextMenu.Portal>
-      </ContextMenu.Root>
+          {onView && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              disabled={busy}
+              aria-label={`View ${task.title}`}
+              title="View"
+              onClick={() => onView(task)}
+            >
+              <Eye />
+            </Button>
+          )}
+          {children}
+        </div>
+      </TaskContextMenu>
     </li>
   );
 }

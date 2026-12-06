@@ -162,6 +162,99 @@ h2 {
 .back:hover {
   text-decoration: underline;
 }
+.list-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+}
+.list-shortcuts .back {
+  margin-top: 0;
+}
+.feed-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+.feed-content {
+  min-height: calc(100dvh - 64px - env(safe-area-inset-top));
+  background: color-mix(in srgb, var(--background) 90%, transparent);
+}
+.feed-refresh {
+  color: var(--primary);
+}
+.feed-manage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--primary);
+  font-size: 0.875rem;
+}
+.feed-subscribe {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.feed-subscribe > div,
+.feed-subscription {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.feed-subscribe input {
+  min-width: 0;
+}
+.feed-subscription .list-row {
+  flex: 1;
+  min-width: 0;
+}
+.row-title .feed-load-error {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  color: var(--destructive);
+}
+.feed-show-more {
+  margin-top: 16px;
+}
+.feed-articles > li + li {
+  border-top: 1px solid var(--border);
+}
+.feed-article {
+  padding: 14px 6px;
+  overflow-wrap: anywhere;
+}
+.feed-article h2 {
+  font-size: 1.05rem;
+  margin-bottom: 4px;
+}
+.feed-article h2 svg {
+  display: inline;
+  vertical-align: middle;
+}
+.feed-article-meta,
+.feed-article p {
+  color: var(--muted-foreground);
+  font-size: 0.87rem;
+}
+.feed-article-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.feed-article-meta:not(:empty) {
+  margin-bottom: 4px;
+}
+.feed-article-meta a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.feed-article p {
+  margin-top: 6px;
+}
 .count {
   padding: 6px 10px;
   font-size: 0.8rem;
@@ -779,6 +872,15 @@ h2 {
   }
 }
 
+@media (max-width: 390px) {
+  .dock nav a {
+    min-width: 44px;
+  }
+  .dock-capture-label {
+    display: none;
+  }
+}
+
 .mermaid-diagram {
   overflow-x: auto;
   border-radius: var(--radius-sm, 6px);
@@ -845,6 +947,62 @@ h2 {
   font-size: 0.8rem;
   font-weight: 600;
 }
+.calendar-range {
+  margin: 0 0 10px;
+  font-weight: 650;
+}
+.calendar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 22px;
+}
+.calendar-controls nav {
+  display: flex;
+  gap: 6px;
+}
+.calendar-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.calendar-link:hover {
+  background: var(--accent);
+}
+.calendar-space {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.calendar-space select {
+  min-height: 44px;
+  min-width: 0;
+  max-width: 180px;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 10px;
+}
+.calendar-day .reading-meta {
+  margin-bottom: 0;
+}
+.calendar-meeting:hover .row-title {
+  text-decoration: none;
+}
 .search-label {
   display: block;
   margin-bottom: 8px;
@@ -899,4 +1057,74 @@ h2 {
   max-width: 100%;
   height: auto;
   border-radius: 0.5rem;
+}
+
+.day-order,
+.editor-shortcuts,
+.carry-day form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-order {
+  flex-wrap: nowrap;
+}
+
+.search-results .rows > li {
+  display: flex;
+  align-items: center;
+}
+
+.search-results .list-row {
+  flex: 1;
+}
+
+.carry-day {
+  margin-bottom: 12px;
+}
+
+.carry-day form {
+  margin-top: 8px;
+  align-items: center;
+}
+
+.carry-day input {
+  width: auto;
+}
+
+.task-editor textarea,
+.task-editor select {
+  width: 100%;
+  background: var(--background);
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.task-editor label:not(:first-child),
+.editor-shortcuts {
+  margin-top: 8px;
+}
+
+.task-conversation {
+  margin-block: 12px;
+}
+
+.task-conversation label {
+  display: block;
+  margin-block: 8px 4px;
+  font-weight: 650;
+}
+
+.task-conversation textarea,
+.capture-kind {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  font-size: 1rem;
+  margin-bottom: 8px;
 }
