@@ -1206,7 +1206,7 @@ function PageEditor({
       >
         <div
           className={cn(
-            "mx-auto grid min-h-full max-w-[74ch] content-start gap-4 px-6 py-10",
+            "mx-auto grid min-h-full max-w-5xl content-start gap-4 px-6 py-10",
             background.style && "bg-background/92 shadow-xl",
           )}
         >
