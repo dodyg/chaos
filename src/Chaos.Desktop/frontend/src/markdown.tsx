@@ -10,7 +10,7 @@ import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import type { Root, RootContent, PhrasingContent, ListItem, TableCell } from "mdast";
 import type { Root as HastRoot, ElementContent } from "hast";
-import { ChevronRight, ImageOff, Link2Off, X } from "lucide-react";
+import { ChevronRight, CircleAlert, ImageOff, Info, Lightbulb, Link2Off, OctagonAlert, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { attachmentRpc } from "#neoastra";
 import { diagramFailureMessage, isMemberMention, isSafeExternalUrl, reapplyInlineStyles } from "./markdownCore";
@@ -326,7 +326,9 @@ export function MarkdownPreview({
   if (!source.trim()) return <p className="text-muted-foreground italic">Nothing written yet.</p>;
   return (
     <div data-slot="markdown" className={cn("markdown grid min-w-0 [overflow-wrap:anywhere]", compact ? "gap-1.5" : "gap-3", className)}>
-      {links.outline ? renderSections(tree.children, effective) : renderBlocks(tree.children, effective)}
+      {links.outline
+        ? renderSections(tree.children, effective, source)
+        : tree.children.map((node, index) => renderDocumentBlock(node, effective, index, source))}
     </div>
   );
 }
@@ -335,7 +337,7 @@ export function MarkdownPreview({
  * Read mode for pages: each top-level heading starts a section running to the next heading
  * of the same or a higher level, and the section folds under its heading.
  */
-function renderSections(nodes: RootContent[], links: RenderLinks): React.ReactNode[] {
+function renderSections(nodes: RootContent[], links: RenderLinks, source: string): React.ReactNode[] {
   let headingIndex = 0;
   function build(start: number, end: number, key: string): React.ReactNode[] {
     const output: React.ReactNode[] = [];
@@ -343,7 +345,7 @@ function renderSections(nodes: RootContent[], links: RenderLinks): React.ReactNo
     while (index < end) {
       const node = nodes[index];
       if (node.type !== "heading") {
-        output.push(renderBlock(node, links, index));
+        output.push(renderDocumentBlock(node, links, index, source));
         index++;
         continue;
       }
@@ -610,6 +612,43 @@ function PreviewImage({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+const markdownAlerts = {
+  note: { title: "Note", Icon: Info, color: "text-blue-700 dark:text-blue-400" },
+  tip: { title: "Tip", Icon: Lightbulb, color: "text-green-700 dark:text-green-400" },
+  important: { title: "Important", Icon: CircleAlert, color: "text-purple-700 dark:text-purple-400" },
+  warning: { title: "Warning", Icon: TriangleAlert, color: "text-amber-700 dark:text-amber-400" },
+  caution: { title: "Caution", Icon: OctagonAlert, color: "text-red-700 dark:text-red-400" },
+};
+const alertMarker = /^\[!(note|tip|important|warning|caution)\][\t ]*(?:\r\n?|\n|$)/i;
+
+function renderDocumentBlock(node: RootContent, links: RenderLinks, key: number, source: string): React.ReactNode {
+  if (node.type !== "blockquote") return renderBlock(node, links, key);
+  const [firstBlock, ...blocks] = node.children;
+  if (firstBlock?.type !== "paragraph") return renderBlock(node, links, key);
+  const [firstInline, ...inlines] = firstBlock.children;
+  const offset = firstInline?.position?.start.offset;
+  if (firstInline?.type !== "text" || offset === undefined) return renderBlock(node, links, key);
+
+  // Match the source line so escaped markers and markers followed by inline formatting stay ordinary quotes.
+  const match = alertMarker.exec(source.slice(offset));
+  if (!match) return renderBlock(node, links, key);
+  const { title, Icon, color } = markdownAlerts[match[1].toLowerCase() as keyof typeof markdownAlerts];
+  const remainingText = firstInline.value.replace(alertMarker, "");
+  if (inlines[0]?.type === "break" && !remainingText) inlines.shift();
+  if (remainingText) inlines.unshift({ ...firstInline, value: remainingText });
+  if (inlines.length) blocks.unshift({ ...firstBlock, children: inlines });
+
+  return (
+    <aside key={key} aria-label={title} className={cn("grid min-w-0 gap-2 border-l-4 py-1 pl-3", color)}>
+      <p className="flex items-center gap-2 font-semibold">
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        {title}
+      </p>
+      {blocks.length > 0 && <div className="grid min-w-0 gap-2 text-foreground">{renderBlocks(blocks, links)}</div>}
+    </aside>
   );
 }
 

@@ -128,6 +128,54 @@ test("GFM renders headings, emphasis, strike, tables, task lists and highlighted
   cleanup();
 });
 
+test("page read mode renders all five GitHub Markdown alerts and preserves ordinary quotes", () => {
+  const source = [
+    "# Plan",
+    "",
+    "> [!NOTE]",
+    "> **First** paragraph.",
+    ">",
+    "> - Second block",
+    "",
+    "> [!TIP]  ",
+    "> Try this.",
+    "",
+    "> [!IMPORTANT]",
+    "> Read this first.",
+    "",
+    "> [!WARNING]",
+    "> Proceed carefully.",
+    "",
+    "> [!CAUTION]",
+    "> Stop here.",
+    "",
+    "> [!NOTE] **Same line**",
+    "",
+    "> \\[!NOTE]",
+    "> Escaped marker.",
+    "",
+    "> [!OTHER]",
+    "> Unknown marker.",
+    "",
+    "> > [!NOTE]",
+    "> > Nested quote.",
+  ].join("\r\n");
+
+  const { container } = render(<MarkdownPreview source={source} links={{ outline: true }} />);
+  try {
+    const note = screen.getByRole("complementary", { name: "Note" });
+    assert.equal(note.querySelector("strong")?.textContent, "First");
+    assert.equal(within(note).getByRole("listitem").textContent, "Second block");
+    for (const title of ["Tip", "Important", "Warning", "Caution"]) {
+      assert.ok(screen.getByRole("complementary", { name: title }).querySelector("svg"));
+    }
+    assert.equal(screen.getAllByRole("complementary").length, 5);
+    assert.equal(container.querySelectorAll("blockquote").length, 5);
+  } finally {
+    cleanup();
+  }
+});
+
 test("scripts, raw HTML, unsafe links and images never become live elements", async () => {
   const opened: string[] = [];
   const source = [
@@ -320,8 +368,8 @@ function Harness({
   );
 }
 
-test("editor preview checks nested and quoted GFM tasks by updating only the source markers", async () => {
-  const source = "- [X] Parent\n  - [ ] **Child**\n  - Ordinary bullet\n\n> 2.\n>    [ ] Quoted\n\n```md\n- [ ] Example\n```";
+test("editor preview checks nested GFM tasks and tasks inside alerts by updating only the source markers", async () => {
+  const source = "- [X] Parent\n  - [ ] **Child**\n  - Ordinary bullet\n\n> [!TIP]\n>\n> 2.\n>    [ ] Quoted\n\n```md\n- [ ] Example\n```";
   const user = userEvent.setup({ document: dom.window.document });
   render(<Harness initialValue={source} />);
   try {
@@ -333,7 +381,8 @@ test("editor preview checks nested and quoted GFM tasks by updating only the sou
     assert.ok(screen.getByText("Ordinary bullet").closest("ul")?.classList.contains("list-disc"));
     assert.equal(child.closest(".line-through"), null);
     await user.click(child);
-    await user.click(screen.getByRole("checkbox", { name: "Quoted" }));
+    const tip = screen.getByRole("complementary", { name: "Tip" });
+    await user.click(within(tip).getByRole("checkbox", { name: "Quoted" }));
     await user.click(parent);
     const expected = source
       .replace("[X] Parent", "[ ] Parent")
