@@ -586,6 +586,62 @@ test("the diary toolbar icon toggles updates for the selected date", async () =>
   cleanup();
 });
 
+test("the meetings icon toggles the panel and is absent on days with no meetings", async () => {
+  const today = "2026-11-10";
+  const { api, query } = fakes(today, {});
+  const meetings = [
+    {
+      id: "m",
+      eventId: "m",
+      date: today,
+      title: "Standup",
+      start: "09:00",
+      end: "09:30",
+      sourceId: "calendar",
+      sourceName: "Calendar",
+      color: null,
+      location: null,
+      allDay: false,
+      busy: true,
+      videoUrl: "https://meet.example/x",
+      webUrl: null,
+    },
+  ];
+  const user = userEvent.setup({ document: dom.window.document });
+  render(
+    <MyDay
+      clock={clock(today)}
+      revision={0}
+      selectedTaskId={null}
+      busy={false}
+      queryApi={query}
+      api={{
+        ...api,
+        open: async (request) => ({
+          ...(await api.open(request)),
+          day: { ...summary(request.date ?? today, today), meetings: request.date === today ? meetings : [] },
+        }),
+      }}
+      onOpen={() => {}}
+      onChanged={() => {}}
+    />,
+  );
+  try {
+    const toggle = await screen.findByRole("button", { name: "Meetings" });
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.ok(screen.getByRole("region", { name: "Meetings today" }));
+    await user.click(toggle);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(screen.queryByRole("region", { name: "Meetings today" }), null);
+    await user.click(toggle);
+    assert.ok(screen.getByRole("button", { name: "Join Standup" }));
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    assert.equal(screen.queryByRole("button", { name: "Meetings" }), null);
+  } finally {
+    cleanup();
+  }
+});
+
 test("dayMarkdown lists meetings and tasks as Markdown", () => {
   const meetings = [
     {

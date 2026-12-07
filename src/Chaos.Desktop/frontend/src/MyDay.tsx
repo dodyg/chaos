@@ -23,6 +23,7 @@ import {
   ArrowUp,
   BookOpen,
   CalendarArrowUp,
+  CalendarDays,
   Check,
   Copy,
   ImagePlus,
@@ -316,6 +317,7 @@ export function MyDay({
   const [laneDrop, setLaneDrop] = React.useState<Category | null>(null);
   const [showBackground, setShowBackground] = React.useState(false);
   const [showDiary, setShowDiary] = React.useState(false);
+  const [showMeetings, setShowMeetings] = React.useState(true);
   const [showDailyPage, setShowDailyPage] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
@@ -404,6 +406,7 @@ export function MyDay({
   const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
   const dailyBody = currentDailyPage?.body ?? "";
   const hasDailyPage = dailyBody.trim().length > 0;
+  const meetingSummary = summary?.date === day && summary.meetings?.length ? summary : null;
   const diaryUpdates =
     showDiary && diary?.date === day && diary.zone === zone
       ? diary.entries.filter((entry) => !focus || (asCategory(entry.category) ?? "Personal") === focus)
@@ -715,6 +718,22 @@ export function MyDay({
                   </Button>
                 </IconTooltip>
               )}
+              {meetingSummary && (
+                <IconTooltip label={showMeetings ? "Hide meetings" : "Show meetings"}>
+                  <Button
+                    type="button"
+                    variant={showMeetings ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="Meetings"
+                    aria-expanded={showMeetings}
+                    aria-controls="day-meetings"
+                    onClick={() => setShowMeetings((value) => !value)}
+                  >
+                    <CalendarDays aria-hidden="true" />
+                  </Button>
+                </IconTooltip>
+              )}
             </div>
           </div>
         }
@@ -819,14 +838,16 @@ export function MyDay({
         </section>
       )}
 
-      {summary && (
-        <MeetingsToday
-          meetings={summary.meetings ?? []}
-          busyMinutes={summary.busyMinutes}
-          freeMinutes={summary.freeMinutes}
-          doNotFit={summary.meetingsDontFit}
-          remainingMinutes={summary.remainingMinutes}
-        />
+      {meetingSummary && (
+        <div id="day-meetings" hidden={!showMeetings}>
+          <MeetingsToday
+            meetings={meetingSummary.meetings ?? []}
+            busyMinutes={meetingSummary.busyMinutes}
+            freeMinutes={meetingSummary.freeMinutes}
+            doNotFit={meetingSummary.meetingsDontFit}
+            remainingMinutes={meetingSummary.remainingMinutes}
+          />
+        </div>
       )}
       {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
       {hasDailyPage && (
