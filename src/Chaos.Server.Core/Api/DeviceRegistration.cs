@@ -1,6 +1,5 @@
-using Chaos.Server.Auth;
 using Chaos.Server.Data;
-using Microsoft.EntityFrameworkCore;
+using Chaos.Server.Ports;
 
 namespace Chaos.Server.Api;
 
@@ -9,7 +8,7 @@ public enum DeviceRegistrationOutcome { Registered, Updated, WrongDevice, Invali
 public sealed record DeviceRegistrationResult(DeviceRegistrationOutcome Outcome, DeviceDto? Device);
 
 /// <summary>Registers a device on the account, or refreshes what the account knows about it.</summary>
-public sealed class DeviceRegistration(ChaosDbContext db, TimeProvider clock)
+public sealed class DeviceRegistration(IDeviceStore store, TimeProvider clock)
 {
     private const int MaxNameLength = 100;
     private const int MaxShortLength = 40;
@@ -31,48 +30,36 @@ public sealed class DeviceRegistration(ChaosDbContext db, TimeProvider clock)
         }
 
         var now = clock.GetUtcNow();
-        var device = await db.Devices.FirstOrDefaultAsync(d => d.Id == request.DeviceId, ct);
-        var created = device is null;
+        var device = await store.FindAsync(request.DeviceId, ct);
         if (device is null)
         {
             device = new Device { Id = request.DeviceId, AccountId = accountId, Name = name, Platform = platform, ClientVersion = version, ClientSchema = request.ClientSchema, CreatedAt = now, LastSeenAt = now };
-            db.Devices.Add(device);
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, Kind = AuditKinds.DeviceAdded, At = now, DeviceId = device.Id });
+            var audit = new AuditEvent { AccountId = accountId, Kind = AuditKinds.DeviceAdded, At = now, DeviceId = device.Id };
+            // Two first calls from one device may race; the other one registered it.
+            return await store.AddAsync(device, audit, ct)
+                ? new(DeviceRegistrationOutcome.Registered, ToDto(device))
+                : new(DeviceRegistrationOutcome.Busy, null);
         }
-        else if (device.AccountId != accountId)
+
+        if (device.AccountId != accountId)
         {
             return new(DeviceRegistrationOutcome.OtherAccount, null);
         }
-        else if (device.RevokedAt is not null)
+
+        if (device.RevokedAt is not null)
         {
             return new(DeviceRegistrationOutcome.Removed, null);
         }
-        else
-        {
-            device.Name = name;
-            device.Platform = platform;
-            device.ClientVersion = version;
-            device.ClientSchema = request.ClientSchema;
-            device.LastSeenAt = now;
-        }
 
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException) when (created)
-        {
-            // Two first calls from one device raced; the other one registered it.
-            return new(DeviceRegistrationOutcome.Busy, null);
-        }
-
-        var dto = new DeviceDto(device.Id, device.Name, device.Platform, device.ClientVersion, device.CreatedAt, device.LastSeenAt, true);
-        return new(created ? DeviceRegistrationOutcome.Registered : DeviceRegistrationOutcome.Updated, dto);
+        await store.UpdateAsync(device.Id, name, platform, version, request.ClientSchema, now, ct);
+        device.Name = name;
+        device.Platform = platform;
+        device.ClientVersion = version;
+        device.ClientSchema = request.ClientSchema;
+        device.LastSeenAt = now;
+        return new(DeviceRegistrationOutcome.Updated, ToDto(device));
     }
-}
 
-public static class AccountServices
-{
-    public static IServiceCollection AddAccountServices(this IServiceCollection services) =>
-        services.AddScoped<DeviceRegistration>().AddScoped<AccountDeletion>();
+    private static DeviceDto ToDto(Device device) =>
+        new(device.Id, device.Name, device.Platform, device.ClientVersion, device.CreatedAt, device.LastSeenAt, true);
 }

@@ -11,7 +11,7 @@ public sealed class AccountServiceTests(PostgresServer postgres)
     private async Task<(ChaosDbContext Db, AccountService Service)> OpenAsync()
     {
         var db = ServerDatabase.Open(await ServerDatabase.CreateMigratedAsync(postgres));
-        return (db, new AccountService(db, TimeProvider.System));
+        return (db, new AccountService(new EfAccountStore(db), TimeProvider.System));
     }
 
     [Test]

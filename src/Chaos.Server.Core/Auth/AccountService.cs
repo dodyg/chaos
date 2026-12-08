@@ -1,5 +1,5 @@
 using Chaos.Server.Data;
-using Microsoft.EntityFrameworkCore;
+using Chaos.Server.Ports;
 
 namespace Chaos.Server.Auth;
 
@@ -17,7 +17,7 @@ public enum ExternalLoginOutcome
 public sealed record ExternalLoginResult(ExternalLoginOutcome Outcome, Account? Account);
 
 /// <summary>Finds, creates and links accounts. Accounts are created on first sign-in.</summary>
-public sealed class AccountService(ChaosDbContext db, TimeProvider clock)
+public sealed class AccountService(IAccountStore store, TimeProvider clock)
 {
     public static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
 
@@ -27,33 +27,33 @@ public sealed class AccountService(ChaosDbContext db, TimeProvider clock)
     private async Task<Account?> SignInWithEmailAsync(string email, bool retry, CancellationToken ct)
     {
         email = NormalizeEmail(email);
-        var account = await db.Accounts.Include(a => a.Logins).FirstOrDefaultAsync(a => a.PrimaryEmail == email, ct);
+        var account = await store.FindByEmailAsync(email, ct);
         if (account is { DeletedAt: not null })
         {
             return null;
         }
 
-        account ??= CreateAccount(email);
+        var isNew = account is null;
+        Account? created = null;
+        SyncStream? stream = null;
+        if (account is null)
+        {
+            (created, stream) = CreateAccount(email);
+            account = created;
+        }
+
         // The code proved the address, so the email login exists on every account that owns it.
-        if (!account.Logins.Any(l => l.Provider == LoginProviders.Email && l.Subject == email))
+        var logins = new List<AccountLogin>();
+        if (isNew || !account.Logins.Any(l => l.Provider == LoginProviders.Email && l.Subject == email))
         {
-            account.Logins.Add(NewLogin(account.Id, LoginProviders.Email, email, email));
+            var login = NewLogin(account.Id, LoginProviders.Email, email, email);
+            logins.Add(login);
+            account.Logins.Add(login);
         }
 
-        RecordSignIn(account.Id);
-        try
+        // On a race the store reports it (false) only for a new account; the other request's account is then used.
+        if (!await store.CommitAsync(new AccountCommit(created, stream, logins, SignInAudit(account.Id), RaceIsExpected: isNew && retry), ct))
         {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException)
-        {
-            // Two first sign-ins may have raced; if the other one made the account, use it.
-            db.ChangeTracker.Clear();
-            if (!retry || !await db.Accounts.AsNoTracking().AnyAsync(a => a.PrimaryEmail == email, CancellationToken.None))
-            {
-                throw;
-            }
-
             return await SignInWithEmailAsync(email, retry: false, ct);
         }
 
@@ -62,17 +62,16 @@ public sealed class AccountService(ChaosDbContext db, TimeProvider clock)
 
     public async Task<ExternalLoginResult> SignInExternalAsync(string provider, string subject, string? email, bool emailVerified, CancellationToken ct)
     {
-        var existing = await db.AccountLogins.AsNoTracking().FirstOrDefaultAsync(l => l.Provider == provider && l.Subject == subject, ct);
+        var existing = await store.FindLoginAsync(provider, subject, ct);
         if (existing is not null)
         {
-            var linked = await db.Accounts.FirstOrDefaultAsync(a => a.Id == existing.AccountId && a.DeletedAt == null, ct);
+            var linked = await store.FindLiveAsync(existing.AccountId, ct);
             if (linked is null)
             {
                 return new(ExternalLoginOutcome.Rejected, null);
             }
 
-            RecordSignIn(linked.Id);
-            await db.SaveChangesAsync(ct);
+            await store.CommitAsync(new AccountCommit(null, null, [], SignInAudit(linked.Id)), ct);
             return new(ExternalLoginOutcome.SignedIn, linked);
         }
 
@@ -83,7 +82,7 @@ public sealed class AccountService(ChaosDbContext db, TimeProvider clock)
 
         email = NormalizeEmail(email);
         // Whether or not the provider vouches for the address, an existing account is never joined without an email code.
-        if (await db.Accounts.AsNoTracking().AnyAsync(a => a.PrimaryEmail == email, ct))
+        if (await store.EmailExistsAsync(email, ct))
         {
             return new(ExternalLoginOutcome.NeedsEmailConfirmation, null);
         }
@@ -93,10 +92,10 @@ public sealed class AccountService(ChaosDbContext db, TimeProvider clock)
             return new(ExternalLoginOutcome.Rejected, null);
         }
 
-        var account = CreateAccount(email);
-        account.Logins.Add(NewLogin(account.Id, provider, subject, email));
-        RecordSignIn(account.Id);
-        await db.SaveChangesAsync(ct);
+        var (account, stream) = CreateAccount(email);
+        var login = NewLogin(account.Id, provider, subject, email);
+        await store.CommitAsync(new AccountCommit(account, stream, [login], SignInAudit(account.Id)), ct);
+        account.Logins.Add(login);
         return new(ExternalLoginOutcome.SignedIn, account);
     }
 
@@ -109,26 +108,24 @@ public sealed class AccountService(ChaosDbContext db, TimeProvider clock)
             return null;
         }
 
-        if (!await db.AccountLogins.AnyAsync(l => l.Provider == provider && l.Subject == subject, ct))
+        if (!await store.LoginExistsAsync(provider, subject, ct))
         {
-            db.AccountLogins.Add(NewLogin(account.Id, provider, subject, NormalizeEmail(email)));
-            await db.SaveChangesAsync(ct);
+            await store.CommitAsync(new AccountCommit(null, null, [NewLogin(account.Id, provider, subject, NormalizeEmail(email))], null), ct);
         }
 
         return account;
     }
 
-    private Account CreateAccount(string email)
+    private (Account Account, SyncStream Stream) CreateAccount(string email)
     {
         var account = new Account { Id = Guid.NewGuid(), CreatedAt = clock.GetUtcNow(), PrimaryEmail = email };
-        db.Accounts.Add(account);
-        db.SyncStreams.Add(new SyncStream { Id = account.Id, AccountId = account.Id, Kind = 1, CreatedAt = account.CreatedAt });
-        return account;
+        var stream = new SyncStream { Id = account.Id, AccountId = account.Id, Kind = 1, CreatedAt = account.CreatedAt };
+        return (account, stream);
     }
 
     private AccountLogin NewLogin(Guid accountId, string provider, string subject, string? email) =>
         new() { AccountId = accountId, Provider = provider, Subject = subject, Email = email, LinkedAt = clock.GetUtcNow() };
 
-    private void RecordSignIn(Guid accountId) =>
-        db.AuditEvents.Add(new AuditEvent { AccountId = accountId, Kind = AuditKinds.SignIn, At = clock.GetUtcNow() });
+    private AuditEvent SignInAudit(Guid accountId) =>
+        new() { AccountId = accountId, Kind = AuditKinds.SignIn, At = clock.GetUtcNow() };
 }

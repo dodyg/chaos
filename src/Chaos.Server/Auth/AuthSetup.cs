@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
@@ -56,7 +57,12 @@ public static class AuthSetup
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<SignInThrottle>();
         services.AddSingleton<IEmailSender, SmtpEmailSender>();
-        services.AddScoped<EmailCodeService>();
+        services.AddSingleton<IChaosLog, LoggerChaosLog>();
+        services.AddScoped<IEmailCodeStore, EfEmailCodeStore>();
+        services.AddScoped<IAccountStore, EfAccountStore>();
+        services.AddScoped<IDeviceStore, EfDeviceStore>();
+        services.AddScoped(provider => new EmailCodeService(provider.GetRequiredService<IEmailCodeStore>(), provider.GetRequiredService<IEmailSender>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<IOptions<SignInOptions>>().Value, provider.GetRequiredService<IChaosLog>()));
         services.AddScoped<AccountService>();
         services.AddAntiforgery(options =>
         {

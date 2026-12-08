@@ -8,10 +8,12 @@ public class ServerJsonContextTests
     [Test]
     public async Task Every_wire_record_in_Core_has_metadata_in_the_context()
     {
+        // Service results that never cross the wire are excluded by name.
         var wire = typeof(WebTask).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsPublic: true } && t.Namespace is "Chaos.Server.Api" or "Chaos.Server.Blobs" or "Chaos.Server.Sync" or "Chaos.Server.Web"
                 && t.GetProperty("EqualityContract", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance) is not null
-                && !t.IsGenericTypeDefinition)
+                && !t.IsGenericTypeDefinition
+                && t.Name is not ("DeviceRegistrationResult" or "ScanResult"))
             .ToList();
         var missing = wire.Where(t => ServerJsonContext.Default.GetTypeInfo(t) is null).Select(t => t.Name).Order().ToList();
         await Assert.That(wire.Count).IsGreaterThan(50);
