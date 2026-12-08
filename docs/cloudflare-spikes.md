@@ -167,3 +167,36 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - The Worker build must keep a post-build step that registers the `chaos.stream` module (CF5, `eng/verify-cloudflare.ps1`). The step fails loudly if SharpFlare's shim changes. Record the SharpFlare version it was proven against (0.1.0).
   - Blob download (CF12) can stream ranges: `r2Range` plus per-chunk decrypt plus `writeBytes`, with peak memory near one chunk. A raw `JSObject` bucket comes from `env.GetRawBinding`.
   - The same patch technique could also mount NetWasm's time zone sidecar (S2, F2a). The owner chose an own zone type instead, so that stays as decided.
+
+## S5 D1 basics, migrations, and atomic batches — PASS (2026-12-08)
+
+- SharpFlare / NetWasm / wrangler / .NET SDK versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, .NET SDK 11.0.100.
+- What was built (paths): `spikes/cloudflare/S5Spike/` (`Worker.cs`, `wrangler.jsonc`, `migrations/0001_spike.sql`, `0002_typed.sql`). Hand-written SQL, allowed in this spike only.
+- Remote resource created: D1 database `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`, region WEUR) in the logged-in account. The account had no D1 databases before. Deleted in S12.
+- Commands run (exact): `npx --yes wrangler d1 create chaos-spike-db`; `wrangler d1 migrations apply chaos-spike-db --local` and `--remote`;
+  `wrangler d1 execute chaos-spike-db --local --command "SELECT name FROM sqlite_master"`; `wrangler dev --port N` (local D1), then again with `"remote": true` on the D1 binding (local Worker, real D1), `curl /s5/typed|biglong|batch|limits`.
+- Observations (identical locally and against the remote database unless noted):
+  - **S5.3 typed reads: pass.** `Prepare(...).Bind(...).RunAsync()`, `FirstAsync(JsonTypeInfo)` and `AllAsync().DeserializeResults(JsonTypeInfo)` with a source-generated record work.
+    `Guid` as lowercase `D` text round-trips; `long` 2^53−1 (9007199254740991) exact; `null` comes back as null; a 200 KB TEXT value round-trips at the exact length; `byte[]` binds. Use `[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]` so column names (`Id`) match record properties.
+  - **Limit found: integers above 2^53.** Storing `long.MaxValue` works, but reading it fails: `The JSON value could not be converted to type#34. Path: $.N`. D1 returns JSON numbers, so the C# `long` cannot hold values above 2^53. Chaos values in D1 (HLC wall milliseconds about 1.7e12, sequences, byte sizes) are far below it. Anything larger must be stored as TEXT.
+  - **S5.4 atomic batch: pass.** `BatchAsync(UPDATE guard, INSERT, INSERT)` returns three results (UPDATE `meta.rowsWritten` 1, each INSERT 2 because of the primary key index, `meta.changedDb` true), Seq 10 to 12 and three change rows.
+    Atomicity: a second INSERT with a duplicate key throws `D1_ERROR: UNIQUE constraint failed: SyncChanges.StreamId, SyncChanges.Seq: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_PRIMARYKEY)`, and afterwards Seq is still 10 and no INSERT stayed (rolled back).
+  - **Stale guard detection.** `CfD1Meta` has no `changes` field (only `Duration`, `SizeAfter`, `RowsRead`, `RowsWritten`, `LastRowId`, `ChangedDb`). A plain `UPDATE ... WHERE Seq = ?2` that matches 0 rows does **not** abort the batch: the INSERTs still ran (3 rows). It is detectable afterwards with `meta.rowsWritten == 0` and `meta.changedDb == false` on that statement's result, or with `UPDATE ... RETURNING Seq` (0 rows for a stale guard, 1 for a hit).
+    **A stale guard can also abort the whole batch:** `UPDATE SyncStreams SET Seq = CASE WHEN Seq = ?2 THEN Seq + 2 ELSE NULL END WHERE Id = ?1` with `Seq INTEGER NOT NULL` throws `NOT NULL constraint failed: SyncStreams.Seq`, and everything in the batch rolled back (Seq 10, 1 change row). With a matching guard the same statement commits normally (Seq 12, 3 change rows). Use this form in the `StreamDO` batch (section 3.4); the DO then treats that exception as a conflict and retries.
+  - **S5.5 limits** (experiment, then the [D1 limits page](https://developers.cloudflare.com/d1/platform/limits/)):
+    | Limit | Experiment | Documented |
+    | --- | --- | --- |
+    | Bound parameters per statement | 100 ok, 101 fails: `variable number must be between ?1 and ?100 ... SQLITE_ERROR` | 100 |
+    | Statement length | 90 KB ok, 110 KB fails: `statement too long: SQLITE_TOOBIG` | 100,000 bytes |
+    | Row / string / BLOB size | 1, 2 and **3 MB TEXT all succeeded**, locally and remotely | 2,000,000 bytes; do not rely on more than 2 MB |
+    | Statements per batch | 1500 ok (not pushed further) | a batch counts as one query against the per-invocation limit (1000 Paid, 50 Free); each statement keeps the per-statement limits |
+    | Database size | not tested | 10 GB Paid, 500 MB Free; cannot be raised; one database per account for all Chaos accounts |
+    | Other | n/a | 100 columns per table, 5 `SELECT` terms in a compound statement, 50 bytes per LIKE pattern, 30 s per query, 50 MB result |
+  - **S5.6 local state.** `wrangler dev` keeps D1 in `.wrangler/state/v3/d1/miniflare-D1DatabaseObject/<hash>.sqlite`. It survives restarts (the `s1` row written in the first run was still there after several restarts). Reset by deleting `.wrangler/state/v3/d1`.
+  - Latency (local Worker to remote D1 over the internet, so only indicative): typed (5 statements) 1341 ms, batch route (about 20 statements and batches) 2254 ms, limits route 9553 ms.
+- Verdict against the pass criteria: **PASS.** Typed reads work, batches are atomic, limits recorded.
+- Consequence for phase C:
+  - CLOUDFLARE.md section 3.4: the guard in the `StreamDO` batch uses the `CASE ... ELSE NULL` form, so a stale guard aborts and rolls back the whole batch.
+  - One D1 database is capped at 10 GB for every account together. CF4 and CF15 need a sharding or sizing note: blobs stay in R2, payloads over about 1 MB are a risk (2 MB row limit), and `StorageBytes` should be watched.
+  - Bulk inserts are limited to 100 bound parameters per statement: a row with N columns means at most 100/N rows per statement, so the generator (CF4) must chunk multi-row inserts.
+  - `long` columns above 2^53 must be TEXT.

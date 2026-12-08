@@ -686,7 +686,7 @@ comes either from the same request or from a Durable Object.
 
 ### S5. D1 basics, migrations, and atomic batches
 
-- [ ] **S5.1 Create the local database.**
+- [x] **S5.1 Create the local database.**
   ```powershell
   wrangler d1 create chaos-spike-db
   ```
@@ -694,32 +694,38 @@ comes either from the same request or from a Durable Object.
   ```jsonc
   "d1_databases": [ { "binding": "DB", "database_name": "chaos-spike-db", "database_id": "<id>", "migrations_dir": "migrations" } ]
   ```
-- [ ] **S5.2 Migrations.** Write `migrations/0001_spike.sql` with two tables: `SyncStreams(Id TEXT PRIMARY KEY, Seq
+- [x] **S5.2 Migrations.** Write `migrations/0001_spike.sql` with two tables: `SyncStreams(Id TEXT PRIMARY KEY, Seq
   INTEGER NOT NULL)` and `SyncChanges(StreamId TEXT, Seq INTEGER, Payload TEXT, PRIMARY KEY(StreamId, Seq))`.
   ```powershell
   wrangler d1 migrations apply chaos-spike-db --local
   wrangler d1 execute chaos-spike-db --local --command "SELECT name FROM sqlite_master"
   ```
   Hand-written SQL is allowed in this spike only. S6b replaces it with generated SQL.
-- [ ] **S5.3 Typed queries from C#.** Use `Prepare(...).Bind(...).AllAsync()` and
+- [x] **S5.3 Typed queries from C#.** Use `Prepare(...).Bind(...).AllAsync()` and
   `DeserializeResults(JsonTypeInfo<T>)` with a source-generated row record. Cover `Guid` as `TEXT`, `long`, `null`,
   and a 200 KB `TEXT`.
-- [ ] **S5.4 Atomic batch with optimistic guard.**
+- [x] **S5.4 Atomic batch with optimistic guard.**
   - `BatchAsync` an `UPDATE SyncStreams SET Seq = Seq + 2 WHERE Id = ?1 AND Seq = ?2` plus two `INSERT`s.
   - Prove atomicity: make the second `INSERT` violate the primary key and confirm the `UPDATE` rolled back.
   - Find out how a guard that matched 0 rows can be detected inside the batch result (`meta.changes`), and
     whether a 0-row guard can abort the rest of the batch. If not, use the pattern in section 3.4: commit, check
     changes, and treat a mismatch as a conflict.
-- [ ] **S5.5 Limits.** Record from the [D1 limits page](https://developers.cloudflare.com/d1/platform/limits/) and by
+- [x] **S5.5 Limits.** Record from the [D1 limits page](https://developers.cloudflare.com/d1/platform/limits/) and by
   experiment:
   - bound parameters per statement
   - maximum statement length
   - maximum row size
   - maximum statements per batch
   - database size
-- [ ] **S5.6 Local state.** Record where `wrangler dev` keeps local D1 data (expected `.wrangler/state`) and whether it
+- [x] **S5.6 Local state.** Record where `wrangler dev` keeps local D1 data (expected `.wrangler/state`) and whether it
   survives restarts. Record how to reset it: delete `.wrangler/state/v3/d1`.
 
+
+**Progress note 2026-12-08 (S5).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s5-d1-basics-migrations-and-atomic-batches--pass-2026-12-08).
+- Remote resource created: D1 `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`, WEUR). Remove in S12.
+- Typed reads work (Guid as text, long, null, 200 KB text, bytes). Batches are atomic: a duplicate key in the last INSERT rolled back the UPDATE. A plain stale-guard UPDATE does not abort a batch (`CfD1Meta` has no `changes`, only `RowsWritten`); the `CASE WHEN Seq = ?2 THEN Seq + 2 ELSE NULL END` form on a NOT NULL column does abort and roll back everything. Same results locally and against the remote database.
+- Limits: 100 bound parameters, 100 KB statement, 1500-statement batch fine, documented 2 MB row (3 MB still worked in the test), 10 GB per database. `long` above 2^53 cannot be read back.
+- Not done: nothing in S5. Smallest next action: S6, EF Core (S6a runtime probe, S6b SQL generation).
 **Pass:** typed reads work, batches are atomic, and the limits are recorded.
 
 ### S6. EF Core: (a) runtime in NetWasm, (b) EF Core SQLite as the SQL generator for D1
