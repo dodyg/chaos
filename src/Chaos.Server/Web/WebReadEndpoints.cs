@@ -12,31 +12,31 @@ internal static class WebReadEndpoints
         web.MapGet("/today", Today);
         web.MapGet("/calendar", Calendar);
         web.MapGet("/week", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
                 ? Results.Ok(await model.WeekAsync(scope, ct)) : Results.Unauthorized());
         web.MapGet("/assigned", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
                 ? Results.Ok(new WebAssigned((await model.StandardViewAsync(scope, WebStandardView.AssignedToMe, 0, ct, int.MaxValue)).Tasks)) : Results.Unauthorized());
         web.MapGet("/standard-views/{name}", async (string name, int? offset, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is not { } scope ? Results.Unauthorized()
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is not { } scope ? Results.Unauthorized()
                 : WebReadModel.StandardView(name) is { } view ? Results.Ok(await model.StandardViewAsync(scope, view, offset ?? 0, ct))
                 : Results.NotFound());
         web.MapGet("/appearance", Appearance);
         web.MapGet("/lists", Lists);
         web.MapGet("/views", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
                 ? Results.Ok(await model.SavedViewsAsync(scope, ct)) : Results.Unauthorized());
         web.MapGet("/views/{id:guid}", async (Guid id, int? offset, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
                 ? SavedViewResult(await model.RunSavedViewAsync(scope, id, offset ?? 0, ct)) : Results.Unauthorized());
         web.MapGet("/pad", Pad);
         web.MapGet("/pad/{id:guid}", async (Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
                 ? await model.PadItemAsync(scope, id, ct) is { } item ? Results.Ok(item) : Results.NotFound()
                 : Results.Unauthorized());
         web.MapGet("/pages", Pages);
         web.MapGet("/pages/{id:guid}", async (Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+            await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
                 ? await model.PageAsync(scope, id, ct) is { } page ? Results.Ok(page) : Results.NotFound()
                 : Results.Unauthorized());
         web.MapGet("/attachments/{id:guid}", Attachment);
@@ -47,18 +47,18 @@ internal static class WebReadEndpoints
     }
 
     private static async Task<IResult> Appearance(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.AccountAsync(WebCaller.From(user).AccountId, ct) is { } account
+        await model.AccountAsync(WebCallers.From(user).AccountId, ct) is { } account
             ? Results.Ok(await model.AppearanceAsync(account, ct))
             : Results.Unauthorized();
 
     private static async Task<IResult> Today(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+        await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
             ? Results.Ok(await model.TodayAsync(scope, ct))
             : Results.Unauthorized();
 
     private static async Task<IResult> Calendar(DateOnly? start, Guid? space, ClaimsPrincipal user, WebReadModel model, CancellationToken ct)
     {
-        var scope = await model.ScopeAsync(WebCaller.From(user).AccountId, ct);
+        var scope = await model.ScopeAsync(WebCallers.From(user).AccountId, ct);
         if (scope is null) return Results.Unauthorized();
         if (space is { } id && id != scope.Account.PersonalSpaceId && scope.Space(id) is null) return Results.NotFound();
         if (start is { } date && (date < WebReadModel.FirstCalendarStart || date > WebReadModel.LastCalendarStart))
@@ -67,7 +67,7 @@ internal static class WebReadEndpoints
     }
 
     private static async Task<IResult> Lists(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+        await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
             ? Results.Ok(await model.ListsAsync(scope, ct))
             : Results.Unauthorized();
 
@@ -78,13 +78,13 @@ internal static class WebReadEndpoints
             type: "urn:chaos:web:saved-view-definition");
 
     private static async Task<IResult> Pad(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+        await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
             ? Results.Ok(await model.PadAsync(scope, ct)) : Results.Unauthorized();
 
     /// <summary>Files from readable content. Safe raster images display inline and other files download.</summary>
     private static async Task<IResult> Attachment(Guid id, ClaimsPrincipal user, WebReadModel model, BlobService blobs, CancellationToken ct)
     {
-        if (await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is not { } scope)
+        if (await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is not { } scope)
         {
             return Results.Unauthorized();
         }
@@ -107,12 +107,12 @@ internal static class WebReadEndpoints
     }
 
     private static async Task<IResult> Pages(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-        await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
+        await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is { } scope
             ? Results.Ok(await model.PagesAsync(scope, ct)) : Results.Unauthorized();
 
     private static async Task<IResult> Search(string? q, ClaimsPrincipal user, WebReadModel model, CancellationToken ct)
     {
-        var scope = await model.ScopeAsync(WebCaller.From(user).AccountId, ct);
+        var scope = await model.ScopeAsync(WebCallers.From(user).AccountId, ct);
         if (scope is null) return Results.Unauthorized();
         var query = q?.Trim() ?? "";
         if (query.Length > 200) return Results.BadRequest(new { Detail = "Search must be 200 characters or fewer." });
@@ -121,7 +121,7 @@ internal static class WebReadEndpoints
 
     private static async Task<IResult> ListTasks(Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct)
     {
-        var scope = await model.ScopeAsync(WebCaller.From(user).AccountId, ct);
+        var scope = await model.ScopeAsync(WebCallers.From(user).AccountId, ct);
         if (scope is null)
         {
             return Results.Unauthorized();
@@ -134,7 +134,7 @@ internal static class WebReadEndpoints
 
     private static async Task<IResult> TaskDetail(Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct)
     {
-        var scope = await model.ScopeAsync(WebCaller.From(user).AccountId, ct);
+        var scope = await model.ScopeAsync(WebCallers.From(user).AccountId, ct);
         if (scope is null)
         {
             return Results.Unauthorized();

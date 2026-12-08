@@ -9,64 +9,23 @@ using Microsoft.EntityFrameworkCore;
 namespace Chaos.Server.Web;
 
 
-internal sealed partial class WebTaskWrites
-{
-    public Task<IResult> FollowFeedAsync(WebCaller caller, WebFollowFeed request, CancellationToken ct)
-    {
-        if (FeedCommands.NormalizeUrl(request.Url) is not { } uri || !WebFeedSource.IsFeedAddress(uri))
-            return Task.FromResult<IResult>(Results.Problem("Enter an HTTP or HTTPS feed URL using the default port and no credentials.", statusCode: 400));
-
-        var url = uri.AbsoluteUri;
-        var key = FeedSubscription.Key(url);
-        return PushAsync(caller, null, async (scope, token) =>
-        {
-            var existing = await read.FeedSubscriptionAsync(scope.AccountId, key, token);
-            if (existing is { IsDeleted: false }) return new([]);
-
-            var hlc = await changes.NextHlcAsync(scope.AccountId, "feed_subscription", key, token);
-            var groups = new Dictionary<string, SyncGroupState> { ["deleted"] = Group(hlc, ("DeletedAtUtc", null)) };
-            if (existing is null)
-            {
-                groups["create"] = Group(hlc, ("Url", url), ("CreatedAtUtc", Instant(time.GetUtcNow())));
-                groups["title"] = Group(hlc, ("Title", uri.Host[..Math.Min(uri.Host.Length, 200)]));
-            }
-            return new([Upsert("feed_subscription", key, groups)]);
-        }, ct);
-    }
-
-    public Task<IResult> UnfollowFeedAsync(WebCaller caller, Guid id, CancellationToken ct) =>
-        PushAsync(caller, null, async (scope, token) =>
-        {
-            var key = id.ToString("D");
-            var existing = await read.FeedSubscriptionAsync(scope.AccountId, key, token);
-            if (existing is null) return Refuse("not-found");
-            if (existing.IsDeleted) return new([]);
-
-            var hlc = await changes.NextHlcAsync(scope.AccountId, "feed_subscription", key, token);
-            return new([Upsert("feed_subscription", key, new()
-            {
-                ["deleted"] = Group(hlc, ("DeletedAtUtc", Instant(time.GetUtcNow()))),
-            })]);
-        }, ct);
-}
-
 internal static class WebFeedEndpoints
 {
     public static RouteGroupBuilder MapWebFeeds(this RouteGroupBuilder web)
     {
         web.MapGet("/feeds", async (ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
-            Results.Ok(await model.FeedsAsync(WebCaller.From(user).AccountId, ct)));
+            Results.Ok(await model.FeedsAsync(WebCallers.From(user).AccountId, ct)));
         web.MapGet("/feeds/{id:guid}/articles", Articles);
-        web.MapPost("/feeds/follow", (ClaimsPrincipal user, WebFollowFeed request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.FollowFeedAsync(WebCaller.From(user), request, ct)).AddEndpointFilter<WebAntiforgery>();
-        web.MapPost("/feeds/{id:guid}/unfollow", (ClaimsPrincipal user, Guid id, WebTaskWrites writes, CancellationToken ct) =>
-            writes.UnfollowFeedAsync(WebCaller.From(user), id, ct)).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/feeds/follow", async (ClaimsPrincipal user, WebFollowFeed request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.FollowFeedAsync(WebCallers.From(user), request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/feeds/{id:guid}/unfollow", async (ClaimsPrincipal user, Guid id, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.UnfollowFeedAsync(WebCallers.From(user), id, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         return web;
     }
 
     private static async Task<IResult> Articles(Guid id, ClaimsPrincipal user, WebReadModel model, WebFeedSource source, CancellationToken ct)
     {
-        var url = await model.FeedAddressAsync(WebCaller.From(user).AccountId, id, ct);
+        var url = await model.FeedAddressAsync(WebCallers.From(user).AccountId, id, ct);
         if (url is null) return Results.NotFound();
         try
         {

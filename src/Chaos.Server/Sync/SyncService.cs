@@ -2,16 +2,13 @@ using System.Text;
 using System.Text.Json;
 using Chaos.Server.Blobs;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Sync;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Sync;
 
-public sealed record IncomingChange(string ChangeId, SyncChange? Change, string? Rejection);
-
-internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null, bool Atomic = false,
-    IReadOnlySet<string>? DelegationReturnChanges = null);
 public sealed record PullPage(string Json);
 public sealed class AccountUnavailableException() : InvalidOperationException("The account is gone.");
 
@@ -22,8 +19,12 @@ public sealed class SyncService(
     IOptions<SyncOptions> options,
     SyncBroadcaster broadcaster,
     SyncKindCatalog kinds,
-    SpaceMembershipCache memberships)
+    SpaceMembershipCache memberships) : ISyncPush
 {
+    Task<(PushOutcome? Outcome, string? Refusal)> ISyncPush.PushPreparedAsync(Guid accountId, Guid deviceId, int clientSchema, int protocolVersion,
+        Func<Account, CancellationToken, Task<PreparedPush>> prepare, CancellationToken ct) =>
+        PushPreparedAsync(accountId, deviceId, clientSchema, protocolVersion, prepare, ct);
+
     public static IReadOnlyList<IncomingChange> ParsePush(ReadOnlyMemory<byte> body)
     {
         using var document = JsonDocument.Parse(body);

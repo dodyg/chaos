@@ -13,7 +13,7 @@ public class ServerJsonContextTests
             .Where(t => t is { IsClass: true, IsPublic: true } && t.Namespace is "Chaos.Server.Api" or "Chaos.Server.Blobs" or "Chaos.Server.Sync" or "Chaos.Server.Web"
                 && t.GetProperty("EqualityContract", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance) is not null
                 && !t.IsGenericTypeDefinition
-                && t.Name is not ("DeviceRegistrationResult" or "ScanResult" or "SpaceMembershipVersion"))
+                && t.Name is not ("DeviceRegistrationResult" or "ScanResult" or "SpaceMembershipVersion" or "IncomingChange"))
             .ToList();
         var missing = wire.Where(t => ServerJsonContext.Default.GetTypeInfo(t) is null).Select(t => t.Name).Order().ToList();
         await Assert.That(wire.Count).IsGreaterThan(50);

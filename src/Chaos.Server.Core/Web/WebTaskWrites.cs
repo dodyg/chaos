@@ -1,10 +1,9 @@
 using System.Globalization;
-using System.Security.Claims;
 using Chaos.Domain.Tasks;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Server.Sync;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
@@ -17,14 +16,14 @@ namespace Chaos.Server.Web;
 /// task in a shared space is routed to its space stream and checked against the member's role like any device's change
 /// (PLAN3 8.4). My Day membership is a personal overlay in the account stream whatever the task's space.
 /// </summary>
-internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read, SyncService sync, ServerChangeWriter changes, TimeProvider time, WebRecurrence recurrence)
+internal sealed partial class WebTaskWrites(IWebWriteStore db, WebReadModel read, ISyncPush sync, IHlcSource changes, TimeProvider time, WebRecurrence recurrence)
 {
-    public Task<IResult> CaptureAsync(WebCaller caller, WebCaptureRequest request, CancellationToken ct)
+    public Task<WriteOutcome> CaptureAsync(WebCaller caller, WebCaptureRequest request, CancellationToken ct)
     {
         var title = request.Title?.Trim();
         if (string.IsNullOrEmpty(title) || title.EnumerateRunes().Count() > 500 || request.RequestId == Guid.Empty)
         {
-            return Task.FromResult(Results.Problem("Enter a task title of up to 500 characters.", statusCode: StatusCodes.Status400BadRequest));
+            return Task.FromResult(WriteOutcome.Problem("Enter a task title of up to 500 characters.", 400));
         }
 
         var id = request.RequestId ?? Guid.NewGuid();
@@ -34,13 +33,12 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
         {
             var key = id.ToString("D");
             var streams = scope.StreamIds;
-            var existing = await db.SyncEntities.AsNoTracking()
-                .Where(e => streams.Contains(e.AccountId) && e.Kind == "task" && e.EntityKey == key).Take(2).ToListAsync(token);
+            var existing = await db.EntityRowsAsync(streams, "task", key, 2, token);
             if (existing.Count > 0)
             {
                 var entity = existing.Count == 1 ? new WebEntity(existing[0]) : null;
                 return entity is not null && existing[0].PurgedAt is null && !entity.IsDeleted && scope.IsReadable(existing[0].AccountId, entity)
-                    && await db.SyncChanges.AnyAsync(row => streams.Contains(row.AccountId) && row.ChangeId == Guid.Parse(changeId), token)
+                    && await db.ChangeLoggedAsync(streams, Guid.Parse(changeId), token)
                     ? new PreparedPush([])
                     : Refuse("task-id-in-use");
             }
@@ -83,17 +81,17 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
         }, ct);
     }
 
-    public Task<IResult> EditAsync(WebCaller caller, Guid id, WebEditTaskRequest request, CancellationToken ct)
+    public Task<WriteOutcome> EditAsync(WebCaller caller, Guid id, WebEditTaskRequest request, CancellationToken ct)
     {
         var title = request.Title?.Trim();
         if (title is not null && (title.Length == 0 || title.EnumerateRunes().Count() > 500))
         {
-            return Task.FromResult<IResult>(Results.Problem("Enter a task title of up to 500 characters.", statusCode: 400));
+            return Task.FromResult(WriteOutcome.Problem("Enter a task title of up to 500 characters.", 400));
         }
         if (request.Status is < WebReadModel.NotStarted or > WebReadModel.Cancelled
             || request.PlanOffset is < 0 or > 1 || (request.SetPlannedDate && request.PlanOffset is not null))
         {
-            return Task.FromResult<IResult>(Results.Problem("Choose a valid status and planned date.", statusCode: 400));
+            return Task.FromResult(WriteOutcome.Problem("Choose a valid status and planned date.", 400));
         }
 
         return PushAsync(caller, id, async (scope, token) =>
@@ -133,7 +131,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
         }, ct);
     }
 
-    public Task<IResult> ActAsync(WebCaller caller, Guid id, WebTaskAction action, CancellationToken ct)
+    public Task<WriteOutcome> ActAsync(WebCaller caller, Guid id, WebTaskAction action, CancellationToken ct)
     {
         var changeId = Guid.NewGuid().ToString("D");
         return PushAsync(caller, id, async (scope, token) =>
@@ -161,7 +159,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
             }
 
             var now = time.GetUtcNow();
-            var clock = new HybridClock(ServerChangeWriter.DeviceId, time);
+            var clock = new HybridClock(ServerDevice.Id, time);
             if (action is WebTaskAction.AddToMyDay or WebTaskAction.RemoveFromMyDay)
             {
                 return await ChangeMyDayAsync(scope, id, action == WebTaskAction.AddToMyDay, clock, now, token);
@@ -250,7 +248,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
         return taskChange;
     }
 
-    public Task<IResult> MoveAsync(WebCaller caller, WebMoveDayTaskRequest request, CancellationToken ct) =>
+    public Task<WriteOutcome> MoveAsync(WebCaller caller, WebMoveDayTaskRequest request, CancellationToken ct) =>
         PushAsync(caller, null, async (scope, token) =>
         {
             var now = time.GetUtcNow();
@@ -270,7 +268,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
             order.Insert(order.IndexOf(relativeTo) + (request.Before ? 0 : 1), key);
             var positions = order.Select((taskKey, index) => (taskKey, position: index * 1024L))
                 .ToDictionary(item => item.taskKey, item => item.position);
-            var clock = new HybridClock(ServerChangeWriter.DeviceId, time);
+            var clock = new HybridClock(ServerDevice.Id, time);
             List<IncomingChange> batch = plan.Exists ? [] : InitializeMyDay(plan, profile, today, clock.TickLocal(), now);
             foreach (var item in plan.Members.Where(item => item.IsActive))
             {
@@ -285,7 +283,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
             return await PrepareMyDayChangesAsync(scope, batch, token);
         }, ct);
 
-    public Task<IResult> CarryAsync(WebCaller caller, WebCarryDayRequest request, CancellationToken ct) =>
+    public Task<WriteOutcome> CarryAsync(WebCaller caller, WebCarryDayRequest request, CancellationToken ct) =>
         PushAsync(caller, null, async (scope, token) =>
         {
             var now = time.GetUtcNow();
@@ -301,7 +299,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
             var open = await read.OpenDayTaskKeysAsync(scope, candidates, token);
             if (open.Count == 0) return new PreparedPush([]);
 
-            var clock = new HybridClock(ServerChangeWriter.DeviceId, time);
+            var clock = new HybridClock(ServerDevice.Id, time);
             var initialHlc = clock.TickLocal();
             List<IncomingChange> batch = plan.Exists ? [] : InitializeMyDay(plan, profile, today, initialHlc, now);
             if (!plan.Exists) batch.AddRange(plan.Members.Select(item => MyDayItem(plan, item, 1, removed: false, initialHlc, now)));
@@ -395,8 +393,7 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
     {
         var newKeys = changes.Select(change => change.Change!.EntityKey).ToArray();
         var accountId = scope.AccountId;
-        if (await db.SyncEntities.AnyAsync(row => row.AccountId == accountId && row.PurgedAt != null
-            && (row.Kind == "day_plan" || row.Kind == "day_plan_item") && newKeys.Contains(row.EntityKey), ct))
+        if (await db.PurgedDayRowExistsAsync(accountId, newKeys, ct))
         {
             return Refuse(SyncRejection.Purged);
         }
@@ -427,17 +424,14 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
         return new IncomingChange(id, SyncChange.Upsert(id, kind, key, groups), null);
     }
 
-    private async Task<IResult> PushAsync(WebCaller caller, Guid? taskId, Func<ReadScope, CancellationToken, Task<PreparedPush>> prepare, CancellationToken ct)
+    private async Task<WriteOutcome> PushAsync(WebCaller caller, Guid? taskId, Func<ReadScope, CancellationToken, Task<PreparedPush>> prepare, CancellationToken ct)
     {
-        var result = await sync.PushPreparedAsync(caller.AccountId, caller.DeviceId, WebSession.ClientSchema, SyncProtocol.Version2, async (account, token) =>
+        var result = await sync.PushPreparedAsync(caller.AccountId, caller.DeviceId, WebClient.ClientSchema, SyncProtocol.Version2, async (account, token) =>
         {
             // Like the account lock, hold the device row until the write commits so revocation and a
             // task write have a definite order even if they arrive at different server instances.
-            var device = await db.Devices.FromSqlInterpolated($"""
-                SELECT * FROM "Devices" WHERE "Id" = {caller.DeviceId} AND "AccountId" = {account.Id}
-                  AND "Platform" = {WebSession.Platform} AND "RevokedAt" IS NULL FOR UPDATE
-                """).AsNoTracking().FirstOrDefaultAsync(token);
-            if (device is null)
+            var device = await db.LockWebDeviceAsync(caller.DeviceId, account.Id, WebClient.Platform, token);
+            if (!device)
             {
                 return Refuse("device-unavailable");
             }
@@ -452,35 +446,35 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
         {
             return refusal switch
             {
-                "account-unavailable" or "device-unavailable" => Results.Unauthorized(),
-                "not-found" or SyncRejection.Purged or SyncRejection.NotMember => Results.NotFound(),
+                "account-unavailable" or "device-unavailable" => WriteOutcome.Unauthorized,
+                "not-found" or SyncRejection.Purged or SyncRejection.NotMember => WriteOutcome.NotFound,
                 "setup-required" => Conflict("Connect Chaos on your desktop and sync your Inbox before adding tasks here."),
                 "recurring" => Conflict("Use the occurrence’s completion button or reopen it on desktop."),
                 "recurrence-unavailable" => Conflict("Could not advance this recurrence. Sync the series from desktop and try again."),
-                "not-assigned" => Results.Problem("Only an assignee can complete their part.", statusCode: StatusCodes.Status403Forbidden),
+                "not-assigned" => WriteOutcome.Problem("Only an assignee can complete their part.", 403),
                 "each" => Conflict("Use My part complete to record your completion."),
                 "day-changed" => Conflict("My Day has changed. Refresh and try again."),
                 "delegation-changed" => Conflict("This delegation has changed. Open the task again to see its current state."),
                 "daily-page-full" => Conflict("This entry would exceed the daily page’s text limit."),
                 "task-closed" => Conflict("Reopen this task before updating it."),
                 "task-id-in-use" => Conflict("This task ID is already in use."),
-                SyncRejection.Forbidden => Results.Problem(ViewerMessage, statusCode: StatusCodes.Status403Forbidden),
+                SyncRejection.Forbidden => WriteOutcome.Problem(ViewerMessage, 403),
                 SyncRejection.SchemaTooOld => Conflict("The server requires a newer task format."),
                 _ => Conflict("The change could not be synced."),
             };
         }
 
-        if (taskId is not { } id) return Results.NoContent();
+        if (taskId is not { } id) return WriteOutcome.NoContent;
         var current = await read.ScopeAsync(caller.AccountId, ct);
         return current is not null && await read.TaskDetailAsync(current, id, ct) is { } task
-            ? Results.Ok(task)
-            : Results.NotFound();
+            ? WriteOutcome.Ok(task)
+            : WriteOutcome.NotFound;
     }
 
     private const string ViewerMessage =
         "You are a viewer of this space, so you can read it but not change it. Ask an owner for editor access.";
 
-    private static IResult Conflict(string detail) => Results.Problem(detail, statusCode: StatusCodes.Status409Conflict);
+    private static WriteOutcome Conflict(string detail) => WriteOutcome.Problem(detail, 409);
 
     private static PreparedPush Refuse(string reason) => new([], reason);
 
@@ -503,40 +497,4 @@ internal sealed partial class WebTaskWrites(ChaosDbContext db, WebReadModel read
 
     internal static SyncGroupState Group(Hlc hlc, params (string Column, object? Value)[] fields) =>
         new(hlc, new SyncGroupValues(fields.ToDictionary(field => field.Column, field => field.Value)));
-}
-
-internal static class WebWriteEndpoints
-{
-    public static void MapWebWrites(this RouteGroupBuilder web)
-    {
-        web.MapPost("/tasks", (ClaimsPrincipal user, WebCaptureRequest request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.CaptureAsync(WebCaller.From(user), request, ct)).AddEndpointFilter<WebAntiforgery>();
-
-        web.MapPost("/tasks/{id:guid}/edit", (Guid id, ClaimsPrincipal user, WebEditTaskRequest request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.EditAsync(WebCaller.From(user), id, request, ct)).AddEndpointFilter<WebAntiforgery>();
-        web.MapPost("/today/move", (ClaimsPrincipal user, WebMoveDayTaskRequest request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.MoveAsync(WebCaller.From(user), request, ct)).AddEndpointFilter<WebAntiforgery>();
-        web.MapPost("/today/carry", (ClaimsPrincipal user, WebCarryDayRequest request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.CarryAsync(WebCaller.From(user), request, ct)).AddEndpointFilter<WebAntiforgery>();
-
-        web.MapPost("/tasks/{id:guid}/reply", (Guid id, ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.ReplyAsync(WebCaller.From(user), id, request, ct)).AddEndpointFilter<WebAntiforgery>();
-        web.MapPost("/tasks/{id:guid}/delegations/{delegation:guid}/respond", (Guid id, Guid delegation, ClaimsPrincipal user,
-            WebDelegationResponse request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.RespondAsync(WebCaller.From(user), id, delegation, request, ct)).AddEndpointFilter<WebAntiforgery>();
-        web.MapPost("/pad", (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.CaptureTextAsync(WebCaller.From(user), request, daily: false, ct)).AddEndpointFilter<WebAntiforgery>();
-        web.MapPost("/pages/daily/append", (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
-            writes.CaptureTextAsync(WebCaller.From(user), request, daily: true, ct)).AddEndpointFilter<WebAntiforgery>();
-
-        MapAction(web, "complete", WebTaskAction.Complete);
-        MapAction(web, "reopen", WebTaskAction.Reopen);
-        MapAction(web, "plan-today", WebTaskAction.PlanToday);
-        MapAction(web, "add-to-my-day", WebTaskAction.AddToMyDay);
-        MapAction(web, "remove-from-my-day", WebTaskAction.RemoveFromMyDay);
-    }
-
-    private static void MapAction(RouteGroupBuilder web, string route, WebTaskAction action) =>
-        web.MapPost($"/tasks/{{id:guid}}/{route}", (Guid id, ClaimsPrincipal user, WebTaskWrites writes, CancellationToken ct) =>
-            writes.ActAsync(WebCaller.From(user), id, action, ct)).AddEndpointFilter<WebAntiforgery>();
 }

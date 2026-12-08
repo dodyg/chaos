@@ -4,15 +4,15 @@ using Chaos.Domain.Recurrence;
 using Chaos.Domain.Tasks;
 using Chaos.Domain.Validation;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Server.Sync;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 using static Chaos.Server.Web.WebTaskWrites;
 
 namespace Chaos.Server.Web;
 
 /// <summary>Materializes the shared recurrence calculation as ordinary sync groups.</summary>
-internal sealed class WebRecurrence(ChaosDbContext db, WebReadModel read, ServerChangeWriter clocks)
+internal sealed class WebRecurrence(IWebWriteStore db, WebReadModel read, IHlcSource clocks)
 {
     private const string ScheduleFormat = "yyyy-MM-dd'T'HH:mm:ss";
     private static readonly JsonSerializerOptions SnapshotJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -52,7 +52,7 @@ internal sealed class WebRecurrence(ChaosDbContext db, WebReadModel read, Server
             if (rule is null || template?.Task is null || template.Subtasks is null || string.IsNullOrWhiteSpace(template.Task.Title))
                 return new([], "recurrence-unavailable");
             rule.Validate();
-            var occurrences = await SyncService.RecurrenceRowsAsync(db, stream, seriesId, ct);
+            var occurrences = await db.OccurrencesInSeriesAsync(stream, seriesId, ct);
             var next = RecurrenceCalculator.NextOccurrence(rule, prior, now, occurrences.Count(row => !new WebEntity(row).IsDeleted));
             if (next is null) return new(batch);
 
@@ -121,9 +121,7 @@ internal sealed class WebRecurrence(ChaosDbContext db, WebReadModel read, Server
 
         if (rotation is not null && rotationIndex is { } hostIndex && stream != scope.AccountId)
         {
-            var live = await db.SpaceMembers.AsNoTracking().Where(member => member.SpaceId == stream && member.RemovedAt == null
-                && member.MemberKind == SpaceMember.PersonKind && (member.Role == SpaceMember.OwnerRole || member.Role == SpaceMember.EditorRole))
-                .Select(member => member.MemberId).ToListAsync(ct);
+            var live = await db.LiveEditorIdsAsync(stream, ct);
             var ids = live.Select(id => id.ToString("D")).ToHashSet(StringComparer.Ordinal);
             if (rotation.HostFor(hostIndex, ids.Contains) is { } host)
             {
@@ -184,8 +182,7 @@ internal sealed class WebRecurrence(ChaosDbContext db, WebReadModel read, Server
     }
 
     private async Task<WebEntity?> FindAsync(Guid stream, string kind, string key, CancellationToken ct) =>
-        await db.SyncEntities.AsNoTracking().SingleOrDefaultAsync(row => row.AccountId == stream && row.Kind == kind
-            && row.EntityKey == key && row.PurgedAt == null && row.MovedTo == null, ct) is { } row ? new(row) : null;
+        await db.LiveEntityAsync(stream, kind, key, ct) is { } row ? new(row) : null;
 
     private static string Key(string input) => NameBasedId.Create(input).ToString("D");
     private static string? TimeText(TimeOnly? time) => time?.ToString("HH:mm:ss", CultureInfo.InvariantCulture);

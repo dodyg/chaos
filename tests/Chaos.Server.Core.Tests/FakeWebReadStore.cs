@@ -5,7 +5,7 @@ using Chaos.Sync;
 namespace Chaos.Server.Core.Tests;
 
 /// <summary>An in-memory <see cref="IWebReadStore"/>: the entity rows are a list, and queries filter it. Only what the tests reach is implemented.</summary>
-internal sealed class FakeWebReadStore : IWebReadStore
+internal sealed class FakeWebReadStore : IWebWriteStore
 {
     private static readonly Guid Device = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
@@ -69,14 +69,60 @@ internal sealed class FakeWebReadStore : IWebReadStore
     public Task<List<SyncEntityRow>> TasksBetweenAsync(IReadOnlyCollection<Guid> streams, string first, string last, string[]? orKeys, CancellationToken ct) =>
         throw new NotSupportedException();
 
-    public Task<List<SyncEntityRow>> DiaryRowsAsync(Guid stream, string taskKey, CancellationToken ct) => throw new NotSupportedException();
+    public Task<List<SyncEntityRow>> DiaryRowsAsync(Guid stream, string taskKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
     public Task<List<SyncEntityRow>> OccurrencesInSeriesAsync(Guid stream, string seriesId, CancellationToken ct) => throw new NotSupportedException();
     public Task<SyncEntityRow?> DayPlanAsync(Guid account, string profile, string day, CancellationToken ct) => Task.FromResult<SyncEntityRow?>(null);
     public Task<List<SyncEntityRow>> DayPlanItemsAsync(Guid account, string planKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
     public Task<SyncEntityRow?> ConfirmedWeekAsync(Guid account, string profile, string earliest, string day, CancellationToken ct) => Task.FromResult<SyncEntityRow?>(null);
     public Task<List<SyncEntityRow>> WeekAssignmentsAsync(Guid account, string weekKey, string? placementDay, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
-    public Task<List<SyncEntityRow>> DelegationRowsAsync(Guid stream, string taskKey, CancellationToken ct) => throw new NotSupportedException();
-    public Task<List<SyncEntityRow>> AttachmentsOwnedByAsync(Guid stream, string ownerKey, CancellationToken ct) => throw new NotSupportedException();
+    public Task<List<SyncEntityRow>> DelegationRowsAsync(Guid stream, string taskKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
+    public Task<List<SyncEntityRow>> AttachmentsOwnedByAsync(Guid stream, string ownerKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
+
+    // ---- IWebWriteStore
+    public HashSet<Guid> Logged { get; } = [];
+    public bool DeviceLive { get; set; } = true;
+
+    public Task<bool> LockWebDeviceAsync(Guid deviceId, Guid accountId, string platform, CancellationToken ct) => Task.FromResult(DeviceLive);
+
+    public Task<List<SyncEntityRow>> EntityRowsAsync(IReadOnlyCollection<Guid> streams, string kind, string key, int limit, CancellationToken ct) =>
+        Task.FromResult(Rows.Where(r => streams.Contains(r.AccountId) && r.Kind == kind && r.EntityKey == key).Take(limit).ToList());
+
+    public Task<SyncEntityRow?> LiveEntityAsync(Guid stream, string kind, string key, CancellationToken ct) =>
+        Task.FromResult(Rows.FirstOrDefault(r => r.AccountId == stream && r.Kind == kind && r.EntityKey == key && r.PurgedAt is null && r.MovedTo is null));
+
+    public Task<bool> ChangeLoggedAsync(IReadOnlyCollection<Guid> streams, Guid changeId, CancellationToken ct) => Task.FromResult(Logged.Contains(changeId));
+
+    public Task<bool> EntityExistsAsync(Guid stream, string kind, string key, CancellationToken ct) =>
+        Task.FromResult(Rows.Any(r => r.AccountId == stream && r.Kind == kind && r.EntityKey == key));
+
+    public Task<bool> PurgedDayRowExistsAsync(Guid account, string[] keys, CancellationToken ct) =>
+        Task.FromResult(Rows.Any(r => r.AccountId == account && r.PurgedAt is not null && r.Kind is "day_plan" or "day_plan_item" && keys.Contains(r.EntityKey)));
+
+    public Task<SpaceMember?> MemberAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
+        Task.FromResult(Members.FirstOrDefault(m => m.SpaceId == spaceId && m.MemberId == memberId));
+
+    public Task<List<Guid>> LiveEditorIdsAsync(Guid spaceId, CancellationToken ct) =>
+        Task.FromResult(Members.Where(m => m.SpaceId == spaceId && m.RemovedAt is null && m.MemberKind == SpaceMember.PersonKind
+            && m.Role is SpaceMember.OwnerRole or SpaceMember.EditorRole).Select(m => m.MemberId).ToList());
+
+    public Task<List<SyncEntityRow>> PadRowsAsync(Guid account, CancellationToken ct) =>
+        Task.FromResult(Rows.Where(r => r.AccountId == account && r.Kind == "pad").ToList());
+
+    public Task<SyncEntityRow?> DailyPageAsync(Guid account, string spaceKey, string date, CancellationToken ct) =>
+        Task.FromResult(Rows.FirstOrDefault(r => r.AccountId == account && r.Kind == "page" && r.PurgedAt is null && r.MovedTo is null
+            && Text(r, "create", "SpaceId") == spaceKey && Text(r, "create", "DailyDate") == date));
+
+    /// <summary>Applies an upsert the way the service would: merges its groups into the stored row and logs the change.</summary>
+    public void Apply(Guid stream, SyncChange change)
+    {
+        var row = Rows.FirstOrDefault(r => r.AccountId == stream && r.Kind == change.Kind && r.EntityKey == change.EntityKey);
+        var merge = Merge.Apply(row is null ? null : SyncJson.ReadGroups(row.Groups), change);
+        if (row is null)
+            Rows.Add(new SyncEntityRow { AccountId = stream, Kind = change.Kind, EntityKey = change.EntityKey, Groups = SyncJson.WriteGroups(merge.Merged) });
+        else
+            row.Groups = SyncJson.WriteGroups(merge.Merged);
+        Logged.Add(Guid.Parse(change.ChangeId));
+    }
 
     private static string? Text(SyncEntityRow row, string group, string column) =>
         SyncJson.ReadGroups(row.Groups).GetValueOrDefault(group)?.Values.Values.GetValueOrDefault(column) as string;

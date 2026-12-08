@@ -1,15 +1,15 @@
 using Chaos.Domain.Validation;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Server.Sync;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
 
 internal sealed partial class WebTaskWrites
 {
-    public Task<IResult> ReplyAsync(WebCaller caller, Guid taskId, WebTextCapture request, CancellationToken ct)
+    public Task<WriteOutcome> ReplyAsync(WebCaller caller, Guid taskId, WebTextCapture request, CancellationToken ct)
     {
         var body = request.Markdown?.Trim();
         if (request.RequestId == Guid.Empty || body is not { Length: > 0 and <= 4000 })
@@ -25,7 +25,7 @@ internal sealed partial class WebTaskWrites
         }, ct);
     }
 
-    public Task<IResult> RespondAsync(WebCaller caller, Guid taskId, Guid delegationId, WebDelegationResponse request, CancellationToken ct)
+    public Task<WriteOutcome> RespondAsync(WebCaller caller, Guid taskId, Guid delegationId, WebDelegationResponse request, CancellationToken ct)
     {
         var reason = request.Reason?.Trim();
         if (request.RequestId == Guid.Empty || (!request.Accept && reason is not { Length: > 0 and <= DelegationTransitions.MaxMessageLength }))
@@ -52,7 +52,7 @@ internal sealed partial class WebTaskWrites
             var now = time.GetUtcNow();
             var hlc = await changes.NextHlcAsync(stream, "task_delegation", key, token);
             var from = delegation.Id("create", "FromMemberId");
-            var sender = await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(member => member.SpaceId == stream && member.MemberId == from, token);
+            var sender = from is { } fromId ? await db.MemberAsync(stream, fromId, token) : null;
             var name = sender?.DisplayName ?? "the delegator";
             var entry = request.Accept ? $"Accepted the delegation from {name}." : $"Declined the delegation from {name}: {reason}";
             List<IncomingChange> batch =
@@ -98,7 +98,7 @@ internal sealed partial class WebTaskWrites
         }));
     }
 
-    public Task<IResult> CaptureTextAsync(WebCaller caller, WebTextCapture request, bool daily, CancellationToken ct)
+    public Task<WriteOutcome> CaptureTextAsync(WebCaller caller, WebTextCapture request, bool daily, CancellationToken ct)
     {
         if (request.RequestId == Guid.Empty || !TryMarkdown(request.Markdown, out var body))
             return InvalidText("Enter some text within the note length limit.");
@@ -119,7 +119,7 @@ internal sealed partial class WebTaskWrites
     {
         var key = operation.ToString("D");
         // Stable entity ID also protects a note replay after the sync journal has expired.
-        var rows = await db.SyncEntities.AsNoTracking().Where(row => row.AccountId == scope.AccountId && row.Kind == "pad").ToListAsync(ct);
+        var rows = await db.PadRowsAsync(scope.AccountId, ct);
         if (rows.Any(row => row.EntityKey == key)) return new([]);
 
         var last = rows.Where(row => row.PurgedAt is null && row.MovedTo is null).Select(row => new WebEntity(row))
@@ -141,12 +141,7 @@ internal sealed partial class WebTaskWrites
         var (today, _) = await read.LocalDayAsync(scope.Account, now, ct);
         var date = DateText(today)!;
         var spaceKey = space.ToString("D");
-        var row = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities" WHERE "StreamId" = {scope.AccountId} AND "Kind" = 'page'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND "Groups" -> 'create' -> 'values' ->> 'SpaceId' = {spaceKey}
-              AND "Groups" -> 'create' -> 'values' ->> 'DailyDate' = {date}
-            ORDER BY ("Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NOT NULL), "EntityKey" LIMIT 1
-            """).AsNoTracking().FirstOrDefaultAsync(ct);
+        var row = await db.DailyPageAsync(scope.AccountId, spaceKey, date, ct);
         var stored = row is null ? null : new WebEntity(row);
         var key = row?.EntityKey ?? NameBasedId.Create(NameBasedId.Names.DailyPage(spaceKey, today)).ToString("D");
         var existing = stored is { IsDeleted: false } ? (stored.Text("text", "RawMarkdown") ?? "").TrimEnd('\r', '\n') : "";
@@ -173,7 +168,7 @@ internal sealed partial class WebTaskWrites
 
     private IncomingChange Diary(Guid id, Guid task, Guid profile, string body, DateTimeOffset now)
     {
-        var hlc = new HybridClock(ServerChangeWriter.DeviceId, time).TickLocal();
+        var hlc = new HybridClock(ServerDevice.Id, time).TickLocal();
         var stamp = Instant(now);
         return WithId(id, "diary_entry", id.ToString("D"), new()
         {
@@ -189,16 +184,16 @@ internal sealed partial class WebTaskWrites
     private Task<bool> DiarySavedAsync(Guid stream, Guid operation, CancellationToken ct)
     {
         var key = operation.ToString("D");
-        return db.SyncEntities.AsNoTracking().AnyAsync(row => row.AccountId == stream && row.Kind == "diary_entry" && row.EntityKey == key, ct);
+        return db.EntityExistsAsync(stream, "diary_entry", key, ct);
     }
 
     private Task<bool> LoggedAsync(Guid stream, Guid operation, CancellationToken ct) =>
-        db.SyncChanges.AsNoTracking().AnyAsync(row => row.AccountId == stream && row.ChangeId == operation, ct);
+        db.ChangeLoggedAsync([stream], operation, ct);
 
     private static IncomingChange WithId(Guid id, string kind, string key, Dictionary<string, SyncGroupState> groups) =>
         new(id.ToString("D"), SyncChange.Upsert(id.ToString("D"), kind, key, groups), null);
 
-    private static Task<IResult> InvalidText(string message) => Task.FromResult<IResult>(Results.Problem(message, statusCode: 400));
+    private static Task<WriteOutcome> InvalidText(string message) => Task.FromResult(WriteOutcome.Problem(message, 400));
 
     private static bool TryMarkdown(string? text, out string normalized)
     {

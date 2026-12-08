@@ -1,13 +1,14 @@
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Sync;
 using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Sync;
 
 /// <summary>Writes server-owned sync changes with a stable server device clock and actor identity.</summary>
-public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, SyncKindCatalog kinds)
+public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, SyncKindCatalog kinds) : IHlcSource
 {
-    public static readonly Guid DeviceId = new("00000000-0000-0000-0000-000000000007");
+    public static readonly Guid DeviceId = ServerDevice.Id;
 
     /// <summary>
     /// PLAN3 10.1: the GitHub engine runs on a device of an owner. When a member stops being an owner, leaves, or deletes

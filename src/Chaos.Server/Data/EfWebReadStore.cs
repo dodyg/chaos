@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Chaos.Server.Data;
 
 /// <summary>EF Core / PostgreSQL adapter for <see cref="IWebReadStore"/>: the JSON group filters run in SQL.</summary>
-public sealed class EfWebReadStore(ChaosDbContext db) : IWebReadStore
+public sealed class EfWebReadStore(ChaosDbContext db) : IWebWriteStore
 {
     public async Task<long?> MembershipVersionAsync(Guid accountId, CancellationToken ct) =>
         await db.Accounts.AsNoTracking().Where(a => a.Id == accountId && a.DeletedAt == null)
@@ -188,4 +188,53 @@ public sealed class EfWebReadStore(ChaosDbContext db) : IWebReadStore
             SELECT * FROM "SyncEntities" WHERE "StreamId" = {stream} AND "Kind" = 'attachment'
               AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND "Groups" -> 'create' -> 'values' ->> 'OwnerId' = {ownerKey}
             """).AsNoTracking().ToListAsync(ct);
+
+    public async Task<bool> LockWebDeviceAsync(Guid deviceId, Guid accountId, string platform, CancellationToken ct) =>
+        await db.Devices.FromSqlInterpolated($"""
+            SELECT * FROM "Devices" WHERE "Id" = {deviceId} AND "AccountId" = {accountId}
+              AND "Platform" = {platform} AND "RevokedAt" IS NULL FOR UPDATE
+            """).AsNoTracking().FirstOrDefaultAsync(ct) is not null;
+
+    public Task<List<SyncEntityRow>> EntityRowsAsync(IReadOnlyCollection<Guid> streams, string kind, string key, int limit, CancellationToken ct)
+    {
+        var ids = streams.ToArray();
+        return db.SyncEntities.AsNoTracking().Where(e => ids.Contains(e.AccountId) && e.Kind == kind && e.EntityKey == key)
+            .Take(limit).ToListAsync(ct);
+    }
+
+    public Task<SyncEntityRow?> LiveEntityAsync(Guid stream, string kind, string key, CancellationToken ct) =>
+        db.SyncEntities.AsNoTracking().SingleOrDefaultAsync(row => row.AccountId == stream && row.Kind == kind
+            && row.EntityKey == key && row.PurgedAt == null && row.MovedTo == null, ct);
+
+    public Task<bool> ChangeLoggedAsync(IReadOnlyCollection<Guid> streams, Guid changeId, CancellationToken ct)
+    {
+        var ids = streams.ToArray();
+        return db.SyncChanges.AnyAsync(row => ids.Contains(row.AccountId) && row.ChangeId == changeId, ct);
+    }
+
+    public Task<bool> EntityExistsAsync(Guid stream, string kind, string key, CancellationToken ct) =>
+        db.SyncEntities.AsNoTracking().AnyAsync(row => row.AccountId == stream && row.Kind == kind && row.EntityKey == key, ct);
+
+    public Task<bool> PurgedDayRowExistsAsync(Guid account, string[] keys, CancellationToken ct) =>
+        db.SyncEntities.AnyAsync(row => row.AccountId == account && row.PurgedAt != null
+            && (row.Kind == "day_plan" || row.Kind == "day_plan_item") && keys.Contains(row.EntityKey), ct);
+
+    public Task<SpaceMember?> MemberAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
+        db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(member => member.SpaceId == spaceId && member.MemberId == memberId, ct);
+
+    public Task<List<Guid>> LiveEditorIdsAsync(Guid spaceId, CancellationToken ct) =>
+        db.SpaceMembers.AsNoTracking().Where(member => member.SpaceId == spaceId && member.RemovedAt == null
+            && member.MemberKind == SpaceMember.PersonKind && (member.Role == SpaceMember.OwnerRole || member.Role == SpaceMember.EditorRole))
+            .Select(member => member.MemberId).ToListAsync(ct);
+
+    public Task<List<SyncEntityRow>> PadRowsAsync(Guid account, CancellationToken ct) =>
+        db.SyncEntities.AsNoTracking().Where(row => row.AccountId == account && row.Kind == "pad").ToListAsync(ct);
+
+    public Task<SyncEntityRow?> DailyPageAsync(Guid account, string spaceKey, string date, CancellationToken ct) =>
+        db.SyncEntities.FromSqlInterpolated($"""
+            SELECT * FROM "SyncEntities" WHERE "StreamId" = {account} AND "Kind" = 'page'
+              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND "Groups" -> 'create' -> 'values' ->> 'SpaceId' = {spaceKey}
+              AND "Groups" -> 'create' -> 'values' ->> 'DailyDate' = {date}
+            ORDER BY ("Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NOT NULL), "EntityKey" LIMIT 1
+            """).AsNoTracking().FirstOrDefaultAsync(ct);
 }

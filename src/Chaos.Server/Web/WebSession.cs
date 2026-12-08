@@ -10,12 +10,21 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Chaos.Server.Web;
 
-internal readonly record struct WebCaller(Guid AccountId, Guid DeviceId)
+internal static class WebCallers
 {
     public static WebCaller From(ClaimsPrincipal principal) =>
         Api.CallerIdentity.TryGet(principal) is (Guid account, Guid device)
             ? new(account, device)
             : throw new InvalidOperationException("The token has no account or device.");
+
+    public static IResult ToResult(this WriteOutcome result) => result.Status switch
+    {
+        200 => Results.Ok(result.Task),
+        204 => Results.NoContent(),
+        401 => Results.Unauthorized(),
+        404 => Results.NotFound(),
+        _ => Results.Problem(result.Detail, statusCode: result.Status),
+    };
 }
 
 internal static class WebSessionSetup
@@ -55,8 +64,8 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
     public const string AppPath = "/app";
     public const string ApiPath = "/v1/web";
     public const string Scheme = "chaos-web";
-    public const string Platform = "web";
-    public const int ClientSchema = 17;
+    public const string Platform = WebClient.Platform;
+    public const int ClientSchema = WebClient.ClientSchema;
     public const string DeviceHeader = "Chaos-Web-Device";
     private const string OfflineMarker = "chaos.web-offline";
     internal static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
@@ -67,7 +76,7 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
     {
         var http = context.HttpContext;
         if (http.Request.Headers.TryGetValue(DeviceHeader, out var expected) &&
-            (!Guid.TryParse(expected.ToString(), out var id) || id != WebCaller.From(http.User).DeviceId))
+            (!Guid.TryParse(expected.ToString(), out var id) || id != WebCallers.From(http.User).DeviceId))
         {
             return ValueTask.FromResult<object?>(Results.Problem("Your web session changed. Refresh and try again.",
                 statusCode: StatusCodes.Status409Conflict));
@@ -98,7 +107,7 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
 
     public override async Task ValidatePrincipal(CookieValidatePrincipalContext context)
     {
-        var caller = WebCaller.From(context.Principal!);
+        var caller = WebCallers.From(context.Principal!);
         var ct = context.HttpContext.RequestAborted;
         var active = db.Devices.Where(d => d.Id == caller.DeviceId && d.AccountId == caller.AccountId &&
             d.Platform == Platform && d.RevokedAt == null && db.Accounts.Any(a => a.Id == d.AccountId && a.DeletedAt == null));
@@ -130,7 +139,7 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
     internal static async Task<IResult> GetSession(HttpContext http, IAntiforgery antiforgery)
     {
         var session = await http.AuthenticateAsync(Scheme);
-        var caller = WebCaller.From(http.User);
+        var caller = WebCallers.From(http.User);
         var tokens = antiforgery.GetAndStoreTokens(http);
         var expires = session.Properties!.ExpiresUtc;
         SetOfflineMarker(http, caller.DeviceId, expires);
@@ -139,7 +148,7 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
 
     internal static async Task<IResult> SignOut(HttpContext http, ChaosDbContext db, TimeProvider clock, CancellationToken ct)
     {
-        var caller = WebCaller.From(http.User);
+        var caller = WebCallers.From(http.User);
         var now = clock.GetUtcNow();
         var strategy = db.Database.CreateExecutionStrategy();
         await strategy.ExecuteAsync(async () =>
