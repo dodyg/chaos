@@ -1041,6 +1041,11 @@ Add progress notes under each heading.
   - Covered: `/v1/account` (canonical ids, devices, 401), bind (repeat keeps the first ids, repeated ids 400, another account's ids 409), delete (confirmation phrase, then `account-deleted`), device revoke (`device-revoked`, unknown 404), `/v2/streams`, push (protocol header, device mismatch 403, malformed body, accept and replay), pull (change visible, empty after head, missing or foreign stream), snapshot, presence.
   - Wire details the Worker must match: a personal tag is created with `OwnerProfileId` and **no** `SpaceId` (otherwise `forbidden`); a v2 push answers `accepted` as `[{changeId, stream}]`; pull answers `{changes, next, more, snapshotRequired}`; a stream the caller is not in is `403 not-member`.
   - Still to port: v1 sync, SSE events, spaces and invites, blobs, agents, MCP, well-known documents, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (fourth slice).** Added `SpaceTests` (10). **Against Chaos.Server: 66 total, 66 passed, 0 failed, 0 skipped.**
+  - Covered: create space (caller is owner, listed in `/v2/streams`), members of a foreign space (403 `not-member`), invite list, revoke and refused accept, accept (guest becomes a member and can pull), garbage and blank tokens, role change and removal (owner only; removed member loses the stream), leave (owner cannot, 409), delete and restore (owner only), the `/invite/{token}` page for visitors, and the v2 protocol header.
+  - Invite links need `SharingOptions.PublicBaseUrl`; Chaos.Server only falls back to the request host in Development. The Worker needs the equivalent setting.
+  - Blobs are not ported yet: Chaos.Server needs ClamAV for them, and `eng/conformance-server.ps1` does not start it.
+  - Still to port: v1 sync, SSE events, blobs, agents, MCP, well-known documents, then `eng/conformance-worker.ps1`.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
