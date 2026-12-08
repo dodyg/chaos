@@ -235,3 +235,20 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - **S7.5 migration tag: pass (local and dry run).** `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]` runs in `wrangler dev`, and `wrangler deploy --dry-run` lists both classes as bindings (bundle 1076 KiB, gzip 326 KiB). A real deploy is left to S10.
 - Verdict against the pass criteria: **PASS** (50/50 ordered seqs with the lock, D1 reachable from the DO, DO-to-DO notify reaches an SSE client).
 - Consequence for phase C (section 3.4): `StreamDO` must hold an in-DO async lock around read-seq plus batch (or chain requests on one task); the `CASE ... ELSE NULL` guard stays as a second line of defence, with a retry on a guard failure. A DO's `fetch` handler is not a critical section. Notify payloads to `AccountHubDO` travel in the URL path (or the request object passed through), not in a body.
+
+## S8 R2: parts, multipart, ranges — PASS locally (2026-12-08)
+
+- Versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1. Local R2 only (`wrangler dev` simulates the bucket `chaos-spike-blobs`); no remote bucket was created, so remote latency and limits are left to S10.
+- What was built: `spikes/cloudflare/S8Spike/` (`Worker.cs`, `stream.mjs` with the S4 helpers plus multipart helpers, `patch-shim.mjs`, `wrangler.jsonc`).
+- Commands: `wrangler dev --port 8798`, then `curl /s8/basic`, `/s8/range`, `/s8/multipart/<partMiB>/<count>/<lastBytes>`, `/s8/many`.
+- Observations:
+  - **S8.1 typed API: pass.** `GetBucket("BLOBS")` with `PutAsync(key, byte[])`, `HeadAsync`, `GetAsync(...)` then `BytesAsync()`, and `DeleteAsync` round-trip a 1 MiB array with an identical SHA-256. `HeadAsync` and `GetAsync` return null for a missing key. 20 puts of 1 MiB took 619 ms locally, 20 deletes 58 ms.
+  - **S8.3 ranges: pass, but only through the raw binding.** The typed `CfR2Bucket` has no range option. A JS helper calling `bucket.get(key, { range: { offset, length } })` returned the exact bytes for four ranges (start, a 1 MiB part in the middle, the tail 123 bytes, a single byte), and `head` gave the size.
+  - **S8.2 multipart: works only through JS helpers.** `JSObject` has no method calls, so `createMultipartUpload`, `resumeMultipartUpload(...).uploadPart`, `complete` and `abort` each need a function in a user JS module (the S4 module and shim patch). With them, 3 parts (5 MiB, 5 MiB, 1000 bytes) completed, size 10,486,760 and a SHA-256 match. Part tokens are small JSON (`{partNumber, etag}`) and travel as strings.
+  - **Minimum part size is enforced, even locally.** 1 MiB parts, 3 of them, failed at `complete` with `completeMultipartUpload: Your proposed upload is smaller than the minimum allowed object size. (10011)`. Only the last part may be small (a single 10-byte part worked). R2 requires equal-size parts of 5 MiB or more.
+- Layout comparison: `src/Chaos.Server/Blobs/BlobService.cs` stores each uploaded part as its own object (`blobs/{account}/{stream}/{sha}/{index}` via `PartKey`), then joins, encrypts and writes one final object at `blobs/{account:N}/{sha256}/{guid}` (`ObjectKey`). Encrypted chunks are 1 MiB (`BlobCrypto.ChunkSize`).
+- Verdict against the pass criteria: **PASS.** Per-part storage works with byte arrays; range reads work.
+- Consequence for phase C (CF11):
+  - Upload parts stay one R2 object each, the same layout as today, using the typed API.
+  - The final encrypted blob (up to 100 MB, more than the Worker's memory) cannot be buffered. Either keep one R2 object per encrypted 1 MiB chunk (`blobs/{account}/{sha}/{guid}/{chunk:D5}`, a manifest in D1, reads by chunk, nothing to join), or use multipart with 5 MiB groups of chunks through the JS helper. Recommend the per-chunk layout: simpler, no multipart helper, and it matches the S4.4 range streaming.
+  - Multipart and ranges need the same build patch as S4 (user JS module and `patch-shim.mjs`) until SharpFlare registers extra modules itself.

@@ -817,16 +817,21 @@ SSE client.
 
 ### S8. R2: parts, multipart, ranges
 
-- [ ] **S8.1 Basics.** Create the bucket with `wrangler r2 bucket create chaos-spike-blobs` and bind it as `BLOBS`.
+- [x] **S8.1 Basics.** Create the bucket with `wrangler r2 bucket create chaos-spike-blobs` and bind it as `BLOBS`.
   `PutAsync`/`GetAsync`/`HeadAsync`/`DeleteAsync` a 1 MiB `byte[]` (one encrypted part per `BlobCrypto`).
-- [ ] **S8.2 Multipart.** Through `env.GetRawBinding("BLOBS")`, try `createMultipartUpload`, `uploadPart`, and
+- [x] **S8.2 Multipart.** Through `env.GetRawBinding("BLOBS")`, try `createMultipartUpload`, `uploadPart`, and
   `complete` from C#. Record whether a raw `JSObject` method call and a `Promise` await are possible.
   - R2 multipart parts must be at least 5 MiB except the last; verify on the R2 docs. Chaos parts are 1 MiB, so
     the likely design stores **one R2 object per encrypted part** (`blobs/{sha256}/{part:D5}`). Compare with how
     `src/Chaos.Server/Blobs/S3BlobStore.cs` lays out objects today and record which layout phase C uses.
-- [ ] **S8.3 Range reads.** `get(key, { range: { offset, length } })` through the typed API or the raw binding.
+- [x] **S8.3 Range reads.** `get(key, { range: { offset, length } })` through the typed API or the raw binding.
 
 **Pass:** per-part storage works with byte arrays, and range or part reads work.
+
+**Progress note 2026-12-08 (S8).** Result PASS locally; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s8-r2-parts-multipart-ranges--pass-locally-2026-12-08).
+- Typed `PutAsync`/`GetAsync`/`HeadAsync`/`DeleteAsync` round-trip 1 MiB. Ranges and multipart need the raw binding through JS helpers. Multipart parts under 5 MiB (except the last) fail at `complete`, even locally.
+- Phase C layout: one R2 object per encrypted 1 MiB chunk with a D1 manifest, instead of joining into one object.
+- Not done: no remote bucket created; remote latency is left to S10. Smallest next action: S9, outbound HTTP and email.
 
 ### S9. Outbound HTTP and email (feeds dropped)
 
