@@ -391,4 +391,4 @@ Every spike result is above. This table is the section 7 go/no-go. Phase C start
 
 Other open owner decisions: D-CF1 (NetWasm license) blocks CF3. D-CF2 (email provider), D-CF3, D-CF5 and D-CF7 apply later.
 
-**Cleanup state:** the remote spike resources still exist and are listed here so nothing is lost: Workers `chaos-spike`, `chaos-spike-s7` and `chaos-spike-repro`, and D1 `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`). They are kept until the owner confirms deletion (deleting is irreversible), and they are useful for the stability repro. The local R2 bucket was never created remotely.
+**Cleanup state (updated 2026-12-08):** deleted on request after the repro, with `wrangler delete --name <name> --force` for the Workers `chaos-spike`, `chaos-spike-s7` and `chaos-spike-repro`, and `wrangler d1 delete chaos-spike-db -y`. Before deleting, `wrangler d1 list` showed only `chaos-spike-db` and no R2 buckets exist (R2 was never enabled for the account; S8 ran locally only). Afterwards `d1 list` shows no `chaos-spike*` database and the three workers.dev URLs answer 404. The local `.wrangler` state folders and the spike code stay in the repository.
