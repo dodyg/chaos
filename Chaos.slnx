@@ -14,5 +14,6 @@
   <Project Path="tests/Chaos.Infrastructure.Tests/Chaos.Infrastructure.Tests.csproj" />
   <Project Path="tests/Chaos.Sync.Tests/Chaos.Sync.Tests.csproj" />
   <Project Path="tests/Chaos.Server.Tests/Chaos.Server.Tests.csproj" />
+  <Project Path="tests/Chaos.Api.Conformance/Chaos.Api.Conformance.csproj" />
   <Project Path="tests/Chaos.Desktop.Tests/Chaos.Desktop.Tests.csproj" />
 </Solution>

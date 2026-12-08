@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Black-box API conformance (CLOUDFLARE.md, CF2): plain HTTP against a running backend, so the same tests prove Chaos.Server and the
+       Cloudflare Worker. No project reference to either. CHAOS_CONFORMANCE_BASE_URL and CHAOS_CONFORMANCE_MAILBOX pick the target;
+       without a base URL every test is skipped (and reported as skipped, not passed). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Chaos.Api.Conformance</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The PWA's contract of the Web* shapes, checked by ContractShape. -->
+    <None Include="..\..\src\Chaos.Web\contract\web-dto.json" Link="contract\web-dto.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

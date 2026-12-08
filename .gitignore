@@ -76,3 +76,4 @@ src/Chaos.Desktop/chaos-service.json
 .artifacts/
 src/Chaos.Desktop/.agents/
 src/Chaos.Desktop/skills-lock.json
+tests/Chaos.Api.Conformance/server.log*

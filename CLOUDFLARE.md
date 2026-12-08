@@ -1022,6 +1022,16 @@ Add progress notes under each heading.
   - Against the Worker it is expected to fail until the later packages land. Record the counts per package from
     here on.
 
+**Progress note 2026-12-08 (CF2).** Started, not finished. The suite exists, runs, and passes against Chaos.Server for the first endpoint groups.
+- Added `tests/Chaos.Api.Conformance` (TUnit, `net11.0`, in `Chaos.slnx`, no project reference to either backend), `eng/conformance-server.ps1`, and `.gitignore` entries. Every test class carries `[Conformance]`, which skips (and reports as skipped) when `CHAOS_CONFORMANCE_BASE_URL` is unset: 22 skipped, 0 passed in that case.
+- Helpers: `Target` (env config), `IMailbox` with `MailpitMailbox` and `WorkerOutboxMailbox` (the Worker side is for CF6), `WebClient` (cookie sign-in on `/signin`, antiforgery posts), `DesktopClient` (PKCE code flow, refresh, bearer calls), `ContractShape` (the PWA `contractSupport.js` rules over `web-dto.json`).
+- Tests so far (22): health, sign-in pages (no scripts, antiforgery, unknown provider), desktop OAuth (PKCE required, wrong verifier, refresh rotation and reuse revocation, revocation endpoint, device registration, revoked device, account isolation), web session (401, antiforgery on sign-out, events 401/409/stream start, reads 401, contract shapes for appearance, assigned and calendar).
+- **Result against Chaos.Server: 22 total, 22 passed, 0 failed, 0 skipped** (baseline; Chaos.Server in Development with PostgreSQL 18.7 and Mailpit through `wslc`).
+- Finding for the runner and CF6: the sign-in form is limited to 20 posts per IP per hour, so the suite sets `SignIn__MaxAttemptsPerIpPerHour=100000` and `SignIn__MaxCodesPerEmailPerHour=1000`. The Worker's dev configuration needs the same two settings.
+- Not done: `/v1/web` reads beyond the three shapes, web writes, account bind and delete, sync v1 and v2, spaces, invites, blobs, agents, MCP and well-known documents (section 9), the Worker runner `eng/conformance-worker.ps1`, and the Worker counts. Smallest next action: port `WebReadTests` and `WebWriteTests` as black-box tests.
+- `eng/conformance-server.ps1` leaves the server process attached to the caller's output pipe when run with `-KeepRunning` from a tool that waits for the pipe to close; start it with output redirected to a file.
+- R2 was enabled on the Cloudflare account on 2026-12-08, after S8 ran locally only. The S8 remote checks (multipart, ranges, latency against a real bucket) can now be run.
+
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
 - **Dependencies:** phase S go decision, D-CF1 answered, and S1's compile method known.
