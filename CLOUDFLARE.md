@@ -1052,6 +1052,10 @@ Add progress notes under each heading.
   - MCP edge (no token): 401 with `resource_metadata` pointing at `/.well-known/oauth-protected-resource/mcp`, any `Origin` header 403 `cross-origin-refused`, OPTIONS 405, protected-resource and authorization-server metadata, and client registration (`chaos-mcp`, loopback redirects only).
   - Not covered: MCP tool calls with an agent token (needs the agent OAuth flow), enabling agents in a space, SSE events, v1 sync, static `/app/**`.
   - Still to port: those, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (Worker runner).** Added `eng/conformance-worker.ps1`: resets `.wrangler/state` (local only), applies the D1 migrations with `--local` (database name read from the first `d1_databases` entry of `wrangler.jsonc`), starts `wrangler dev --local --var CHAOS_DEV_OUTBOX:1` on 8787, waits for any HTTP answer, sets `CHAOS_CONFORMANCE_MAILBOX=worker-outbox:<url>`, runs the suite and stops the whole process tree. Switches: `-KeepRunning`, `-NoReset`, `-Filter`, `-Project`, `-Port`.
+  - **Verified** on the spike Worker (`-Project spikes/cloudflare/ChaosSpike -Port 8791`): reset, migration applied, Worker started and answered 200, process tree stopped. **Not run against the real Worker: it does not exist yet.** With no `src/Chaos.Cloudflare/wrangler.jsonc` the script starts nothing and exits 3 with a message (skipped is not passed).
+  - **Worker counts: none yet.** Record them per package once CF3 onward produces a Worker.
+  - The Worker must expose `GET /__dev/outbox?to=` (JSON array of `{subject, body}`) only when `CHAOS_DEV_OUTBOX=1` (CF6).
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
