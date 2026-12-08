@@ -874,18 +874,24 @@ Paid limits, and SSE survives 5 minutes.
 
 ### S11. Client compatibility checks (no Cloudflare needed; can run in parallel with S1–S9)
 
-- [ ] **S11.1 Opaque tokens.** Read `src/Chaos.Infrastructure/Service/ChaosServiceClient.cs` and every caller of
+- [x] **S11.1 Opaque tokens.** Read `src/Chaos.Infrastructure/Service/ChaosServiceClient.cs` and every caller of
   its token methods.
   - Confirm the desktop never decodes access or refresh tokens. Check `exp` claims, JWT parsing, and token length
     assumptions.
   - Confirm it relies only on `expires_in` and the token response fields.
   - List every OAuth parameter and response field it sends or reads. CF6 must match that list exactly.
-- [ ] **S11.2 PWA.** Read `src/Chaos.Web/src/mobileData.js`, `usePwa.js`, and `worker.js`. List every endpoint,
+- [x] **S11.2 PWA.** Read `src/Chaos.Web/src/mobileData.js`, `usePwa.js`, and `worker.js`. List every endpoint,
   header, cookie and status-code behaviour the PWA depends on: 401 → sign in, 409 → session changed,
   502/503/504 → offline.
-- [ ] **S11.3 MCP clients.** Read `src/Chaos.Server/Auth/McpAuth.cs` and `src/Chaos.Server/Sync/McpEndpoint.cs`.
+- [x] **S11.3 MCP clients.** Read `src/Chaos.Server/Auth/McpAuth.cs` and `src/Chaos.Server/Sync/McpEndpoint.cs`.
   List the MCP transport (streamable HTTP), the protocol revision, the methods used (`initialize`, `tools/list`,
   `tools/call`, and any others), and the well-known documents. CF13 must reproduce these without the SDK.
+
+**Progress note 2026-12-08 (S11).** Result DONE (read-only); details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s11-client-compatibility-checks--done-2026-12-08-read-only).
+- Desktop never decodes tokens (no JWT or `exp` use). It needs `expires_in`, rotating refresh tokens, `invalid_grant` / `invalid_token`, the markers `device-revoked` / `account-deleted`, and the 403 `fresh-sign-in-required`.
+- The PWA uses a cookie session on `/v1/web` plus antiforgery, not bearer tokens. 502/503/504 mean offline, 401 sign-in, 409 re-read.
+- MCP is stateless Streamable HTTP on `/mcp` with 15 tools, OAuth public client `chaos-mcp`, well-known documents and `/connect/register`. The protocol revision string was not read; capture it in CF13.
+- Not done: nothing in S11 beyond that open item. Smallest next action: S10 (needs a remote deploy), then S12.
 
 ### S12. Review and cleanup
 
