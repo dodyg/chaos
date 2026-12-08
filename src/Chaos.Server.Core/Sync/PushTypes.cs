@@ -4,3 +4,5 @@ public sealed record IncomingChange(string ChangeId, Chaos.Sync.SyncChange? Chan
 
 internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null, bool Atomic = false,
     IReadOnlySet<string>? DelegationReturnChanges = null);
+
+public sealed record PullPage(string Json);

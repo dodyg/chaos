@@ -148,3 +148,47 @@ public sealed class EfSyncPushSession(ChaosDbContext db, IDbContextTransaction t
 
     public Task CommitAsync(CancellationToken ct) => transaction.CommitAsync(ct);
 }
+
+/// <summary>EF Core / PostgreSQL adapter for <see cref="ISyncReadStore"/>.</summary>
+public sealed class EfSyncReadStore(ChaosDbContext db) : ISyncReadStore
+{
+    private readonly EfWebReadStore _membership = new(db);
+
+    public Task<long?> MembershipVersionAsync(Guid accountId, CancellationToken ct) => _membership.MembershipVersionAsync(accountId, ct);
+
+    public Task<IReadOnlyDictionary<Guid, short>> MemberRolesAsync(Guid accountId, CancellationToken ct) => _membership.MemberRolesAsync(accountId, ct);
+
+    public Task<long> PrunedThroughAsync(Guid stream, CancellationToken ct) =>
+        db.SyncStreams.AsNoTracking().Where(s => s.Id == stream).Select(s => s.ChangesPrunedThroughSeq).FirstAsync(ct);
+
+    public Task<List<SyncChangeRow>> ChangesAfterAsync(Guid stream, long after, int take, CancellationToken ct) =>
+        db.SyncChanges.AsNoTracking().Where(c => c.AccountId == stream && c.Seq > after).OrderBy(c => c.Seq).Take(take).ToListAsync(ct);
+
+    public Task<long> NextSeqAsync(Guid stream, CancellationToken ct) =>
+        db.SyncStreams.AsNoTracking().Where(s => s.Id == stream).Select(s => s.NextSeq).FirstAsync(ct);
+
+    public Task<List<SyncEntityRow>> SnapshotRowsAsync(Guid stream, string kind, string? afterKey, int take, CancellationToken ct)
+    {
+        var query = db.SyncEntities.AsNoTracking().Where(e => e.AccountId == stream && e.Kind == kind && e.PurgedAt == null && e.MovedTo == null);
+        if (!string.IsNullOrEmpty(afterKey))
+        {
+            query = query.Where(e => e.EntityKey.CompareTo(afterKey) > 0);
+        }
+
+        return query.OrderBy(e => e.EntityKey).Take(take).ToListAsync(ct);
+    }
+
+    public Task<List<SyncStream>> LiveStreamsAsync(Guid[] ids, CancellationToken ct) =>
+        db.SyncStreams.AsNoTracking().Where(s => ids.Contains(s.Id) && s.DeletedAt == null).ToListAsync(ct);
+
+    public async Task<long> PruneChangesAsync(DateTimeOffset cutoff, CancellationToken ct) =>
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH gone AS (
+                DELETE FROM "SyncChanges" WHERE "CreatedAt" < {cutoff} RETURNING "StreamId", "Seq"
+            ), top AS (
+                SELECT "StreamId", max("Seq") AS "Seq" FROM gone GROUP BY "StreamId"
+            )
+            UPDATE "SyncStreams" SET "ChangesPrunedThroughSeq" = GREATEST("ChangesPrunedThroughSeq", top."Seq")
+            FROM top WHERE "SyncStreams"."Id" = top."StreamId"
+            """, ct);
+}

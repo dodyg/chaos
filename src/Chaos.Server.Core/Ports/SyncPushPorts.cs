@@ -82,3 +82,22 @@ public interface ISyncPushSession : ISyncStreamStore, IMembershipStore, IAttachm
 
     Task CommitAsync(CancellationToken ct);
 }
+
+/// <summary>The change-log reads behind pull and snapshot, and pruning.</summary>
+public interface ISyncReadStore : IMembershipStore
+{
+    Task<long> PrunedThroughAsync(Guid stream, CancellationToken ct);
+
+    /// <summary>Changes after <paramref name="after"/> in sequence order, at most <paramref name="take"/>.</summary>
+    Task<List<SyncChangeRow>> ChangesAfterAsync(Guid stream, long after, int take, CancellationToken ct);
+
+    Task<long> NextSeqAsync(Guid stream, CancellationToken ct);
+
+    /// <summary>Live rows of a kind in key order, those whose key sorts after <paramref name="afterKey"/> when it is given.</summary>
+    Task<List<SyncEntityRow>> SnapshotRowsAsync(Guid stream, string kind, string? afterKey, int take, CancellationToken ct);
+
+    Task<List<SyncStream>> LiveStreamsAsync(Guid[] ids, CancellationToken ct);
+
+    /// <summary>Deletes changes older than the cutoff and records, per stream, the highest seq removed; returns the rows deleted.</summary>
+    Task<long> PruneChangesAsync(DateTimeOffset cutoff, CancellationToken ct);
+}

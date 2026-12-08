@@ -9,7 +9,6 @@ using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Sync;
 
-public sealed record PullPage(string Json);
 public sealed class AccountUnavailableException() : InvalidOperationException("The account is gone.");
 
 /// <summary>Stream-aware merge service. Protocol v1 remains account-only; v2 enforces sharing roles.</summary>
@@ -108,195 +107,23 @@ public sealed class SyncService(
 
     private const int LatestClientSchema = 99;
 
+    private SyncReadService Reads => _reads ??= new SyncReadService(new EfSyncReadStore(db), clock, options.Value, kinds, memberships);
+    private SyncReadService? _reads;
+
     public Task<PullPage> PullAsync(Guid accountId, Guid streamId, int clientSchema, long after, int limit, CancellationToken ct) =>
-        PullAsync(accountId, streamId, clientSchema, SyncProtocol.Version2, after, limit, ct);
+        Reads.PullAsync(accountId, streamId, clientSchema, after, limit, ct);
 
-    private async Task<PullPage> PullAsync(Guid accountId, Guid streamId, int clientSchema, int protocolVersion, long after, int limit,
-        CancellationToken ct)
-    {
-        await EnsureReadableAsync(accountId, streamId, ct);
-        limit = Math.Clamp(limit, 1, SyncProtocol.MaxPullChanges);
-        var pruned = await db.SyncStreams.AsNoTracking().Where(s => s.Id == streamId)
-            .Select(s => s.ChangesPrunedThroughSeq).FirstAsync(ct);
-        using var bytes = new MemoryStream();
-        await using (var writer = new Utf8JsonWriter(bytes))
-        {
-            writer.WriteStartObject();
-            writer.WritePropertyName("changes");
-            writer.WriteStartArray();
-            long next = after;
-            var snapshotRequired = after < pruned;
-            var more = false;
-            if (!snapshotRequired)
-            {
-                var rows = await db.SyncChanges.AsNoTracking().Where(c => c.AccountId == streamId && c.Seq > after)
-                    .OrderBy(c => c.Seq).Take(limit + 1).ToListAsync(ct);
-                more = rows.Count > limit;
-                foreach (var row in rows.Take(limit))
-                {
-                    next = row.Seq;
-                    WriteRow(writer, row, clientSchema, protocolVersion);
-                }
-            }
-            writer.WriteEndArray();
-            writer.WriteNumber("next", next);
-            writer.WriteBoolean("more", more);
-            writer.WriteBoolean("snapshotRequired", snapshotRequired);
-            writer.WriteEndObject();
-        }
-        return new PullPage(Encoding.UTF8.GetString(bytes.ToArray()));
-    }
-
-    /// <summary>The protocol 1 pull: the account stream only, with <c>moved</c> rows shown as purges (see <see cref="WriteRow"/>).</summary>
+    /// <summary>The protocol 1 pull: the account stream only, with <c>moved</c> rows shown as purges.</summary>
     public Task<PullPage> PullAsync(Guid accountId, int clientSchema, long after, int limit, CancellationToken ct) =>
-        PullAsync(accountId, accountId, clientSchema, SyncProtocol.Version1, after, limit, ct);
+        Reads.PullAsync(accountId, clientSchema, after, limit, ct);
 
-    public async Task<PullPage?> SnapshotAsync(Guid accountId, Guid streamId, int clientSchema, string kind, string? after,
-        int limit, CancellationToken ct)
-    {
-        await EnsureReadableAsync(accountId, streamId, ct);
-        if (kinds.Find(kind) is null)
-        {
-            return null;
-        }
-
-        limit = Math.Clamp(limit, 1, SyncProtocol.MaxPullChanges);
-        var nextSeq = await db.SyncStreams.AsNoTracking().Where(s => s.Id == streamId).Select(s => s.NextSeq).FirstAsync(ct);
-        var query = db.SyncEntities.AsNoTracking()
-            .Where(e => e.AccountId == streamId && e.Kind == kind && e.PurgedAt == null && e.MovedTo == null);
-        if (!string.IsNullOrEmpty(after))
-        {
-            query = query.Where(e => e.EntityKey.CompareTo(after) > 0);
-        }
-        var rows = await query.OrderBy(e => e.EntityKey).Take(limit + 1).ToListAsync(ct);
-        var more = rows.Count > limit;
-        using var bytes = new MemoryStream();
-        await using (var writer = new Utf8JsonWriter(bytes))
-        {
-            writer.WriteStartObject();
-            writer.WritePropertyName("changes");
-            writer.WriteStartArray();
-            string? last = null;
-            foreach (var row in rows.Take(limit))
-            {
-                last = row.EntityKey;
-                var groups = KnownGroups(kind, SyncJson.ReadGroups(row.Groups), clientSchema);
-                if (groups.Count > 0)
-                {
-                    SyncJson.WriteChange(writer, $"snapshot:{kind}:{row.EntityKey}:{row.LastSeq}",
-                        kind, row.EntityKey, SyncOp.Upsert, groups, row.LastSeq);
-                }
-            }
-            writer.WriteEndArray();
-            writer.WriteStringOrNull("next", last);
-            writer.WriteBoolean("more", more);
-            writer.WriteNumber("cursor", nextSeq - 1);
-            writer.WriteEndObject();
-        }
-        return new PullPage(Encoding.UTF8.GetString(bytes.ToArray()));
-    }
+    public Task<PullPage?> SnapshotAsync(Guid accountId, Guid streamId, int clientSchema, string kind, string? after, int limit, CancellationToken ct) =>
+        Reads.SnapshotAsync(accountId, streamId, clientSchema, kind, after, limit, ct);
 
     public Task<PullPage?> SnapshotAsync(Guid accountId, int clientSchema, string kind, string? after, int limit, CancellationToken ct) =>
-        SnapshotAsync(accountId, accountId, clientSchema, kind, after, limit, ct);
+        Reads.SnapshotAsync(accountId, clientSchema, kind, after, limit, ct);
 
-    private async Task EnsureReadableAsync(Guid accountId, Guid streamId, CancellationToken ct)
-    {
-        if (streamId == accountId)
-        {
-            return;
-        }
-        var membership = await memberships.GetAsync(db, accountId, ct);
-        if (!membership.Roles.ContainsKey(streamId))
-        {
-            throw new UnauthorizedAccessException("The account cannot read this stream.");
-        }
-    }
+    public Task<IReadOnlyList<SyncStreamDto>> StreamsAsync(Guid accountId, CancellationToken ct) => Reads.StreamsAsync(accountId, ct);
 
-    /// <remarks>
-    /// A protocol 1 client predates sharing and cannot parse <c>moved</c>. It gets a purge with the same change ID instead,
-    /// so the moved work leaves that desktop and it stays personal-only; editing the work later is refused with
-    /// <c>schema-too-old</c>, which it shows as "Update Chaos" (PLAN3 Q4, option C in docs/decisions.md).
-    /// </remarks>
-    private void WriteRow(Utf8JsonWriter writer, SyncChangeRow row, int clientSchema, int protocolVersion = SyncProtocol.Version2)
-    {
-        if (row.Op == "moved" && protocolVersion == SyncProtocol.Version1)
-        {
-            SyncJson.WriteChange(writer, row.ChangeId.ToString("D"), row.Kind, row.EntityKey, SyncOp.Purge,
-                new Dictionary<string, SyncGroupState>(), row.Seq);
-            return;
-        }
-
-        if (row.Op == "moved")
-        {
-            writer.WriteStartObject();
-            writer.WriteString("changeId", row.ChangeId.ToString("D"));
-            writer.WriteString("kind", row.Kind);
-            writer.WriteString("key", row.EntityKey);
-            writer.WriteString("op", "moved");
-            writer.WriteNumber("seq", row.Seq);
-            using var moved = JsonDocument.Parse(row.Groups);
-            writer.WriteString("to", moved.RootElement.GetProperty("to").GetGuid());
-            writer.WriteEndObject();
-            return;
-        }
-
-        var op = row.Op == "purge" ? SyncOp.Purge : SyncOp.Upsert;
-        var groups = op == SyncOp.Purge ? new Dictionary<string, SyncGroupState>()
-            : KnownGroups(row.Kind, SyncJson.ReadGroups(row.Groups), clientSchema);
-        if (op == SyncOp.Upsert && groups.Count == 0)
-        {
-            return;
-        }
-        SyncJson.WriteChange(writer, row.ChangeId.ToString("D"), row.Kind, row.EntityKey, op, groups, row.Seq,
-            protocolVersion == SyncProtocol.Version2 ? row.ActorId : null);
-    }
-
-    private Dictionary<string, SyncGroupState> KnownGroups(string kind, Dictionary<string, SyncGroupState> groups, int clientSchema)
-    {
-        var info = kinds.Find(kind);
-        return info is null ? [] : groups
-            .Where(pair => info.Group(pair.Key) is { } group && group.Since <= clientSchema)
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-    }
-
-    public async Task<IReadOnlyList<SyncStreamDto>> StreamsAsync(Guid accountId, CancellationToken ct)
-    {
-        var membership = await memberships.GetAsync(db, accountId, ct);
-        var ids = membership.Roles.Keys.Append(accountId).ToArray();
-        var rows = await db.SyncStreams.AsNoTracking().Where(s => ids.Contains(s.Id) && s.DeletedAt == null)
-            .Select(s => new { s.Id, s.Kind, s.SpaceId, s.NextSeq, s.ChangesPrunedThroughSeq })
-            .ToListAsync(ct);
-        return rows.Select(row => new SyncStreamDto(row.Id, row.Kind, row.SpaceId,
-            row.Id == accountId ? null : membership.Roles[row.Id], row.NextSeq - 1, row.ChangesPrunedThroughSeq)).ToList();
-    }
-
-    public async Task<long> PruneAsync(CancellationToken ct)
-    {
-        var cutoff = clock.GetUtcNow() - options.Value.ChangeLogHorizon;
-        return await db.Database.ExecuteSqlInterpolatedAsync($"""
-            WITH gone AS (
-                DELETE FROM "SyncChanges" WHERE "CreatedAt" < {cutoff} RETURNING "StreamId", "Seq"
-            ), top AS (
-                SELECT "StreamId", max("Seq") AS "Seq" FROM gone GROUP BY "StreamId"
-            )
-            UPDATE "SyncStreams" SET "ChangesPrunedThroughSeq" = GREATEST("ChangesPrunedThroughSeq", top."Seq")
-            FROM top WHERE "SyncStreams"."Id" = top."StreamId"
-            """, ct);
-    }
-}
-
-
-file static class Utf8JsonWriterExtensions
-{
-    public static void WriteStringOrNull(this Utf8JsonWriter writer, string name, string? value)
-    {
-        if (value is null)
-        {
-            writer.WriteNull(name);
-        }
-        else
-        {
-            writer.WriteString(name, value);
-        }
-    }
+    public Task<long> PruneAsync(CancellationToken ct) => Reads.PruneAsync(ct);
 }
