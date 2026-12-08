@@ -697,9 +697,9 @@ public sealed class BlobTests(PostgresServer postgres)
         var db = scope.ServiceProvider.GetRequiredService<ChaosDbContext>();
         var store = new FailAfterObjectPutStore(scope.ServiceProvider.GetRequiredService<IBlobStore>());
         var options = scope.ServiceProvider.GetRequiredService<IOptions<BlobOptions>>();
-        var service = new BlobService(db, store, scope.ServiceProvider.GetRequiredService<IMalwareScanner>(),
-            scope.ServiceProvider.GetRequiredService<IKeyWrapper>(), options,
-            scope.ServiceProvider.GetRequiredService<IOptions<LimitsOptions>>(), rig.Server.Clock, NullLogger<BlobService>.Instance);
+        var service = new BlobService(new EfBlobMetaStore(db), store, scope.ServiceProvider.GetRequiredService<IMalwareScanner>(),
+            scope.ServiceProvider.GetRequiredService<IKeyWrapper>(), options.Value,
+            scope.ServiceProvider.GetRequiredService<IOptions<LimitsOptions>>().Value, rig.Server.Clock, new LoggerChaosLog(NullLogger<LoggerChaosLog>.Instance));
 
         await Assert.ThrowsAsync<IOException>(() => service.CompleteAsync(caller.Account, caller.Device, caller.Account, sha, null, CancellationToken.None));
         await Assert.That(await db.BlobDeletions.CountAsync()).IsEqualTo(1);
@@ -725,9 +725,9 @@ public sealed class BlobTests(PostgresServer postgres)
         var obj = await db.BlobObjects.AsNoTracking().SingleAsync();
         await db.Blobs.ExecuteDeleteAsync();
         var store = new FailOnceDeleteStore(scope.ServiceProvider.GetRequiredService<IBlobStore>());
-        var service = new BlobService(db, store, scope.ServiceProvider.GetRequiredService<IMalwareScanner>(),
-            scope.ServiceProvider.GetRequiredService<IKeyWrapper>(), scope.ServiceProvider.GetRequiredService<IOptions<BlobOptions>>(),
-            scope.ServiceProvider.GetRequiredService<IOptions<LimitsOptions>>(), rig.Server.Clock, NullLogger<BlobService>.Instance);
+        var service = new BlobService(new EfBlobMetaStore(db), store, scope.ServiceProvider.GetRequiredService<IMalwareScanner>(),
+            scope.ServiceProvider.GetRequiredService<IKeyWrapper>(), scope.ServiceProvider.GetRequiredService<IOptions<BlobOptions>>().Value,
+            scope.ServiceProvider.GetRequiredService<IOptions<LimitsOptions>>().Value, rig.Server.Clock, new LoggerChaosLog(NullLogger<LoggerChaosLog>.Instance));
 
         await Assert.ThrowsAsync<IOException>(() => service.PurgeUnreferencedObjectsAsync([obj.Id], CancellationToken.None));
         await Assert.That(await db.BlobDeletions.CountAsync()).IsEqualTo(1);

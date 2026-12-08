@@ -1,10 +1,9 @@
 using System.Security.Cryptography;
 using Chaos.Server.Auth;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Server.Sync;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Blobs;
 
@@ -35,9 +34,9 @@ public sealed record BlobOutcome<T>(T? Value, BlobFailure Failure)
 /// Resumable, verified, scanned and encrypted blob storage for one account at a time (PLAN2 §9.2). The account always comes from the
 /// token. Parts are kept until the upload completes or expires, so a dropped connection resumes from the parts the service holds.
 /// </summary>
-public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareScanner scanner, IKeyWrapper keys, IOptions<BlobOptions> blobOptions, IOptions<LimitsOptions> limits, TimeProvider clock, ILogger<BlobService> log)
+public sealed class BlobService(IBlobMetaStore meta, IBlobStore store, IMalwareScanner scanner, IKeyWrapper keys, BlobOptions options, LimitsOptions limits, TimeProvider clock, IChaosLog log)
 {
-    private BlobOptions Options => blobOptions.Value;
+    private BlobOptions Options => options;
 
     public static string ObjectKey(Guid accountId, string sha256) => $"blobs/{accountId:N}/{sha256}/{Guid.NewGuid():N}";
 
@@ -57,19 +56,20 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
         FindInStreamAsync(accountId, sha256, ct);
 
     private Task<BlobRow?> FindInStreamAsync(Guid streamId, string sha256, CancellationToken ct) =>
-        db.Blobs.AsNoTracking().FirstOrDefaultAsync(b => b.StreamId == streamId && b.Sha256 == sha256, ct);
+        meta.ReadBlobAsync(streamId, sha256, ct);
 
     /// <summary>Whether this account can upload bytes for the selected stream.</summary>
-    public async Task<bool> CanUploadToStreamAsync(Guid accountId, Guid streamId, string sha256, string? attachmentId, CancellationToken ct)
+    public Task<bool> CanUploadToStreamAsync(Guid accountId, Guid streamId, string sha256, string? attachmentId, CancellationToken ct) =>
+        CanUploadAsync(meta, accountId, streamId, sha256, attachmentId, ct);
+
+    private static async Task<bool> CanUploadAsync(IBlobMeta db, Guid accountId, Guid streamId, string sha256, string? attachmentId, CancellationToken ct)
     {
         if (streamId == accountId)
         {
             return true;
         }
 
-        var member = await db.SpaceMembers.AsNoTracking().FirstOrDefaultAsync(m => m.SpaceId == streamId && m.AccountId == accountId
-            && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null
-            && db.SyncStreams.Any(s => s.Id == streamId && s.Kind == SyncStream.SpaceKind && s.DeletedAt == null), ct);
+        var member = await db.LiveSpaceMemberAsync(accountId, streamId, ct);
         if (member is null)
         {
             return false;
@@ -83,11 +83,10 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             return false;
         }
 
-        var binding = await db.AttachmentBlobBindings.AsNoTracking().FirstOrDefaultAsync(b => b.StreamId == streamId
-            && b.AttachmentId == attachmentId && b.CustodianAccountId == accountId && b.Sha256 == sha256, ct);
-        var attachment = binding is null ? null : await db.SyncEntities.FindAsync([streamId, "attachment", attachmentId], ct);
+        var binding = await db.FindCustodianBindingAsync(streamId, attachmentId, accountId, sha256, ct);
+        var attachment = binding is null ? null : await db.FindEntityAsync(streamId, "attachment", attachmentId, ct);
         return attachment is { PurgedAt: null, MovedTo: null }
-            && await DiaryAttachmentAuthorization.IsAuthorAsync(new EfSyncStreamStore(db), streamId, member.MemberId, SyncJson.ReadGroups(attachment.Groups), ct);
+            && await DiaryAttachmentAuthorization.IsAuthorAsync(db, streamId, member.MemberId, SyncJson.ReadGroups(attachment.Groups), ct);
     }
 
     /// <summary>Finds a blob only in the requested readable stream, using the server-recorded attachment custody.</summary>
@@ -98,16 +97,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             return await FindAsync(accountId, sha256, ct);
         }
 
-        return await db.Blobs.FromSqlInterpolated($"""
-            SELECT b.* FROM "Blobs" b WHERE b."StreamId" = {streamId} AND b."Sha256" = {sha256}
-              AND EXISTS (SELECT 1 FROM "SpaceMembers" member JOIN "SyncStreams" stream ON stream."Id" = member."SpaceId"
-                WHERE member."SpaceId" = b."StreamId" AND member."AccountId" = {accountId}
-                  AND member."MemberKind" = 1 AND member."RemovedAt" IS NULL AND stream."Kind" = 2 AND stream."DeletedAt" IS NULL)
-              AND EXISTS (SELECT 1 FROM "SyncEntities" e WHERE e."StreamId" = b."StreamId" AND e."Kind" = 'attachment'
-                AND e."PurgedAt" IS NULL AND e."MovedTo" IS NULL
-                AND e."Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NULL
-                AND e."Groups" -> 'file' -> 'values' ->> 'Sha256' = b."Sha256")
-            """).AsNoTracking().FirstOrDefaultAsync(ct);
+        return await meta.FindReadableBlobAsync(accountId, streamId, sha256, ct);
     }
 
     /// <summary>Starts an upload, or resumes one, or says the blob is already there. Starting is idempotent.</summary>
@@ -129,8 +119,8 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             return BlobOutcome<UploadStatus>.Ok(new UploadStatus(existing.State, Options.PartSize, 0, []));
         }
 
-        var stored = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId).Select(a => a.StorageBytes).FirstAsync(ct);
-        if (stored + size > limits.Value.AccountQuotaBytes)
+        var stored = await meta.AccountStorageBytesAsync(accountId, ct);
+        if (stored + size > limits.AccountQuotaBytes)
         {
             await AuditQuotaAsync(accountId, deviceId, ct);
             return BlobOutcome<UploadStatus>.Fail(BlobFailure.Quota);
@@ -138,7 +128,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
 
         var partCount = (int)((size + Options.PartSize - 1) / Options.PartSize);
         var now = clock.GetUtcNow();
-        var upload = await db.BlobUploads.FirstOrDefaultAsync(u => u.StreamId == streamId && u.Sha256 == sha256, ct);
+        var upload = await meta.FindUploadAsync(streamId, sha256, ct);
         if (upload is not null && upload.AccountId != accountId)
         {
             return BlobOutcome<UploadStatus>.Fail(BlobFailure.NoUpload);
@@ -152,27 +142,14 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
 
         if (upload is null)
         {
-            db.BlobUploads.Add(new BlobUploadRow { StreamId = streamId, AccountId = accountId, Sha256 = sha256, ByteSize = size, PartCount = partCount, CreatedAt = now, UpdatedAt = now, DeviceId = deviceId });
-            try
+            var winner = await meta.AddUploadAsync(new BlobUploadRow { StreamId = streamId, AccountId = accountId, Sha256 = sha256, ByteSize = size, PartCount = partCount, CreatedAt = now, UpdatedAt = now, DeviceId = deviceId }, ct);
+            if (winner is not null && (winner.AccountId != accountId || winner.ByteSize != size))
             {
-                await db.SaveChangesAsync(ct);
-            }
-            catch (DbUpdateException)
-            {
-                db.ChangeTracker.Clear();
-                upload = await db.BlobUploads.AsNoTracking().FirstOrDefaultAsync(u => u.StreamId == streamId && u.Sha256 == sha256, ct);
-                if (upload is null)
-                {
-                    throw;
-                }
-                if (upload.AccountId != accountId || upload.ByteSize != size)
-                {
-                    return BlobOutcome<UploadStatus>.Fail(BlobFailure.NoUpload);
-                }
+                return BlobOutcome<UploadStatus>.Fail(BlobFailure.NoUpload);
             }
         }
 
-        var received = await db.BlobParts.AsNoTracking().Where(p => p.StreamId == streamId && p.Sha256 == sha256).OrderBy(p => p.PartIndex).Select(p => p.PartIndex).ToListAsync(ct);
+        var received = await meta.ReceivedPartsAsync(streamId, sha256, ct);
         return BlobOutcome<UploadStatus>.Ok(new UploadStatus(null, Options.PartSize, partCount, received));
     }
 
@@ -184,7 +161,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             return BlobFailure.InvalidHash;
         }
 
-        var upload = await db.BlobUploads.AsNoTracking().FirstOrDefaultAsync(u => u.StreamId == streamId && u.AccountId == accountId && u.Sha256 == sha256, ct);
+        var upload = await meta.FindAccountUploadAsync(accountId, streamId, sha256, ct);
         if (upload is null)
         {
             return BlobFailure.NoUpload;
@@ -210,12 +187,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
         }
 
         await store.PutAsync(PartKey(accountId, streamId, sha256, index), new MemoryStream(buffer, 0, expected, writable: false), ct);
-        var now = clock.GetUtcNow();
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "BlobParts" ("StreamId", "Sha256", "PartIndex", "ByteSize") VALUES ({streamId}, {sha256}, {index}, {expected})
-            ON CONFLICT ("StreamId", "Sha256", "PartIndex") DO UPDATE SET "ByteSize" = EXCLUDED."ByteSize"
-            """, ct);
-        await db.BlobUploads.Where(u => u.StreamId == streamId && u.AccountId == accountId && u.Sha256 == sha256).ExecuteUpdateAsync(s => s.SetProperty(u => u.UpdatedAt, now), ct);
+        await meta.RecordPartAsync(accountId, streamId, sha256, index, expected, clock.GetUtcNow(), ct);
         return BlobFailure.None;
     }
 
@@ -233,20 +205,20 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
         var finished = await FindInStreamAsync(streamId, sha256, ct);
         if (finished is not null)
         {
-            if (await db.BlobUploads.AsNoTracking().AnyAsync(u => u.StreamId == streamId && u.AccountId == accountId && u.Sha256 == sha256, ct))
+            if (await meta.FindAccountUploadAsync(accountId, streamId, sha256, ct) is not null)
             {
                 await DiscardUploadAsync(accountId, streamId, sha256, ct);
             }
             return BlobOutcome<BlobRow>.Ok(finished);
         }
 
-        var upload = await db.BlobUploads.AsNoTracking().FirstOrDefaultAsync(u => u.StreamId == streamId && u.AccountId == accountId && u.Sha256 == sha256, ct);
+        var upload = await meta.FindAccountUploadAsync(accountId, streamId, sha256, ct);
         if (upload is null)
         {
             return BlobOutcome<BlobRow>.Fail(BlobFailure.NoUpload);
         }
 
-        var received = await db.BlobParts.AsNoTracking().Where(p => p.StreamId == streamId && p.Sha256 == sha256).CountAsync(ct);
+        var received = (await meta.ReceivedPartsAsync(streamId, sha256, ct)).Count;
         if (received != upload.PartCount)
         {
             return BlobOutcome<BlobRow>.Fail(BlobFailure.Incomplete);
@@ -265,7 +237,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             catch (Exception error) when (error is IOException or System.Net.Sockets.SocketException)
             {
                 // Never clean by default: the parts stay, and the device tries again.
-                log.LogWarning(error, "The malware scanner was unavailable for an upload");
+                log.Warning(error, "The malware scanner was unavailable for an upload");
                 return BlobOutcome<BlobRow>.Fail(BlobFailure.ScannerUnavailable);
             }
 
@@ -284,7 +256,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
         if (!scan.Clean)
         {
             row = new BlobRow { StreamId = streamId, AccountId = accountId, ObjectId = objectId, Sha256 = sha256, ByteSize = upload.ByteSize, State = BlobStates.Blocked, Detail = scan.Signature, StorageKey = string.Empty, WrappedKey = [], CreatedAt = now };
-            log.LogWarning("A blob was blocked by the malware check ({Signature}) for account {AccountId}", scan.Signature, accountId);
+            log.Warning(null, $"A blob was blocked by the malware check ({scan.Signature}) for account {accountId}");
         }
         else
         {
@@ -294,8 +266,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             var key = ObjectKey(accountId, sha256);
             // Persist a delayed cleanup before writing the object. Publishing its references removes this entry
             // in the same transaction; a crash before publication leaves an object the sweep can reclaim.
-            db.BlobDeletions.Add(new BlobDeletionRow { Id = objectId, StorageKey = key, NotBefore = now + Options.UploadExpiry });
-            await db.SaveChangesAsync(ct);
+            await meta.AddPendingDeletionAsync(new BlobDeletionRow { Id = objectId, StorageKey = key, NotBefore = now + Options.UploadExpiry }, ct);
             var temp = Path.Combine(Path.GetTempPath(), "chaos-blob-" + Guid.NewGuid().ToString("N"));
             try
             {
@@ -320,47 +291,41 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
 
         try
         {
-            var strategy = db.Database.CreateExecutionStrategy();
-            var result = await strategy.ExecuteAsync(async () =>
+            var result = await meta.RunAsync(async db =>
             {
-                db.ChangeTracker.Clear();
-                await using var transaction = await db.Database.BeginTransactionAsync(ct);
-                var lockedStream = await db.SyncStreams.FromSqlInterpolated($"SELECT * FROM \"SyncStreams\" WHERE \"Id\" = {streamId} FOR UPDATE").SingleOrDefaultAsync(ct);
+                var lockedStream = await db.LockStreamAsync(streamId, ct);
                 if (lockedStream is null || lockedStream.DeletedAt is not null
-                    || !await CanUploadToStreamAsync(accountId, streamId, sha256, attachmentId, ct)) return BlobFailure.NoUpload;
-                if (await db.Blobs.AsNoTracking().AnyAsync(b => b.StreamId == streamId && b.Sha256 == sha256 && b.ObjectId == objectId, ct))
+                    || !await CanUploadAsync(db, accountId, streamId, sha256, attachmentId, ct)) return BlobFailure.NoUpload;
+                if (await db.HasObjectBlobAsync(streamId, sha256, objectId, ct))
                 {
                     return BlobFailure.None; // A retried commit already stored this object.
                 }
                 if (row.State == BlobStates.Clean)
                 {
                     // Charge the object in the same transaction as its references.
-                    var counted = await db.Accounts.Where(a => a.Id == accountId && a.StorageBytes + upload.ByteSize <= limits.Value.AccountQuotaBytes)
-                        .ExecuteUpdateAsync(s => s.SetProperty(a => a.StorageBytes, a => a.StorageBytes + upload.ByteSize), ct);
-                    if (counted == 0) return BlobFailure.Quota;
+                    if (!await db.ChargeQuotaAsync(accountId, upload.ByteSize, limits.AccountQuotaBytes, ct)) return BlobFailure.Quota;
                 }
-                db.BlobObjects.Add(new BlobObjectRow { Id = objectId, AccountId = accountId, ByteSize = row.ByteSize, State = row.State, StorageKey = row.StorageKey });
-                db.Blobs.Add(row);
-                if (row.StorageKey.Length > 0) await db.BlobDeletions.Where(d => d.Id == objectId).ExecuteDeleteAsync(ct);
+                db.AddObject(new BlobObjectRow { Id = objectId, AccountId = accountId, ByteSize = row.ByteSize, State = row.State, StorageKey = row.StorageKey });
+                db.AddBlob(row);
+                if (row.StorageKey.Length > 0) await db.RemovePendingDeletionAsync(objectId, ct);
                 if (streamId == accountId)
                 {
-                    var bindings = await db.AttachmentBlobBindings.AsNoTracking()
-                        .Where(b => b.CustodianAccountId == accountId && b.Sha256 == sha256).ToListAsync(ct);
+                    var bindings = await db.CustodianBindingsAsync(accountId, sha256, ct);
                     foreach (var binding in bindings)
                     {
-                        if (!await CanUploadToStreamAsync(accountId, binding.StreamId, sha256, binding.AttachmentId, ct)) continue;
-                        var attachment = await db.SyncEntities.FindAsync([binding.StreamId, "attachment", binding.AttachmentId], ct);
+                        if (!await CanUploadAsync(db, accountId, binding.StreamId, sha256, binding.AttachmentId, ct)) continue;
+                        var attachment = await db.FindEntityAsync(binding.StreamId, "attachment", binding.AttachmentId, ct);
                         if (attachment is null || attachment.PurgedAt is not null || attachment.MovedTo is not null) continue;
                         var groups = SyncJson.ReadGroups(attachment.Groups);
                         if (groups.GetValueOrDefault("deleted")?.Values.Values.GetValueOrDefault("DeletedAtUtc") is not null
                             || groups.GetValueOrDefault("file")?.Values.Values.GetValueOrDefault("Sha256")?.ToString() != sha256) continue;
-                        await SyncService.CopyBlobReferenceAsync(db, accountId, binding.StreamId, sha256, ct);
+                        await AttachmentBinding.CopyBlobReferenceAsync(db, accountId, binding.StreamId, sha256, ct);
                     }
                 }
-                await db.SaveChangesAsync(ct);
-                await transaction.CommitAsync(ct);
+                await db.SaveAsync(ct);
+                await db.CommitAsync(ct);
                 return BlobFailure.None;
-            });
+            }, ct);
             if (result != BlobFailure.None)
             {
                 if (row.StorageKey.Length > 0) await TryDeletePendingObjectAsync(objectId, row.StorageKey, ct);
@@ -368,10 +333,9 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
                 return BlobOutcome<BlobRow>.Fail(result);
             }
         }
-        catch (DbUpdateException)
+        catch (StoreConflictException)
         {
             // A parallel completion stored it first. Its transaction won; this object's quota charge rolled back.
-            db.ChangeTracker.Clear();
             var winner = await FindInStreamAsync(streamId, sha256, ct);
             if (row.State == BlobStates.Clean && winner?.ObjectId != objectId)
             {
@@ -398,21 +362,20 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
 
     private async Task DiscardUploadAsync(Guid accountId, Guid streamId, string sha256, CancellationToken ct)
     {
-        await db.BlobUploads.Where(u => u.AccountId == accountId && u.StreamId == streamId && u.Sha256 == sha256).ExecuteDeleteAsync(ct);
+        await meta.DeleteUploadAsync(accountId, streamId, sha256, ct);
         await store.DeletePrefixAsync(PartsPrefix(accountId, streamId, sha256), ct);
     }
 
     private async Task AuditQuotaAsync(Guid accountId, Guid deviceId, CancellationToken ct)
     {
-        db.AuditEvents.Add(new AuditEvent { AccountId = accountId, Kind = AuditKinds.Quota, At = clock.GetUtcNow(), DeviceId = deviceId });
-        await db.SaveChangesAsync(ct);
+        await meta.RecordAuditAsync(new AuditEvent { AccountId = accountId, Kind = AuditKinds.Quota, At = clock.GetUtcNow(), DeviceId = deviceId }, ct);
     }
 
     /// <summary>Removes unfinished parts and collects objects no surviving stream references after account deletion.</summary>
     public async Task DeleteAccountObjectsAsync(Guid accountId, CancellationToken ct)
     {
         await store.DeletePrefixAsync(AccountPartsPrefix(accountId), ct);
-        var candidates = await db.BlobObjects.AsNoTracking().Where(o => o.AccountId == accountId).Select(o => o.Id).ToListAsync(ct);
+        var candidates = await meta.AccountObjectIdsAsync(accountId, ct);
         await PurgeUnreferencedObjectsAsync(candidates, ct);
     }
 
@@ -427,26 +390,23 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
     public async Task<(int Blobs, int Uploads)> SweepAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        await db.Database.ExecuteSqlRawAsync(
-            "UPDATE \"Blobs\" b SET \"UnreferencedSince\" = NULL WHERE b.\"UnreferencedSince\" IS NOT NULL AND " + ReferencedSql, ct);
-        await db.Database.ExecuteSqlRawAsync(
-            "UPDATE \"Blobs\" b SET \"UnreferencedSince\" = {0} WHERE b.\"UnreferencedSince\" IS NULL AND NOT " + ReferencedSql, [now], ct);
+        await meta.ClearReferencedMarksAsync(ct);
+        await meta.MarkUnreferencedAsync(now, ct);
 
         var cutoff = now - Options.UnreferencedGrace;
-        var expired = await db.Blobs.AsNoTracking().Where(b => b.UnreferencedSince != null && b.UnreferencedSince <= cutoff)
-            .Select(b => new { b.StreamId, b.Sha256, b.ObjectId }).ToListAsync(ct);
+        var expired = await meta.ExpiredReferencesAsync(cutoff, ct);
         var removedBlobs = 0;
         foreach (var blob in expired)
         {
-            removedBlobs += await DeleteStaleReferenceAsync(blob.StreamId, blob.Sha256, blob.ObjectId, cutoff, ct);
+            removedBlobs += await meta.DeleteStaleReferenceAsync(blob.StreamId, blob.Sha256, blob.ObjectId, cutoff, ct);
         }
 
-        var orphaned = await db.BlobObjects.AsNoTracking().Where(o => !db.Blobs.Any(b => b.ObjectId == o.Id)).Select(o => o.Id).ToListAsync(ct);
+        var orphaned = await meta.OrphanObjectsAsync(ct);
         await PurgeUnreferencedObjectsAsync(orphaned, ct);
         await FlushObjectDeletionsAsync(ct);
 
         var stale = now - Options.UploadExpiry;
-        var uploads = await db.BlobUploads.AsNoTracking().Where(u => u.UpdatedAt <= stale).Select(u => new { u.AccountId, u.StreamId, u.Sha256 }).ToListAsync(ct);
+        var uploads = await meta.StaleUploadsAsync(stale, ct);
         foreach (var upload in uploads)
         {
             await DiscardUploadAsync(upload.AccountId, upload.StreamId, upload.Sha256, ct);
@@ -461,24 +421,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
         var removed = 0;
         foreach (var id in candidates.Distinct())
         {
-            var strategy = db.Database.CreateExecutionStrategy();
-            var queued = await strategy.ExecuteAsync(async () =>
-            {
-                db.ChangeTracker.Clear();
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-                var obj = await db.BlobObjects.FromSqlInterpolated($"SELECT * FROM \"BlobObjects\" WHERE \"Id\" = {id} FOR UPDATE").SingleOrDefaultAsync(ct);
-                if (obj is null || await db.Blobs.AnyAsync(b => b.ObjectId == id, ct)) return false;
-                if (obj.State == BlobStates.Clean)
-                {
-                    await db.Accounts.Where(a => a.Id == obj.AccountId)
-                        .ExecuteUpdateAsync(s => s.SetProperty(a => a.StorageBytes, a => a.StorageBytes - obj.ByteSize), ct);
-                }
-                if (obj.StorageKey.Length > 0) db.BlobDeletions.Add(new BlobDeletionRow { Id = obj.Id, StorageKey = obj.StorageKey, NotBefore = clock.GetUtcNow() });
-                db.BlobObjects.Remove(obj);
-                await db.SaveChangesAsync(ct);
-                await tx.CommitAsync(ct);
-                return true;
-            });
+            var queued = await meta.PurgeObjectAsync(id, clock.GetUtcNow(), ct);
             if (queued) removed++;
         }
         await FlushObjectDeletionsAsync(ct);
@@ -488,37 +431,20 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
     /// <summary>Removes stale stream references to objects from a purged space before collecting those objects.</summary>
     public async Task RemoveUnreferencedRowsAsync(IReadOnlyCollection<Guid> candidates, CancellationToken ct)
     {
-        var references = await db.Blobs.AsNoTracking().Where(b => candidates.Contains(b.ObjectId))
-            .Select(b => new { b.StreamId, b.Sha256, b.ObjectId }).ToListAsync(ct);
+        var references = await meta.ReferencesToObjectsAsync(candidates, ct);
         foreach (var reference in references)
         {
-            await DeleteStaleReferenceAsync(reference.StreamId, reference.Sha256, reference.ObjectId, null, ct);
+            await meta.DeleteStaleReferenceAsync(reference.StreamId, reference.Sha256, reference.ObjectId, null, ct);
         }
     }
 
-    private Task<int> DeleteStaleReferenceAsync(Guid streamId, string sha256, Guid objectId, DateTimeOffset? cutoff, CancellationToken ct) =>
-        db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-        {
-            db.ChangeTracker.Clear();
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            var stream = await db.SyncStreams.FromSqlInterpolated($"SELECT * FROM \"SyncStreams\" WHERE \"Id\" = {streamId} FOR UPDATE")
-                .SingleOrDefaultAsync(ct);
-            if (stream is null) return 0;
-            var sql = "DELETE FROM \"Blobs\" b WHERE b.\"StreamId\" = {0} AND b.\"Sha256\" = {1} AND b.\"ObjectId\" = {2} AND "
-                + (cutoff is null ? "" : "b.\"UnreferencedSince\" <= {3} AND ") + "NOT " + ReferencedSql;
-            object[] parameters = cutoff is null ? [streamId, sha256, objectId] : [streamId, sha256, objectId, cutoff.Value];
-            var removed = await db.Database.ExecuteSqlRawAsync(sql, parameters, ct);
-            await transaction.CommitAsync(ct);
-            return removed;
-        });
-
     private async Task FlushObjectDeletionsAsync(CancellationToken ct)
     {
-        var pending = await db.BlobDeletions.AsNoTracking().Where(d => d.NotBefore <= clock.GetUtcNow()).ToListAsync(ct);
+        var pending = await meta.DueDeletionsAsync(clock.GetUtcNow(), ct);
         foreach (var item in pending)
         {
             await store.DeleteAsync(item.StorageKey, ct);
-            await db.BlobDeletions.Where(d => d.Id == item.Id).ExecuteDeleteAsync(ct);
+            await meta.RemovePendingDeletionAsync(item.Id, ct);
         }
     }
 
@@ -527,26 +453,14 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
         try
         {
             await store.DeleteAsync(storageKey, ct);
-            await db.BlobDeletions.Where(d => d.Id == id).ExecuteDeleteAsync(ct);
+            await meta.RemovePendingDeletionAsync(id, ct);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             // The durable entry remains for a later sweep; no content or object path is logged.
-            log.LogWarning("Deferred cleanup for blob object {ObjectId}", id);
+            log.Warning(error, $"Deferred cleanup for blob object {id}");
         }
     }
-
-    /// <summary>
-    /// True for a blob that a live attachment needs: one in the owning account's own stream, or one in a space stream
-    /// bound to this account's blob.
-    /// </summary>
-    private const string ReferencedSql = """
-        (EXISTS (
-            SELECT 1 FROM "SyncEntities" e
-            WHERE e."StreamId" = b."StreamId" AND e."Kind" = 'attachment' AND e."PurgedAt" IS NULL AND e."MovedTo" IS NULL
-              AND e."Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NULL
-              AND e."Groups" -> 'file' -> 'values' ->> 'Sha256' = b."Sha256"))
-        """;
 
     /// <summary>The parts of one upload read as a single stream, one part open at a time.</summary>
     private sealed class JoinedParts(IBlobStore store, Guid accountId, Guid streamId, string sha256, int partCount) : Stream

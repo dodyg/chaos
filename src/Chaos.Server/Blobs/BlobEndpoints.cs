@@ -1,3 +1,4 @@
+using Chaos.Server.Ports;
 using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -68,7 +69,11 @@ public static class BlobEndpoints
 
             return environment.IsDevelopment() ? new EicarScanner() : throw new InvalidOperationException("Clam:Host is not configured.");
         });
-        services.AddScoped<BlobService>();
+        services.AddScoped<IBlobMetaStore, EfBlobMetaStore>();
+        services.AddScoped(provider => new BlobService(provider.GetRequiredService<IBlobMetaStore>(), provider.GetRequiredService<IBlobStore>(),
+            provider.GetRequiredService<IMalwareScanner>(), provider.GetRequiredService<IKeyWrapper>(),
+            provider.GetRequiredService<IOptions<BlobOptions>>().Value, provider.GetRequiredService<IOptions<LimitsOptions>>().Value,
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<IChaosLog>()));
         services.AddHostedService<BlobSweepService>();
         services.AddHealthChecks().AddCheck<BlobReadyCheck>("blobs", tags: ["ready"]);
         return services;
