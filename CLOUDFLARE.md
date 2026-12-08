@@ -1023,7 +1023,9 @@ Add progress notes under each heading.
   - Against the Worker it is expected to fail until the later packages land. Record the counts per package from
     here on.
 
-**Progress note 2026-12-08 (CF2).** Started, not finished. The suite exists, runs, and passes against Chaos.Server for the first endpoint groups.
+**CF2 status 2026-12-08: DONE.** The suite covers every route in section 9 except feeds (dropped on the Worker). **Baseline against Chaos.Server: 144 total, 144 passed, 0 failed, 0 skipped** (PostgreSQL 18.7 and Mailpit through `wslc`, `eng/conformance-server.ps1`). Without `CHAOS_CONFORMANCE_BASE_URL` every test is reported skipped, never passed. The Worker runner `eng/conformance-worker.ps1` exists and is verified on the spike Worker; **Worker counts are recorded per package from CF3 onward** (none yet, because the Worker does not exist). Later updates below are in order; the first note was written when 22 tests existed.
+
+**Progress note 2026-12-08 (CF2, first slice).** The suite exists, runs, and passes against Chaos.Server for the first endpoint groups.
 - Added `tests/Chaos.Api.Conformance` (TUnit, `net11.0`, in `Chaos.slnx`, no project reference to either backend), `eng/conformance-server.ps1`, and `.gitignore` entries. Every test class carries `[Conformance]`, which skips (and reports as skipped) when `CHAOS_CONFORMANCE_BASE_URL` is unset: 22 skipped, 0 passed in that case.
 - Helpers: `Target` (env config), `IMailbox` with `MailpitMailbox` and `WorkerOutboxMailbox` (the Worker side is for CF6), `WebClient` (cookie sign-in on `/signin`, antiforgery posts), `DesktopClient` (PKCE code flow, refresh, bearer calls), `ContractShape` (the PWA `contractSupport.js` rules over `web-dto.json`).
 - Tests so far (22): health, sign-in pages (no scripts, antiforgery, unknown provider), desktop OAuth (PKCE required, wrong verifier, refresh rotation and reuse revocation, revocation endpoint, device registration, revoked device, account isolation), web session (401, antiforgery on sign-out, events 401/409/stream start, reads 401, contract shapes for appearance, assigned and calendar).
@@ -1091,7 +1093,7 @@ Add progress notes under each heading.
   - Attachments: a blob uploaded through `/v1/blobs`, then an `attachment` with `create` (`SpaceId`, `OwnerKind` 1 = task, `OwnerId`), `name` (`FileName`), `file` (`Sha256`, `MediaType`, `ByteSize`). `/attachments/{id}` serves an image as `image/png` with `inline`, any other type as `application/octet-stream` with `attachment` and the file name, and is 404 for another account.
   - Delegations: a `task_delegation` with `create` (`TaskId`, `FromMemberId`, `ToMemberId`), `brief` (`Message`, `DoneDefinition`), `state` (`State` 0, `StateChangedAtUtc`, `Response`), `deleted`. The recipient sees `delegation` on the task (`state` 0), accepts (state 1), declines only with a reason (400 without), and the delegator responding is 403. Member ids are profile ids.
   - Presence: a second member's `/v2/sync/events` receives the other member's presence report (payload names the task and `editing`).
-  - CF2 coverage is now complete for section 9 except the items marked dropped. What remains for CF2 is only the Worker counts per package, which need a Worker (CF3 onward) and the S10 gate.
+  - CF2 coverage is now complete for section 9 except the items marked dropped. The Worker counts per package are recorded by CF3 onward, which wait for the S10 gate.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
