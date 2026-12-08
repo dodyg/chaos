@@ -1,12 +1,11 @@
 using Chaos.Server.Data;
 using Chaos.Server.Ports;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Sync;
 
 /// <summary>Writes server-owned sync changes with a stable server device clock and actor identity.</summary>
-public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, SyncKindCatalog kinds) : IHlcSource
+public sealed class ServerChangeWriter(ISyncStreamStore store, TimeProvider clock, SyncKindCatalog kinds) : IHlcSource
 {
     public static readonly Guid DeviceId = ServerDevice.Id;
 
@@ -17,16 +16,14 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
     public async Task ClearGitHubRunnerAsync(Guid spaceId, Guid actor, Guid? affectedAccountId, CancellationToken ct)
     {
         if (affectedAccountId is null) return;
-        var connections = await db.SyncEntities.AsNoTracking()
-            .Where(e => e.AccountId == spaceId && e.Kind == "github_connection" && e.PurgedAt == null && e.MovedTo == null)
-            .Select(e => new { e.EntityKey, e.Groups }).ToListAsync(ct);
+        var connections = await store.LiveRowsAsync(spaceId, "github_connection", null, ct);
         foreach (var connection in connections)
         {
             var groups = SyncJson.ReadGroups(connection.Groups);
             if (groups.GetValueOrDefault("deleted")?.Values.Values.GetValueOrDefault("DeletedAtUtc") is not null) continue;
             if (groups.GetValueOrDefault("runner")?.Values.Values.GetValueOrDefault("RunnerDeviceId")?.ToString() is not { Length: > 0 } runner
                 || !Guid.TryParse(runner, out var deviceId)
-                || !await db.Devices.AsNoTracking().AnyAsync(d => d.Id == deviceId && d.AccountId == affectedAccountId, ct)) continue;
+                || !await store.DeviceBelongsToAsync(deviceId, affectedAccountId.Value, ct)) continue;
             var hlc = await NextHlcAsync(spaceId, "github_connection", connection.EntityKey, ct);
             await AppendAsync(spaceId, actor, SyncChange.Upsert(Guid.NewGuid().ToString("D"), "github_connection", connection.EntityKey,
                 new Dictionary<string, SyncGroupState>
@@ -39,8 +36,7 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
     public async Task TombstoneAssignmentsAsync(Guid spaceId, Guid memberId, Guid actorId, DateTimeOffset now, CancellationToken ct)
     {
         var suffix = "|" + memberId.ToString("D");
-        var rows = await db.SyncEntities.Where(e => e.AccountId == spaceId && e.Kind == "task_assignee"
-            && e.PurgedAt == null && e.MovedTo == null && e.EntityKey.EndsWith(suffix)).ToListAsync(ct);
+        var rows = await store.LiveRowsAsync(spaceId, "task_assignee", suffix, ct);
         foreach (var row in rows)
         {
             var groups = SyncJson.ReadGroups(row.Groups);
@@ -59,7 +55,7 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
     /// </summary>
     public async Task SettleDelegationsAsync(Guid spaceId, Guid memberId, Guid actorId, DateTimeOffset now, CancellationToken ct)
     {
-        var rows = await db.SyncEntities.Where(e => e.AccountId == spaceId && e.Kind == "task_delegation" && e.PurgedAt == null && e.MovedTo == null).ToListAsync(ct);
+        var rows = await store.LiveRowsAsync(spaceId, "task_delegation", null, ct);
         foreach (var row in rows)
         {
             var groups = SyncJson.ReadGroups(row.Groups);
@@ -84,11 +80,10 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
                 new Dictionary<string, SyncGroupState> { ["state"] = new(hlc, new SyncGroupValues(values)) }), ct);
 
             if (leftAsRecipient && Guid.TryParse(from, out var delegator)
-                && await db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.MemberId == delegator && m.RemovedAt == null
-                    && m.MemberKind == SpaceMember.PersonKind && (m.Role == SpaceMember.OwnerRole || m.Role == SpaceMember.EditorRole), ct))
+                && await store.IsLiveEditorAsync(spaceId, delegator, ct))
             {
                 var key = $"{create.GetValueOrDefault("TaskId")}|{from}";
-                var existing = await db.SyncEntities.FindAsync([spaceId, "task_assignee", key], ct);
+                var existing = await store.FindEntityAsync(spaceId, "task_assignee", key, ct);
                 var assigneeHlc = await NextHlcAsync(spaceId, "task_assignee", key, ct);
                 var assigneeValues = existing is null
                     ? new Dictionary<string, object?> { ["AddedAtUtc"] = now.UtcDateTime.ToString("o") }
@@ -101,7 +96,7 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
 
     /// <summary>Creates a fresh server clock newer than every stored group of the entity.</summary>
     public async Task<Hlc> NextHlcAsync(Guid streamId, string kind, string key, CancellationToken ct)    {
-        var entity = await db.SyncEntities.FindAsync([streamId, kind, key], ct);
+        var entity = await store.FindEntityAsync(streamId, kind, key, ct);
         var hybrid = new HybridClock(DeviceId, clock);
         if (entity is not null)
         {
@@ -122,10 +117,9 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
             throw new InvalidOperationException($"The server cannot write unknown sync kind {change.Kind}.");
         }
 
-        var stream = (await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions
-            .ToListAsync(db.SyncStreams.Where(s => s.Id == streamId), ct)).Single();
+        var stream = await store.StreamAsync(streamId, ct);
         var now = clock.GetUtcNow();
-        var entity = await db.SyncEntities.FindAsync([streamId, change.Kind, change.EntityKey], ct);
+        var entity = await store.FindEntityAsync(streamId, change.Kind, change.EntityKey, ct);
         var stored = entity is null ? null : SyncJson.ReadGroups(entity.Groups);
         var merge = Merge.Apply(stored, change);
         if (merge.Winners.Count == 0)
@@ -137,7 +131,7 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
         var groups = SyncJson.WriteGroups(merge.Merged);
         if (entity is null)
         {
-            db.SyncEntities.Add(new SyncEntityRow
+            store.AddEntity(new SyncEntityRow
             {
                 AccountId = streamId, Kind = change.Kind, EntityKey = change.EntityKey,
                 Groups = groups, LastSeq = seq, UpdatedAt = now,
@@ -152,7 +146,7 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
             entity.UpdatedAt = now;
         }
 
-        db.SyncChanges.Add(new SyncChangeRow
+        store.AddChange(new SyncChangeRow
         {
             AccountId = streamId, Seq = seq, ChangeId = Guid.Parse(change.ChangeId),
             Kind = change.Kind, EntityKey = change.EntityKey, Op = "upsert",
@@ -174,9 +168,8 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
 
     public async Task AppendPurgedOverlayAsync(Guid accountId, Guid actorId, string kind, string key, CancellationToken ct)
     {
-        var stream = (await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions
-            .ToListAsync(db.SyncStreams.Where(s => s.Id == accountId), ct)).Single();
-        var entity = await db.SyncEntities.FindAsync([accountId, kind, key], ct);
+        var stream = await store.StreamAsync(accountId, ct);
+        var entity = await store.FindEntityAsync(accountId, kind, key, ct);
         var now = clock.GetUtcNow();
         var seq = stream.NextSeq++;
         if (entity is not null)
@@ -186,7 +179,7 @@ public sealed class ServerChangeWriter(ChaosDbContext db, TimeProvider clock, Sy
             entity.LastSeq = seq;
             entity.UpdatedAt = now;
         }
-        db.SyncChanges.Add(new SyncChangeRow
+        store.AddChange(new SyncChangeRow
         {
             AccountId = accountId, Seq = seq, ChangeId = Guid.NewGuid(), Kind = kind, EntityKey = key,
             Op = "purge", Groups = "{}", OriginDevice = null, ActorId = actorId, CreatedAt = now,

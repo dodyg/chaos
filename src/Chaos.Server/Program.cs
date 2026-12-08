@@ -37,6 +37,7 @@ builder.Services.AddSyncService(builder.Configuration);
 builder.Services.AddServiceMcp();
 builder.Services.AddBlobService(builder.Configuration, builder.Environment);
 builder.Services.AddWebSessions(builder.Environment);
+builder.Services.AddScoped<ISyncStreamStore, EfSyncStreamStore>();
 builder.Services.AddScoped<EfWebReadStore>();
 builder.Services.AddScoped<IWebReadStore>(sp => sp.GetRequiredService<EfWebReadStore>());
 builder.Services.AddScoped<IWebWriteStore>(sp => sp.GetRequiredService<EfWebReadStore>());
