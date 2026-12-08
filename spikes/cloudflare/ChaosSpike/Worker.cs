@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using S1;
 using SharpFlare;
 
 namespace ChaosSpike;
@@ -11,6 +12,14 @@ internal partial class AppJsonContext : JsonSerializerContext;
 [Worker]
 public sealed class Worker : WorkerEntrypoint
 {
+    // Runs a shared S1 case and returns its JSON. A failure is reported as a 500 with the exception type and message,
+    // so a failing capability is recorded exactly rather than hidden.
+    private static CfResponse Run(Func<string> f)
+    {
+        try { return CfResponse.Text(f()).WithHeader("content-type", "application/json"); }
+        catch (Exception e) { return CfResponse.Text(e.GetType().FullName + ": " + e.Message, 500); }
+    }
+
     private static readonly CfRouter Router = new CfRouter()
         .Get("/", ctx =>
         {
@@ -22,9 +31,13 @@ public sealed class Worker : WorkerEntrypoint
         {
             var name = ctx.GetRequiredParam("name");
             return CfResponse.OkText($"Hello, {name}!");
-        });
+        })
+        .Get("/s1/quickadd", ctx => Run(() => S1Cases.QuickAdd(
+            ctx.Request.Query.GetValueOrDefault("text") ?? "", ctx.Request.Query.GetValueOrDefault("zone") ?? "UTC")))
+        .Get("/s1/recurrence", ctx => Run(S1Cases.Recurrence))
+        .Get("/s1/routing", ctx => Run(S1Cases.Routing))
+        .Get("/s1/merge", ctx => Run(S1Cases.MergeCases));
 
     public override Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext ctx)
         => Router.RunAsync(request, env, ctx);
 }
-

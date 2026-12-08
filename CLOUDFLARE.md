@@ -510,11 +510,11 @@ and stop phase S. Everything else depends on S0.
 
 **Goal.** Find how the existing `net11.0` libraries can be compiled into the Worker, and whether they run.
 
-- [ ] **S1.1 Plain `ProjectReference`.** Add a reference to `../../../src/Chaos.Domain/Chaos.Domain.csproj` in
+- [x] **S1.1 Plain `ProjectReference`.** Add a reference to `../../../src/Chaos.Domain/Chaos.Domain.csproj` in
   `ChaosSpike.csproj`. Build with `dotnet build -c Release`. Record the result. A `net11.0` library is expected to
   fail against `net10.0-netwasm`. Also check whether the root `Directory.Build.props` (picked up by the
   `src/Chaos.Domain` project) breaks the build.
-- [ ] **S1.2 Multi-targeting.** On a scratch copy only, do not commit changes to `src/`: add
+- [x] **S1.2 Multi-targeting.** On a scratch copy only, do not commit changes to `src/`: add
   `<TargetFrameworks>net11.0;net10.0-netwasm</TargetFrameworks>` to a copy of `Chaos.Domain.csproj` under
   `spikes/cloudflare/shared/Chaos.Domain.Netwasm/Chaos.Domain.Netwasm.csproj`. It compiles the original sources
   through `<Compile Include="../../../../src/Chaos.Domain/**/*.cs" />`. Try both:
@@ -522,7 +522,7 @@ and stop phase S. Everything else depends on S0.
   - (b) `net10.0-netwasm` with `Sdk="SharpFlare.Sdk"`, or whichever SDK the NetWasm docs require for libraries
 
   Record which compiles and links.
-- [ ] **S1.3 Language and API level.**
+- [x] **S1.3 Language and API level.**
   - The repo uses C# 15 and .NET 11 APIs. Record every compile error caused by `net10.0`: missing APIs, C# version.
     That list is the porting cost of keeping shared code compatible with `net10.0`.
   - If a .NET 11-based netwasm TFM exists (check the NetWasm docs and NuGet for `net11.0-netwasm`), test it and
@@ -540,7 +540,15 @@ and stop phase S. Everything else depends on S0.
 
   Compare each output with the same code run on `net11.0`. Write a 20-line console app under
   `spikes/cloudflare/S1Reference/` and diff the JSON.
-- [ ] **S1.6 Size.** Release-build size of the `.wasm` with all four libraries, and the gzipped dry-run size.
+- [x] **S1.6 Size.** Release-build size of the `.wasm` with all four libraries, and the gzipped dry-run size.
+
+**Progress note 2026-12-08 (S1).** Result PARTIAL; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s1-shared-libraries-under-netwasm--partial-2026-12-08).
+- Domain and Sync: a `net11.0-netwasm` Worker references the real `net11.0` projects directly; no source changes. `/s1/recurrence`, `/s1/routing`, `/s1/merge` and `/s1/quickadd?zone=UTC` equal the `net11.0` output byte for byte. Size 1970.4 KB wasm, 2128.97 KiB / 617.60 KiB gzip.
+- Application: fails with NW1004 through Microsoft.Extensions.AI (3 files); compiles without them.
+- FeedSources: compiles, but any use of `System.Xml` makes the whole module fail to load (`wasi:filesystem` import). `/s1/feed` is not runnable.
+- `/s1/quickadd?zone=Africa/Cairo` returns 500 (time zone data), which S2 covers.
+- S1.4 and S1.5 are left unticked: Application and FeedSources do not meet the criteria, and the non-UTC QuickAdd case fails.
+- Smallest next action: S2, time zones. Owner decision needed before CF14: how to parse feeds without `System.Xml`.
 
 **Pass:** all four libraries compile into the Worker by one documented method, every S1.5 output equals the
 `net11.0` output, and the gzipped size is under 10 MB.

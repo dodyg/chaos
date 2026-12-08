@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Chaos.Sync</RootNamespace>
+    <AssemblyName>Chaos.Sync</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../src/Chaos.Sync/**/*.cs" Exclude="../../../../src/Chaos.Sync/obj/**;../../../../src/Chaos.Sync/bin/**" />
+  </ItemGroup>
+
+</Project>

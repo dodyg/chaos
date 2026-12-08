@@ -42,3 +42,52 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
 - Consequence for phase C: CLOUDFLARE.md section 2.1 and S0.3 should name `SharpFlare.Sdk` 0.1.0 and the
   `NetWasm.Sdk` pin. Every Worker folder needs its own `global.json` with `msbuild-sdks`; `src/Chaos.Cloudflare` will
   need either the same, or a root `global.json` entry (the root has none today).
+
+## S1 Shared libraries under NetWasm — PARTIAL (2026-12-08)
+
+- SharpFlare / NetWasm / wrangler / .NET SDK versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, .NET SDK 11.0.100.
+- What was built (paths): `spikes/cloudflare/shared/Chaos.{Domain,Sync,Application,FeedSources}.Netwasm/` (scratch projects that compile
+  the original `src/` sources as plain `net10.0`), `spikes/cloudflare/shared/S1Cases/S1Cases.cs` (the shared test cases),
+  `spikes/cloudflare/S1Reference/` (net11.0 console), and the `/s1/*` routes in `spikes/cloudflare/ChaosSpike/Worker.cs`.
+  No file under `src/` was changed.
+- Commands run (exact): `dotnet build -c Release [-m:1]` in `ChaosSpike/` and in each scratch project;
+  `dotnet run -c Release` in `S1Reference/`; `npx --yes wrangler dev --port N` and `curl` per route; `wrangler deploy --dry-run --outdir dist`.
+- Observations:
+  - **S1.1 plain `ProjectReference` from `net10.0-netwasm`: FAIL.**
+    `error NU1201: Project Chaos.Domain is not compatible with net10.0-netwasm1.0 (.NETCoreApp,Version=v10.0). Project Chaos.Domain supports: net11.0`.
+  - **S1.2 (a) scratch copy compiled as `net10.0`:** all four libraries compile and link into the Worker with **no source changes** and no
+    C# version problem (`LangVersion=latest` on SDK 11 is C# 15). The root `Directory.Build.props` was not involved because
+    `spikes/cloudflare/` does not import it.
+  - **S1.3 `net11.0-netwasm` exists** and builds. A `net11.0-netwasm` Worker can `ProjectReference` the **real, unchanged `net11.0`
+    projects** (`src/Chaos.Domain`, `src/Chaos.Sync`). That is the preferred method: no scratch copies, no multi-targeting, no `net10.0` porting cost
+    (zero compile errors to list). One build error appeared when a parallel build referenced `Chaos.Application` through the chain:
+    `CS0009: Metadata file '...\Chaos.Sync\obj\Release\net11.0\ref\Chaos.Sync.dll' could not be opened -- PE image doesn't contain managed metadata`.
+    It did not repeat with `-m:1`, so builds of the Worker use `-m:1` until understood.
+  - **S1.4 Chaos.Application:** referencing it fails the NetWasm compile, on both `net10.0` and `net11.0` chains:
+    `NETWASMCOMPILETASK : error NW1004: type identity '[System.Text.Json]System.Text.Json.Schema.JsonSchemaExporterContext' was not found [package Microsoft.Extensions.AI.Abstractions 11.0.1 ...]`.
+    Cause: three files use Microsoft.Extensions.AI (`Agents/LocalAgentPadPageTools.cs`, `LocalAgentTools.cs`, `LocalAgentWorkTools.cs`). Excluding those three files
+    and the package reference, `Chaos.Application` (the other 135 files) compiles and links.
+  - **S1.4 Chaos.FeedSources (Rocket.Syndication) compiles but cannot run.** With it linked, every request, including `/` and `/hello/x`, returns 500:
+    `TypeError: raw provider method is invalid at rcMethod (ChaosSpike.raw-adapter.mjs:1301)`, from the import
+    `wasi:filesystem/types@0.3.2 Descriptor.unlinkFileAt`, which workerd does not supply. Bisect: a Worker whose only code is
+    `System.Xml.Linq.XDocument.Parse("<rss>…")` fails identically (1747.5 KB wasm), so the cause is `System.Xml` in NetWasm 0.16.0, not Rocket or Chaos code.
+    NetWasm 0.16.1 does not help: `NWSDK108: [JSImport] methods in 'SharpFlare' import module 'sharpflare.host', which nothing supplies` (incompatible with SharpFlare 0.1.0).
+  - **S1.5 outputs** (Worker versus `net11.0` `S1Reference`, byte-for-byte on the JSON):
+    | Route | Result |
+    | --- | --- |
+    | `/s1/recurrence` (daily, Mon/Wed, last Friday, 5 dates each, zone `UTC`) | equal |
+    | `/s1/routing` (task, space, space_member, profile, board_setting) | equal |
+    | `/s1/merge` (newer wins, older loses, purge) | equal |
+    | `/s1/quickadd?zone=UTC` ("Pay rent every month on the 1st at 9am #home !high") | equal |
+    | `/s1/quickadd?zone=Africa/Cairo` | **500** `type#34: The timezone is not present in the selected asset.` (the subject of S2) |
+    | `/s1/feed` | not runnable (System.Xml, above); the `net11.0` reference returns the expected feed |
+  - **S1.6 size:** Domain + Sync, Release: wasm 1970.4 KB, `wrangler deploy --dry-run` upload **2128.97 KiB / gzip 617.60 KiB**.
+    (Template alone: 641.33 KiB / 200.98 KiB.) Scratch `net10.0` chain with Domain+Sync only: wasm 1972.3 KB. With FeedSources linked: wasm 3925.4 KB, upload 4089.93 KiB / gzip 1099.59 KiB.
+- Verdict against the pass criteria: **PARTIAL.** Domain and Sync (the two libraries the plan calls its main benefit) compile by one method and every
+  S1.5 output equals `net11.0` apart from time zones. Application needs three files out. FeedSources cannot run on NetWasm 0.16.0 because of `System.Xml`.
+- Consequence for phase C:
+  - CF3: `Chaos.Server.Core` can target `net11.0` and be referenced by a `net11.0-netwasm` Worker directly. Drop the multi-targeting idea in section 3.1.
+  - CF3: the three Microsoft.Extensions.AI agent-tool files stay out of anything the Worker references, so they move out of `Chaos.Application` (or into a desktop-only project).
+  - CF14 / section 2.2: feed parsing cannot use `Rocket.Syndication` in the Worker. Options for the owner: a small hand-written RSS/Atom reader without `System.Xml`,
+    parsing feeds somewhere else, or waiting for a NetWasm/SharpFlare fix. Raise it before CF14. A custom reader must be checked against the same feed fixtures.
+  - Time zones (S2) decide whether `QuickAddParser`, `RecurrenceCalculator` and `MeetingTime` run with IANA ids other than UTC.
