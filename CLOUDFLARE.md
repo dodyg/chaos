@@ -587,6 +587,13 @@ main benefit.
 
 **Pass:** all IDs are found and every offset matches.
 
+**Progress note 2026-12-08 (S2).** Result FAIL; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s2-time-zones--fail-2026-12-08).
+- Only `UTC` resolves on NetWasm 0.16.0. The other five zones return `The timezone is not present in the selected asset`.
+- F2a: the `NetWasmTimeZone` sidecar (2,936,962 bytes for 5 zones) is produced but SharpFlare 0.1.0's shim never mounts it. Needs a post-build shim patch.
+- F2b: `TimeZoneInfo.CreateCustomTimeZone` throws `Custom timezone definitions are not supported.` A replacement needs an own zone type in 7 `Chaos.Domain` files.
+- Not done: the zone-aware features were not dropped, because that removes core behaviour (rule 11 still needs the owner's call here). Smallest next action: owner chooses the option below, then S3.
+- Options: (1) drop non-UTC zones and accept UTC-only accounts on the Worker; (2) own zone type in Domain, driven by generated rule data (a CF3 change, with a conformance risk); (3) patch the generated shim to mount the sidecar (fragile, adds about 3 MB per 5 zones before compression); (4) wait for a SharpFlare release that mounts it.
+
 **Fail** (time zones missing or wrong): test fallback F2a, then F2b, and record which works.
 
 - **F2a.** Check NetWasm for a time-zone data option, such as an MSBuild property or invariant-mode setting.

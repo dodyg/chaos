@@ -5,7 +5,7 @@
     <DefineConstants>$(DefineConstants);FEED</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../shared/S1Cases/S1Cases.cs" />
+    <Compile Include="../shared/S1Cases/*.cs" />
     <ProjectReference Include="../../../src/Chaos.FeedSources/Chaos.FeedSources.csproj" />
   </ItemGroup>
 </Project>

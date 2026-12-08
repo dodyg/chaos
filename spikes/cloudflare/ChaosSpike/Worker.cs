@@ -36,7 +36,9 @@ public sealed class Worker : WorkerEntrypoint
             ctx.Request.Query.GetValueOrDefault("text") ?? "", ctx.Request.Query.GetValueOrDefault("zone") ?? "UTC")))
         .Get("/s1/recurrence", ctx => Run(S1Cases.Recurrence))
         .Get("/s1/routing", ctx => Run(S1Cases.Routing))
-        .Get("/s1/merge", ctx => Run(S1Cases.MergeCases));
+        .Get("/s1/merge", ctx => Run(S1Cases.MergeCases))
+        .Get("/s2/tz", ctx => Run(() => S2Cases.Tz(TimeZoneInfo.FindSystemTimeZoneById)))
+        .Get("/s2/custom", ctx => Run(() => S2Custom.Probe(TimeZoneInfo.FindSystemTimeZoneById)));
 
     public override Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext ctx)
         => Router.RunAsync(request, env, ctx);

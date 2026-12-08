@@ -90,3 +90,25 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - CF3: the three Microsoft.Extensions.AI agent-tool files stay out of anything the Worker references, so they move out of `Chaos.Application` (or into a desktop-only project).
   - Feeds are dropped (owner decision 2026-12-08, section 1.4): the four `/v1/web/feeds*` endpoints answer 501 on the Worker; `Chaos.FeedSources` is not referenced.
   - Time zones (S2) decide whether `QuickAddParser`, `RecurrenceCalculator` and `MeetingTime` run with IANA ids other than UTC.
+
+## S2 Time zones — FAIL (2026-12-08)
+
+- SharpFlare / NetWasm / wrangler / .NET SDK versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, .NET SDK 11.0.100.
+- What was built (paths): `spikes/cloudflare/shared/S1Cases/S2Cases.cs` (`/s2/tz`), `S2Custom.cs` (`/s2/custom`, the F2b probe), routes in `ChaosSpike/Worker.cs`,
+  reference output from `S1Reference/Program.cs` (`net11.0`, Windows).
+- Commands run (exact): `dotnet build -c Release -m:1`; `npx --yes wrangler dev --port N`; `curl http://localhost:N/s2/tz`; `/s2/custom`.
+- Observations:
+  - `GET /s2/tz`: **only `UTC` is found.** The other five zones (`Africa/Cairo`, `America/New_York`, `Europe/London`, `Asia/Jakarta`, `Australia/Lord_Howe`) each return
+    `type#35: The timezone is not present in the selected asset.` The `net11.0` reference finds all six (for example Cairo offsets `02:00 02:00 03:00 02:00`, London `00:00 00:00 01:00 00:00`).
+  - **F2a (NetWasm time-zone option):** NetWasm 0.16.0 has `NetWasmTimeZone` items and `NetWasmTimeZoneMode=Full`. With
+    `<NetWasmTimeZone Include="Africa/Cairo;America/New_York;Europe/London;Asia/Jakarta;Australia/Lord_Howe" />` the build succeeds and writes
+    `obj/.../ChaosSpike.wasm.tz-info` (**2,936,962 bytes** for 5 zones), but it is not copied into `build/worker/`, and the generated `shim.mjs` has `emptyFilesystem` with no
+    preopens, no environment and no sidecar mounting. NetWasm's host mounts the file into the guest file system (`netwasm/program-sidecar-materializer.mjs`) and sets `TZ`. SharpFlare 0.1.0's shim does neither,
+    so the option has no effect. Using it would mean patching the generated shim after every build. Not done: that is a workaround for a missing SharpFlare capability (rule 11).
+  - **F2b (rule data in C#):** `TimeZoneInfo.CreateCustomTimeZone` with an adjustment rule (US rules, as in `S2Custom.NewYork`) works on `net11.0` (offsets equal the system zone) and fails on NetWasm:
+    `type#7: Custom timezone definitions are not supported.` So generated rule data cannot produce a `TimeZoneInfo`; the Domain code that takes `TimeZoneInfo` parameters
+    (`MeetingTime`, `ReminderTiming`, `SummarySchedule`, `QuickAddParser.ToUtc`, and the `FindSystemTimeZoneById` calls in `QuickAddParser`, `RecurrenceCalculator`, `RecurrenceRule`) would have to change to an own zone type.
+  - Local time zone use in Domain (Grep of `TimeZoneInfo` in `src/Chaos.Domain`): 7 files.
+- Verdict against the pass criteria: **FAIL.** Not all IDs are found.
+- Consequence for phase C: without a fix, the Worker supports only `UTC` zone ids. Every feature that converts between an account's zone and UTC is affected: recurrence, quick add,
+  reminders and quiet hours, My Day and week boundaries, meeting free time, summaries. Options are listed in the progress note in CLOUDFLARE.md; the owner chooses.
