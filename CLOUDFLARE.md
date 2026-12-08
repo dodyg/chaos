@@ -867,10 +867,16 @@ Needs S1, S3, S4, S5 and S7 passed.
     Cloudflare dashboard (Workers → chaos-spike → Metrics → CPU time) or `wrangler tail` output.
   - **AES-GCM:** time to decrypt 1 MiB.
   - **SSE (S4.5):** whether a 5-minute connection stays open.
-- [ ] Use `wrangler tail chaos-spike` while measuring, and record any runtime exceptions.
+- [x] Use `wrangler tail chaos-spike` while measuring, and record any runtime exceptions.
 
 **Pass:** the bundle is under 10 MB, the warm p95 is under 200 ms for reads, the heaviest operation's CPU fits the
 Paid limits, and SSE survives 5 minutes.
+
+**Progress note 2026-12-08 (S10).** Result FAIL on stability, other numbers pass; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s10-deployed-measurements--fail-on-stability-other-numbers-pass-2026-12-08).
+- Two Workers were deployed instead of one combined Worker (`chaos-spike`, `chaos-spike-s7`). Bundle 4.6 MiB / 1.4 MiB gzipped, warm p95 about 90 to 147 ms, cold about 0.4 to 0.6 s, SSE stayed open 332 s with 11 of 11 events.
+- The deployed runtime failed intermittently: 500/503 and `typeId` / "nest more than 32 levels" exceptions after heavy requests, 404s from a Durable Object, two 21 s stalls. Not seen locally. Blocker until a minimal repro is found and reported upstream.
+- Remote resources to delete in S12: Workers `chaos-spike`, `chaos-spike-s7`, D1 `chaos-spike-db`.
+- Not done: no combined Worker, no D1 or R2 on the remote side, no 200-change merge, only 4 cold samples. Smallest next action: S12 review, then a repro of the stability bug.
 
 ### S11. Client compatibility checks (no Cloudflare needed; can run in parallel with S1–S9)
 
@@ -895,7 +901,7 @@ Paid limits, and SSE survives 5 minutes.
 
 ### S12. Review and cleanup
 
-- [ ] Fill in `docs/cloudflare-spikes.md` for S0–S11, and the go/no-go table in section 7.
+- [x] Fill in `docs/cloudflare-spikes.md` for S0–S11, and the go/no-go table in section 7.
 - [ ] Delete the remote spike resources only after the results are recorded. Deleting is irreversible, so list
   the resources first with `wrangler d1 list` and `wrangler r2 bucket list`, and delete only `chaos-spike*`
   names:

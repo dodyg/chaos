@@ -1,0 +1,12 @@
+{
+  "name": "chaos-spike-s7",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": true,
+  "build": { "command": "dotnet build S7Spike.csproj -c Release -m:1 && node patch-shim.mjs" },
+  "durable_objects": { "bindings": [
+    { "name": "STREAM", "class_name": "StreamDO" },
+    { "name": "HUB", "class_name": "AccountHubDO" }
+  ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] } ]
+}

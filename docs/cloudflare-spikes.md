@@ -305,3 +305,59 @@ Read-only review of `ChaosServiceClient.cs`, the PWA (`mobileData.js`, `usePwa.j
 - Guards on `/mcp` (before auth): TLS required outside development (400 `tls-required`), any `Origin` header refused (403 `cross-origin-refused`), `OPTIONS` refused (405). A 401 carries `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"`. A per-agent rate limit policy `mcp-agent` applies. Logs hold only tool name, agent and outcome.
 - **Consequence for CF13:** a hand-written JSON-RPC handler over Streamable HTTP (one POST, JSON or SSE reply) for `initialize`, `tools/list` and `tools/call`, with the schemas copied from the .NET server's `tools/list` output (capture it once and keep it as a fixture), plus the guards, well-known documents, `register` and the agent-picking consent page.
 - Not verified here: the exact protocol revision string and the default SDK methods (`ping`, notifications). Capture them from the running `Chaos.Server` in CF13 step 1.
+
+## S10 Deployed measurements — FAIL on stability, other numbers pass (2026-12-08)
+
+- Versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1. Measured from a client in Egypt, so every latency below includes about 50 ms of network time to the edge. Plan: Cloudflare Workers, account on a plan that allowed 390 ms of CPU per request (Paid limits applied; the account plan itself was not checked).
+- **Deviation from the plan:** no single combined Worker was built. Merging the five spike projects (two Durable Object sets, a JS module patch, D1 and R2 bindings) was not worth the time after S1, S3, S4, S5, S7 and S8 had each passed locally. Two Workers were deployed instead: `chaos-spike` (`spikes/cloudflare/ChaosSpike`, with the S1, S2 and S3 cases, no D1 binding) and `chaos-spike-s7` (`spikes/cloudflare/S7Spike`, Durable Objects and SSE, no D1 binding). The deploy configs are `wrangler.deploy.jsonc` in each. So the numbers cover the shared libraries, crypto and Durable Objects, not D1 or R2 on the remote side.
+- Remote resources created in this spike: Workers `chaos-spike` and `chaos-spike-s7` (the latter with two Durable Object classes, migration tag `v1`). Together with the S5 D1 database `chaos-spike-db`, all of these are deleted in S12.
+- Commands: `wrangler deploy -c wrangler.deploy.jsonc [--dry-run --outdir dist]`, `wrangler tail chaos-spike --format json`, and the Node scripts `ChaosSpike/measure.mjs`, `soak.mjs`, `soak2.mjs` and `S7Spike/sse5.mjs`.
+- Measurements:
+  - **Bundle size: pass.** `chaos-spike`: 4636.67 KiB total, 1442.71 KiB gzipped (under 3 MB and well under 10 MB). `chaos-spike-s7`: 1076.54 KiB, 326.38 KiB gzipped. Worker startup reported by wrangler: 1 ms.
+  - **Cold start:** the first request after a fresh deploy took 0.40, 0.48, 0.58 and 0.42 s total (curl `time_total`, including network), and 771 ms in the first node run. Only four or five samples after deploys, not after 15 minutes idle. The first request shows 186 ms of CPU in `wrangler tail`, later ones 0 to 15 ms.
+  - **Warm latency, `/s1/quickadd`, 100 to 200 requests:** p50 57 to 61 ms, p95 89 to 147 ms (one run: 90 ms), max 121 to 533 ms. `/s1/merge`: p50 54 to 58 ms, p95 68 to 107 ms. `/hello/x` p50 55 to 57 ms. This meets "p95 under 200 ms" including my network time.
+  - **CPU time (from `wrangler tail`):** quickadd 1 to 5 ms warm, merge 5 to 15 ms, recurrence 3 to 11 ms. `/s3/crypto` (RSA, ECDSA, HMAC, AES checks in one call) 226 to 390 ms CPU per call. The merge case here is the small S1 test, not a 200-change push, so the heaviest realistic operation is not yet measured.
+  - **AES-GCM 1 MiB:** `/s3/blob` (encrypt 1 MiB and return it) returned 200 for 100 of 100 requests, p50 about 57 ms. A real per-operation time could not be taken inside the Worker, because **timers read 0 ms in a deployed Worker** (the clock does not advance during CPU-only work). Only `wrangler tail` CPU time or an external clock measures CPU cost.
+  - **SSE (S4.5): pass.** An SSE connection to `AccountHubDO` through `chaos-spike-s7` stayed open for 332 s (5.5 minutes) and received all 11 events emitted at 30 s intervals (client `sse5.mjs`).
+- **Stability: FAIL.** The deployed Workers produced errors that never appeared in local `wrangler dev`:
+  - `chaos-spike`, runs in the order quickadd, merge, recurrence, then crypto: `/s3/crypto` returned 200 for 14 of 100 requests, 500 for 74 and 503 for 12. In a later 40-call soak the first failure came at request 13, in another at request 18. In two earlier runs `/hello/x` and `/s3/blob` then returned 500 for 100 of 100 requests, although a fresh deploy answered both 100% before the crypto calls. The failures were not reproduced in every run: a 400-request soak of `/hello/x`, a 100-request soak of `/s3/blob` and two 200-request soaks of quickadd on a healthy instance had no failures.
+  - `wrangler tail` showed `outcome: exception` with these messages: `TypeError: Cannot read properties of undefined (reading 'typeId')` (at `sharpflare_fetch` in the generated shim) and `Error: NetWasm export calls cannot nest more than 32 levels deep`. Failed calls show 0 ms CPU, so it is not a CPU limit. Turning `minify` off did not change it (same failure rate).
+  - `chaos-spike-s7`: in a 200-request soak of the hub emit route, 17 returned 404 (the Durable Object answered `NotFound`, which should be impossible for that path), and the first SSE connect attempt returned 404 once. The next ten requests and the retried SSE connection all succeeded.
+  - Two cold-start second requests took 21.2 s and 21.5 s (the other two took 0.19 to 0.5 s).
+  - The failure pattern looks like a wasm instance or handle table left in a bad state, with later requests on that instance failing until it is recycled. The exact trigger is not found. A heavy request (crypto, RSA key generation) seems to start it, and concurrency on the same isolate (the SSE client was connected during one soak) may play a part. It needs a smaller reproduction and a report to SharpFlare before phase C.
+- Verdict against the pass criteria: the bundle passes, warm p95 passes, CPU of the heaviest measured operation (merge) passes, and SSE survives 5 minutes. **Overall FAIL** because the deployed runtime throws intermittent exceptions and stalls, and a Worker that does this is not usable as a backend.
+- Consequence: the go/no-go row for "SharpFlare Worker is reliable when deployed" fails and is a **blocker** until understood. Next steps before phase C:
+  1. Build a minimal reproduction (one sync route plus one heavy async route, deployed) and find the trigger. Test whether the failure needs concurrency, heavy CPU or the async export path.
+  2. Report it to the SharpFlare and NetWasm authors with the two error messages and the repro.
+  3. Re-check on a newer NetWasm (0.16.1 failed to build with NWSDK108 earlier, so this may need an upstream fix).
+  4. Keep cold start and size numbers: size is fine, cold start about 0.4 to 0.6 s for the 4.6 MiB bundle.
+
+## S12 Review and go/no-go (2026-12-08)
+
+Every spike result is above. This table is the section 7 go/no-go. Phase C starts only when every **must** row is PASS and D-CF1 (NetWasm license) is answered.
+
+| Capability | Spike | Must / should | Result | Note |
+| --- | --- | --- | --- | --- |
+| Domain and Sync compile and match `net11.0` output | S1 | must | **PARTIAL** | Domain and Sync run under NetWasm and match, except what was dropped: `System.Xml` (so `Rocket.Syndication` and feeds), and the agent-tool files that need Microsoft.Extensions.AI. Owner decision taken: drop features NetWasm cannot run (rule 11). |
+| Time zones correct (directly or F2b) | S2 | must | **FAIL, resolved by decision** | Only UTC works on NetWasm. Owner chose an own zone type (`ChaosZone`, generated rule data) in CF3. Not yet built, so recurrence and planning are unproven until CF3. |
+| SHA-256, CSPRNG, AES-GCM | S3 | must | PASS | Also HMAC, RSA, ECDSA. `HKDF` missing. |
+| ECDSA P-256 | S3 | should | PASS | |
+| SSE streaming, same request and through DO | S4 | must | PASS locally, with a build patch | A JS module plus a post-build patch of the generated shim. SSE stayed open 332 s on a deployed Worker (S10). |
+| 50 MiB streamed download | S4.4 | must | PASS locally | R2 range streaming kept peak heap near one chunk. Not re-measured deployed. |
+| D1 typed reads and atomic batch | S5 | must | PASS | Remote D1 as well. Limits recorded (100 parameters, 2 MB row, 10 GB per database). |
+| EF Core SQLite generates working D1 SQL | S6b | must | PASS | EF Core itself cannot run in the Worker (S6a, expected). |
+| DO ordering and D1 access from DO | S7 | must | PASS locally, with a lock | A Durable Object does not serialize across D1 awaits: the in-DO lock is required. |
+| R2 per-part storage | S8 | must | PASS locally | Multipart and ranges need JS helpers. Phase C stores one R2 object per encrypted 1 MiB chunk. |
+| Outbound fetch | S9 | must | PASS | `CfFetch` only. `HttpClient` breaks module load. |
+| Bundle under 10 MB, CPU within limits | S10 | must | PASS | 4.6 MiB, 1.4 MiB gzipped. |
+| **Reliable when deployed** (added by S10) | S10 | must | **FAIL** | Intermittent 500/503, `typeId` and "nest more than 32 levels" exceptions, Durable Object 404s and 21 s stalls on deployed Workers. Not seen locally. |
+
+**Recommendation to the owner:** do not start phase C yet. The blocker is the S10 stability failure, not a missing feature. Before deciding:
+
+1. Build a minimal deployed repro and find the trigger (heavy request, concurrency, or the async export path). Report it to the SharpFlare and NetWasm authors.
+2. Re-test on a fixed NetWasm or SharpFlare release if one appears.
+3. If the runtime cannot be made reliable, the plan's fallback applies: run `Chaos.Server` in Cloudflare Containers instead of the native Worker.
+
+Other open owner decisions: D-CF1 (NetWasm license) blocks CF3. D-CF2 (email provider), D-CF3, D-CF5 and D-CF7 apply later.
+
+**Cleanup state:** the remote spike resources still exist and are listed here so nothing is lost: Workers `chaos-spike` and `chaos-spike-s7`, and D1 `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`). They are kept until the owner confirms deletion (deleting is irreversible), and they are useful for the stability repro. The local R2 bucket was never created remotely.
