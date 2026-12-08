@@ -8,7 +8,7 @@ namespace Chaos.Api.Conformance;
 /// <summary>What the desktop does once on a new account: register its device, bind the canonical ids, and sync the Inbox. Web writes need this first.</summary>
 internal sealed record SeededAccount(string Email, string Token, Guid DeviceId, Guid ProfileId, Guid PersonalSpaceId, Guid InboxId)
 {
-    private const int Schema = 4;
+    private const int Schema = 15;
     private static readonly Guid RawDevice = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     public static async Task<SeededAccount> CreateAsync(string? email = null)
