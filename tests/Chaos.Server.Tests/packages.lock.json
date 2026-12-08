@@ -991,6 +991,7 @@
           "Aspire.Npgsql.EntityFrameworkCore.PostgreSQL": "[13.6.5, )",
           "Chaos.Domain": "[0.2.1, )",
           "Chaos.FeedSources": "[0.2.1, )",
+          "Chaos.Server.Core": "[0.2.1, )",
           "Chaos.ServiceDefaults": "[0.2.1, )",
           "Chaos.Sync": "[0.2.1, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
@@ -1000,6 +1001,13 @@
           "OpenIddict.AspNetCore": "[7.8.0, )",
           "OpenIddict.Client.WebIntegration": "[7.8.0, )",
           "OpenIddict.EntityFrameworkCore": "[7.8.0, )"
+        }
+      },
+      "chaos.server.core": {
+        "type": "Project",
+        "dependencies": {
+          "Chaos.Domain": "[0.2.1, )",
+          "Chaos.Sync": "[0.2.1, )"
         }
       },
       "chaos.servicedefaults": {

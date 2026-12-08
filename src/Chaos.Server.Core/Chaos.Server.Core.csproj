@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Storage-agnostic server logic (CLOUDFLARE.md CF3). No ASP.NET, EF Core, Npgsql or OpenIddict. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>Chaos.Server</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Chaos.Domain\Chaos.Domain.csproj" />
+    <ProjectReference Include="..\Chaos.Sync\Chaos.Sync.csproj" />
+  </ItemGroup>
+
+  <!-- Fails the build if Core resolves a server-only package. -->
+  <Target Name="ChaosBanServerPackagesInCore" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <_ChaosBanned Include="@(ReferencePath);@(RuntimeCopyLocalItems)"
+                    Condition="$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.AspNetCore')) Or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.EntityFrameworkCore')) Or $([System.String]::Copy('%(Filename)').StartsWith('Npgsql')) Or $([System.String]::Copy('%(Filename)').StartsWith('OpenIddict'))" />
+    </ItemGroup>
+    <Error Code="CHAOS002" Condition="'@(_ChaosBanned)' != ''"
+           Text="Chaos.Server.Core resolves a banned server package (%(_ChaosBanned.Filename)). Core is storage- and host-agnostic (CLOUDFLARE.md CF3)." />
+  </Target>
+
+</Project>

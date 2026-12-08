@@ -5,6 +5,7 @@
   <Project Path="src/Chaos.FeedSources/Chaos.FeedSources.csproj" />
   <Project Path="src/Chaos.Sync/Chaos.Sync.csproj" />
   <Project Path="src/Chaos.ServiceDefaults/Chaos.ServiceDefaults.csproj" />
+  <Project Path="src/Chaos.Server.Core/Chaos.Server.Core.csproj" />
   <Project Path="src/Chaos.Server/Chaos.Server.csproj" />
   <Project Path="src/Chaos.AppHost/Chaos.AppHost.csproj" />
   <Project Path="src/Chaos.Desktop.Windows/Chaos.Desktop.Windows.csproj" />
@@ -13,6 +14,7 @@
   <Project Path="tests/Chaos.Application.Tests/Chaos.Application.Tests.csproj" />
   <Project Path="tests/Chaos.Infrastructure.Tests/Chaos.Infrastructure.Tests.csproj" />
   <Project Path="tests/Chaos.Sync.Tests/Chaos.Sync.Tests.csproj" />
+  <Project Path="tests/Chaos.Server.Core.Tests/Chaos.Server.Core.Tests.csproj" />
   <Project Path="tests/Chaos.Server.Tests/Chaos.Server.Tests.csproj" />
   <Project Path="tests/Chaos.Api.Conformance/Chaos.Api.Conformance.csproj" />
   <Project Path="tests/Chaos.Desktop.Tests/Chaos.Desktop.Tests.csproj" />

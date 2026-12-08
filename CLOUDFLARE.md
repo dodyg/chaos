@@ -1146,6 +1146,8 @@ Add progress notes under each heading.
   - Core builds for the netwasm target inside a scratch Worker.
   - The conformance suite against Chaos.Server is unchanged.
 
+**Progress note 2026-12-08 (CF3, slice 1: project and rows).** `src/Chaos.Server.Core` and `tests/Chaos.Server.Core.Tests` exist and are in `Chaos.slnx`. The row classes (`Entities.cs`, already free of EF attributes, so `OnModelCreating` needed no change) moved to `Chaos.Server.Core/Data/Rows/Rows.cs` and keep the namespace `Chaos.Server.Data`. Core has a build check (CHAOS002) that fails on `Microsoft.AspNetCore*`, `Microsoft.EntityFrameworkCore*`, `Npgsql*` and `OpenIddict*`. `dotnet ef migrations has-pending-model-changes` reports no changes; Chaos.Server and its tests build. Next: `ChaosZone` and `ITimeZoneSource`, then JSON context, ports, services (steps 3 to 5). Netwasm build of Core and the full `Chaos.Server.Tests` count are not yet re-run.
+
 ### CF4. D1 schema and query generation (`Chaos.Cloudflare.Schema`)
 
 - **Dependencies:** CF3 step 2 (rows in Core) and S6b.
