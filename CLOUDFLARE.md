@@ -1,0 +1,1245 @@
+# Cloudflare backend implementation plan: Chaos on Workers with SharpFlare
+
+This plan adds a second Chaos backend that runs natively on Cloudflare Workers. It is written in C# and compiled to
+WebAssembly with [SharpFlare](https://sebastienros.github.io/SharpFlare/). It exposes the **same HTTP API** as
+`src/Chaos.Server`, so the desktop app and the PWA work against either backend by changing only the base URL.
+
+The plan has two phases:
+
+- **Phase S (spikes):** throwaway experiments on the `cloudflare` branch. They prove or disprove the capabilities
+  the design depends on. Nothing in phase S is product code.
+- **Phase C (packages CF1–CF16):** the real implementation. It starts only after the spike go/no-go review
+  (section 7) passes.
+
+---
+
+## 0. How to use this plan (read before every step)
+
+1. **Branch.** All spike work happens on a new branch called `cloudflare`, created from `main` (step S0.1). Never
+   commit spike code to `main` or to any other branch. Phase C work also stays on `cloudflare`, or on short-lived
+   branches cut from it, until the owner says otherwise.
+2. **Read first.**
+   - Read sections 1–7 of this file once before you start.
+   - Read `AGENTS.md`. Its rules bind you: no Docker, the infrastructure-test parallelism limit, the verification
+     workflow, and PostgreSQL speed flags.
+   - At the start of each spike or package, read every source file it names. Do not code from the step list
+     alone.
+3. **One step at a time, in order.** Every spike and package lists its dependencies. If a step turns out to need
+   something from a later step, stop. Write the problem in the progress note and ask the owner. Do not reorder
+   quietly.
+4. **Progress notes.** Under each spike and package heading, add a dated progress note
+   (`**Progress note YYYY-MM-DD.**`). Say:
+   - what was done
+   - the real numbers: test counts, sizes in bytes, timings in ms
+   - what was not done, and why
+   - the smallest next action
+
+   Tick a step (`- [x]`) only when its exit criteria have been demonstrated. An untested assumption does not count
+   as done.
+5. **Spike results go in `docs/cloudflare-spikes.md`,** one section per spike, using the template in section 6.0.
+   The progress note in this file links to that section.
+6. **Never fake a capability.**
+   - If SharpFlare cannot do something, record exactly what failed: the command, the error text, the SharpFlare
+     version.
+   - Never replace a missing capability with something that only looks like it works. For example, never return
+     `200` from `/v1/web/events` with an empty body that closes immediately, and never skip encryption "for now".
+7. **Never commit secrets.** That covers `.dev.vars`, OAuth client secrets, the blob master key, signing keys,
+   test passwords, and Cloudflare API tokens. Every configuration file that holds one is git-ignored, and an
+   `.example` file is committed next to it.
+8. **Cloudflare resources.** Wrangler is installed and logged in.
+   - Check with `wrangler whoami` before the first remote command.
+   - Create only the resources this plan names, with the names this plan gives. Spike resources start with
+     `chaos-spike`.
+   - Delete spike resources at the end of phase S (step S12).
+   - Never touch any other Worker, D1 database, R2 bucket or DNS record in the account.
+9. **Verification.** Follow `AGENTS.md`: build affected projects and run focused tests by default. Run the full
+   gate only when the owner asks. Record actual test counts. A run that discovers zero tests is a failure.
+10. **Ask the owner** only about the decisions in section 4, or when this plan contradicts the code. Everything
+    else has a stated default. Use it.
+
+---
+
+## 1. Goal, scope, and "same API"
+
+### 1.1 Goal
+
+`Chaos.Cloudflare`, a SharpFlare Worker, serves:
+
+- every route that `Chaos.Server` serves (inventory in section 9)
+- with the same paths, methods, status codes, JSON field names, and problem-details shape
+- with the same cookie names, headers, and sign-in pages
+
+It also serves the PWA from `/app/` on the same origin.
+
+A Chaos desktop or PWA client pointed at the Worker's URL must not be able to tell which backend it talks to.
+
+### 1.2 How "same API" is proven
+
+A black-box conformance suite, `tests/Chaos.Api.Conformance` (package CF2), runs the same HTTP tests against a
+base URL. A package is done only when its conformance tests pass against **both** backends.
+
+### 1.3 In scope
+
+- The PWA API (`/v1/web/*`) and the PWA static files.
+- Desktop sync v1 and v2: push, pull, snapshot, streams, presence, and events.
+- Devices and account.
+- Spaces, invites, and members.
+- Blobs: upload sessions, parts, complete, encrypted download.
+- Agents and MCP.
+- Sign-in: email code, external providers, and the OAuth authorization server for desktop and MCP clients.
+- Feeds and the calendar cache.
+
+### 1.4 Out of scope (unless the owner adds them)
+
+- Migrating data between a running Chaos.Server and the Worker.
+- Running both backends against one shared database.
+- Multi-region replication beyond what D1 and Durable Objects give by default.
+- Changes to desktop or PWA behaviour, other than making the PWA build output configurable (CF1).
+
+---
+
+## 2. Facts this plan rests on
+
+Verify any fact you rely on before relying on it, because SharpFlare is a preview (`0.1.0-preview.1`).
+
+### 2.1 SharpFlare and NetWasm
+
+- **Compilation.** SharpFlare compiles C# ahead of time to one `wasm32` module through the NetWasm compiler
+  (`NetWasm.Sdk`). There is no Mono or CoreCLR.
+  - Target framework: `net10.0-netwasm`.
+  - Project SDK: `SharpFlare.Sdk` (for example `<Project Sdk="SharpFlare.Sdk/0.1.0-preview.1">`).
+  - Prerequisites: a .NET 10 SDK (`10.0.3xx` or newer) or .NET 11 SDK, and Node 20 or newer. The SDK fetches
+    `wasm-opt` itself.
+- **Programming model.**
+  - A `[Worker]` class derives from `WorkerEntrypoint` and overrides
+    `FetchAsync(CfRequest, CfEnv, CfExecutionContext)`.
+  - Routing uses `CfRouter`, with `.Get/.Post/.Any`, `:param`, `*wildcard`, and `.Use` middleware.
+  - Responses use `CfResponse` (`Json<T>(value, JsonTypeInfo<T>)`, `Text`, `Bytes`, `Empty`, `Redirect`, and so
+    on) plus `WithHeader`.
+  - Requests use `CfRequest` (`Method`, `Path`, `Url`, `Headers`, `Query`, `TextAsync`, `BytesAsync`,
+    `JsonAsync<T>`).
+  - Headers use `CfHeaders` (`Get`, `Set`, `Append`, `GetAll`). There is no cookie API, so cookies are parsed from
+    headers.
+- **Not supported.**
+  - Reflection-based JSON. Every serialized type needs a `JsonSerializerContext`.
+  - EF Core: the limitations page says it "will not compile or run under NetWasm".
+  - `Reflection.Emit`, `Expression.Compile()`, `dynamic`, and reflection-based DI.
+  - `System.IO.File`, `System.Net.Sockets`, and threads.
+  - `.Result` or `.Wait()` on an incomplete task, which deadlocks.
+- **Bindings.**
+  - D1: `env.GetD1` returns `CfD1Database`, with `Prepare/Bind/RunAsync/AllAsync/FirstAsync/BatchAsync` and
+    `DeserializeResults(JsonTypeInfo<T>)`.
+  - R2: `env.GetBucket` returns `CfR2Bucket`, with `PutAsync` (string or `byte[]`), `GetAsync`, `HeadAsync`,
+    `ListAsync`, `DeleteAsync`. Bodies are buffered, and multipart is not documented.
+  - KV, Queues, and cron (`ScheduledAsync`).
+  - Durable Objects: `[DurableObject]` and `DurableObjectBase`.
+    - `State.Storage` is key-value only, with alarms. SQL storage is not exposed in C#.
+    - Hibernatable WebSockets: `State.AcceptWebSocket` and `WebSocketMessageAsync`.
+    - `State.BlockConcurrencyWhileAsync`.
+  - Outbound HTTP: `CfFetch.FetchAsync(url, CfFetchInit)`.
+  - Escape hatch: `env.GetRawBinding(name)` returns a raw `JSObject`. `CfRequest`, `CfResponse` and `CfEnv` have
+    constructors that take a `JSObject`.
+- **Not documented.** Each of these is a spike:
+  - streaming responses or Server-Sent Events
+  - `System.Security.Cryptography`
+  - `TimeZoneInfo` data
+  - `HttpClient`
+  - user-level `[JSImport]` or custom JS modules
+  - `ProjectReference` to ordinary libraries
+  - Durable Object access to other bindings (D1, R2)
+  - the static assets binding
+- **Limits.**
+  - Bundle: 3 MB gzipped on Free, 10 MB on Paid.
+  - Memory: 128 MB per isolate.
+  - CPU: 10 ms per request on Free; 30 s by default on Paid, configurable to 5 minutes.
+  - `compatibility_date` must be `2025-06-01` or later. Use `2026-01-01`.
+- **License.**
+  - SharpFlare is MIT.
+  - The NetWasm compiler uses the NetWasm Community License 1.0. It is free only for organizations under 250
+    employees and under USD 10M revenue, excluding governments. Owner decision D-CF1.
+- **Local loop** ([developing guide](https://sebastienros.github.io/SharpFlare/guide/developing/)):
+  - `wrangler dev` runs the `build.command` from `wrangler.jsonc` and serves `http://localhost:8787`.
+    `dotnet build -t:WranglerDev` does the same.
+  - `dotnet build -t:GenerateWranglerConfig` writes a starter `wrangler.jsonc`.
+  - Secrets for local runs go in a git-ignored `.dev.vars` file and are read with `env.GetSecret`.
+  - Debug builds skip `wasm-opt`. Use `-c Release` for size and performance numbers.
+  - Cron handlers are tested with `wrangler dev --test-scheduled` and
+    `curl "http://localhost:8787/__scheduled?cron=..."`.
+  - Workers AI, Vectorize, and Hyperdrive need a remote binding. D1, R2, KV, Queues, Durable Objects and WebSockets
+    run locally.
+
+### 2.2 Chaos.Server today (read the files named)
+
+- **Host.**
+  - `src/Chaos.Server/Program.cs` is an ASP.NET Core minimal-API app with EF Core and Npgsql
+    (`ChaosDbContext`).
+  - OpenIddict is the authorization server and the external-provider client.
+  - Cookie auth (`chaos.web`) serves the PWA, with antiforgery and rate limiting.
+  - It also serves the ModelContextProtocol SDK at `/mcp`, and the PWA static files under `/app`.
+- **Tables.** `src/Chaos.Server/Data/ChaosDbContext.cs` has 17 tables: Accounts, AccountLogins, Devices,
+  EmailCodes, AuditEvents, SyncStreams, SyncEntities, SyncChanges, SpaceMembers, SpaceInvites, Agents, Blobs,
+  BlobObjects, BlobDeletions, AttachmentBlobBindings, BlobUploads, BlobParts. There are also the OpenIddict tables.
+  Three columns are `jsonb`.
+- **Concurrency.**
+  - The server uses interactive transactions with `SELECT … FOR UPDATE`, for example in
+    `src/Chaos.Server/Api/AccountDeletion.cs` and `src/Chaos.Server/Blobs/BlobService.cs` (lines ~329, ~470).
+  - It uses `ExecuteUpdate`/`ExecuteDelete` and raw SQL (`SqlQuery`, `FromSqlInterpolated`).
+  - D1 has **no interactive transactions**, only atomic `batch`. Section 3.4 replaces row locks with Durable
+    Objects.
+- **Realtime.**
+  - `src/Chaos.Server/Sync/SyncEvents.cs` writes `text/event-stream`.
+  - `SyncBroadcaster` and `SyncNotificationListener` use PostgreSQL `LISTEN/NOTIFY` (`chaos_seq`,
+    `chaos_membership`).
+  - The PWA's `/v1/web/events` is in `src/Chaos.Server/Web/WebEvents.cs`.
+  - The design is in PLAN3 §7.8.
+- **Authentication.**
+  - `src/Chaos.Server/Auth/AuthSetup.cs` runs authorization code with PKCE and refresh tokens.
+    - Access tokens last 15 minutes and refresh tokens 90 days.
+    - Endpoints are `/connect/authorize`, `/connect/token` and `/connect/revocation`.
+    - External providers are Google, Microsoft, GitHub and Apple.
+  - `McpAuth.cs` adds `/connect/register` (dynamic client registration) and the
+    `/.well-known/oauth-protected-resource` endpoints.
+  - The email code sign-in pages are in `AuthEndpoints.cs`. They use Data Protection for a pending-link cookie.
+- **Desktop token handling.** The desktop treats tokens as opaque: `src/Chaos.Infrastructure/Service/ChaosServiceClient.cs`
+  does not parse JWTs. Spike S11 confirms this. The Worker may therefore issue its own opaque tokens.
+- **Blobs.**
+  - Blobs are encrypted with AES-GCM: `src/Chaos.Server/Blobs/BlobCrypto.cs`, with 1 MiB chunks, a 12-byte nonce,
+    a 16-byte tag, and a 32-byte key.
+  - The master key comes from `KeyVault:MasterKeyPath` (`BlobAdapters.cs`).
+  - Uploads come in 1 MiB parts (`Blob:PartSize`), up to 100 MiB (`Blob:MaxBlobBytes`).
+  - ClamAV scanning goes over TCP (`ClamAvScanner`), with an EICAR stub in development.
+- **Crypto in use.** `SHA256.HashData`, `RandomNumberGenerator`, `AesGcm`, and Data Protection. OpenIddict uses
+  RSA or ECDSA signing and encryption certificates.
+- **Shared libraries.** The server references `Chaos.Domain`, `Chaos.Sync`, `Chaos.FeedSources`, and
+  `Chaos.Application` (through FeedSources). All target `net11.0`.
+  - `Chaos.Domain` uses `TimeZoneInfo.FindSystemTimeZoneById` with IANA IDs (`RecurrenceCalculator`,
+    `QuickAddParser`, `MeetingTime`).
+  - It uses `Regex` with match timeouts and `SHA256`.
+- **PWA.**
+  - The PWA is `src/Chaos.Web` (Vite and React). `vite.config.js` writes to `../Chaos.Server/wwwroot/app` with
+    `base: "/app/"` and generates `sw.js`.
+  - It calls `/v1/web` on the same origin (`src/mobileData.js`), sending the `Chaos-Web-Device` header and an
+    antiforgery header named by `/v1/web/session`.
+  - The DTO contract is `src/Chaos.Web/contract/web-dto.json`, checked by `tests/Chaos.Server.Tests/WebContractTests.cs`.
+- **Build rules.**
+  - `Directory.Build.props` sets C# 15, warnings as errors, lock files, and `RuntimeIdentifiers=win-x64`.
+  - `Directory.Packages.props` uses central package management.
+  - `Directory.Build.targets` fails any project that resolves EF Core unless it sets `ChaosAllowEfCore=true`.
+  - `global.json` pins SDK `11.0.100` with `rollForward: disable`.
+  - Spikes live under `spikes/<name>/`, each with its own `Directory.Packages.props` (see `spikes/phase3-mcp-http`).
+
+---
+
+## 3. Target architecture
+
+```
+                       ┌──────────────────────── Cloudflare ────────────────────────┐
+ Desktop / PWA / MCP ──►  Worker "chaos" (SharpFlare, net10.0-netwasm)                │
+                       │   ├─ Static assets: /app/** (PWA build)                       │
+                       │   ├─ CfRouter: /v1, /v2, /v1/web, /signin, /connect, /mcp …   │
+                       │   ├─ Chaos.Server.Core (shared C# services, ports)            │
+                       │   ├─ D1 adapter  ──► D1 "chaos" (SQLite)                      │
+                       │   ├─ R2 adapter  ──► R2 "chaos-blobs" (encrypted parts)       │
+                       │   ├─ StreamDO  (one per sync stream: ordering + seq)          │
+                       │   ├─ AccountHubDO (one per account: events, presence)         │
+                       │   ├─ Cron / Queue: blob deletion, cleanup, expiry             │
+                       │   └─ CfFetch ──► email API, OAuth providers, feeds, (scanner) │
+                       └─────────────────────────────────────────────────────────────┘
+
+ Chaos.Server (unchanged API) ── Chaos.Server.Core ── EF Core/Npgsql adapter ── PostgreSQL
+```
+
+### 3.1 Projects
+
+| Project | TFM | Purpose |
+| --- | --- | --- |
+| `src/Chaos.Server.Core` (new, CF3) | `net11.0` plus the netwasm TFM from S1 | Storage-agnostic server logic: sync, spaces, agents, web read model, web writes, blobs, auth rules. Depends only on ports (interfaces), `Chaos.Domain` and `Chaos.Sync`. Source-generated JSON contexts. No ASP.NET, no EF. |
+| `src/Chaos.Server` (existing) | `net11.0` | ASP.NET host plus adapters: EF Core/Npgsql, OpenIddict, cookies, SMTP, ClamAV, S3. Calls Core. Its API must not change. |
+| `src/Chaos.Cloudflare` (new, CF5) | `net10.0-netwasm` | SharpFlare Worker: routing, HTTP mapping, D1/R2/DO/Queue adapters, auth on Workers. Calls Core. |
+| `src/Chaos.Cloudflare.Schema` (new, CF4) | `net11.0`, `ChaosAllowEfCore=true` | Design-time only. EF Core with SQLite models the D1 schema and generates (a) D1 migration SQL and (b) the generated query file used by the Worker (S6b). Never referenced by the Worker. |
+| `src/Chaos.Web` (existing, CF1) | — | PWA. Build output folder and base become parameters. |
+| `tests/Chaos.Api.Conformance` (new, CF2) | `net11.0` | Black-box HTTP tests. The base URL comes from an environment variable. |
+| `tests/Chaos.Server.Core.Tests` (new, CF3) | `net11.0` | Unit tests for Core against in-memory port fakes. |
+
+### 3.2 Data access: EF Core where it can run, generated SQL where it cannot
+
+- `Chaos.Server` keeps EF Core and Npgsql.
+- The Worker cannot run EF Core (section 2.1; S6a records the actual failure). The SQL for D1 is still never
+  written by hand. `Chaos.Cloudflare.Schema` holds an EF Core **SQLite** model of the same row types and generates
+  two things:
+  1. **Migrations.** `dotnet ef migrations add` and then a script, split into D1 migration files under
+     `src/Chaos.Cloudflare/migrations/NNNN_name.sql`. These are applied with `wrangler d1 migrations apply`.
+  2. **Queries.** A generator console (`Chaos.Cloudflare.Schema` with `generate-queries`) holds every query the
+     Worker needs as a LINQ expression against the SQLite model. It calls `ToQueryString()`, rewrites the
+     parameters to D1's positional `?1, ?2 …`, and writes `src/Chaos.Cloudflare/Data/D1Queries.g.cs`. That file
+     contains SQL constants, parameter order, and row records with a `JsonSerializerContext`.
+     - Inserts and updates are generated from the model metadata (table, columns, keys).
+     - `ExecuteUpdate`/`ExecuteDelete` shapes are generated by a small statement builder over the same metadata.
+       Spike S6b proves this approach.
+- Row types (POCOs without EF attributes) move to `Chaos.Server.Core/Data/Rows`. Both DbContexts configure them
+  with the fluent API.
+  - The Npgsql model must stay byte-identical: after the move, `dotnet ef migrations add NoChange` must produce an
+    empty migration. Delete it afterwards.
+
+### 3.3 Type mapping (PostgreSQL to D1/SQLite)
+
+| PostgreSQL / C# | D1 column | Rule |
+| --- | --- | --- |
+| `uuid` / `Guid` | `TEXT` | Lowercase `D` format (`xxxxxxxx-xxxx-…`). Generated queries compare as text. |
+| `timestamptz` / `DateTimeOffset` | `INTEGER` | Unix milliseconds UTC. EF value converter in the schema model. Never store offsets. |
+| `date` / `DateOnly` | `TEXT` | `yyyy-MM-dd`. |
+| `jsonb` | `TEXT` | JSON text. Query with SQLite `json_extract` only if a generated query needs it. |
+| `bigint` seq / `long` | `INTEGER` | — |
+| `bytea` / `byte[]` | `BLOB` | Prefer R2 for anything over 64 KiB. |
+| `bool` | `INTEGER` | 0 or 1. |
+| `citext` / case-insensitive email | `TEXT COLLATE NOCASE` | Only if the Npgsql model uses one. Check `ChaosDbContext`. |
+
+### 3.4 Concurrency without row locks
+
+D1 offers single statements and atomic `batch([...])`. It has no `BEGIN … FOR UPDATE … COMMIT`. Replace each
+interactive transaction like this:
+
+1. **One writer per stream.** Every write that the server does today under `SyncStreams … FOR UPDATE` goes through
+   that stream's `StreamDO`: push, blob completion, moves, restore, and eviction.
+   - The Worker forwards the request to `env.GetDurableObject("STREAMS").GetByName(streamId)`.
+   - The DO is single-threaded, which serializes writers.
+   - The DO reads current state from D1, computes the change with Core, and commits everything with **one**
+     `BatchAsync`. That includes seq allocation (`UPDATE SyncStreams SET Seq = Seq + n … WHERE Id = ?1 AND Seq = ?2`
+     as an optimistic guard).
+   - If the guard updates 0 rows, the DO reloads and retries, at most 3 times, then fails with 503.
+2. **Several streams** (account deletion, moves between spaces): take the DOs in ascending stream ID order, the
+   same order `AccountDeletion.cs` locks rows today. Use a short lease row
+   (`StreamLeases(StreamId, Holder, ExpiresAt)`) acquired through each DO. Do the D1 batch, then release.
+   - If a lease cannot be taken in 5 s, abort with 503.
+   - If this turns out to be impossible, stop and ask the owner. Do not drop the locking.
+3. **Account-level counters** (`StorageBytes`) are updated in the same batch, with a guarded `UPDATE`.
+
+### 3.5 Realtime
+
+- `AccountHubDO` (one per account) replaces `SyncBroadcaster` and `SyncNotificationListener`.
+  - After a `StreamDO` commits, it calls `AccountHubDO.notify(stream, seq)` for every member account. It gets
+    members from D1 and keeps a cache in DO storage, invalidated on membership change.
+  - Membership changes call `notify(membership, version)`.
+  - Presence lives in the hub.
+- The client-facing event endpoints (`/v1/web/events`, `/v1/sync/events`, `/v2/sync/events`) must keep their
+  `text/event-stream` contract. How the hub streams to an open SSE response depends on spike S4.
+  - If S4 shows SharpFlare can return a streaming body, the endpoint is proxied to the hub, which writes events to
+    the open stream.
+  - If S4 fails, **stop and take decision D-CF4 to the owner**. The API cannot stay the same without streaming.
+
+### 3.6 Authentication on Workers
+
+- **Web session.**
+  - Cookie `chaos.web`, `Path=/v1/web`, `HttpOnly`, `SameSite=Lax`, `Secure`, 30-day sliding expiry. This matches
+    `WebSessionSetup`.
+  - The value is a random 32-byte token, base64url-encoded. D1 table `WebSessions` stores the SHA-256 of the token,
+    the account, the device, and the expiry. There is no Data Protection.
+- **Antiforgery.** `/v1/web/session` returns the same header name and token shape as today. Read
+  `WebSession.GetSession` and `WebAntiforgery`. The token is random, stored hashed with the session, and checked
+  on every POST.
+- **Desktop and MCP OAuth.**
+  - The Worker implements authorization code with PKCE (S256 only), refresh, revocation, and `/connect/register`
+    with the same validation rules as `AuthSetup.cs` and `McpAuth.cs`.
+  - Access and refresh tokens are **opaque reference tokens**: random 32 bytes, stored as SHA-256 in D1
+    `OAuthTokens`, with the same lifetimes (15 minutes and 90 days) and refresh rotation.
+  - This needs only SHA-256 and a CSPRNG, not RSA or JWT. S3 must still pass for the providers below.
+- **External providers.** Google, Microsoft and GitHub use plain OAuth code flow over `CfFetch`. Apple needs an
+  ES256 client-secret JWT, so ECDSA P-256 must work (S3). If it does not, take D-CF6 to the owner.
+- **Email codes.** Same rules as `EmailCodeService.cs`: length, attempts, expiry, and the throttle in
+  `SignInThrottle`. Delivery goes through the email provider from D-CF2.
+
+---
+
+## 4. Owner decisions needed
+
+Each decision has a default. Phase S does not need any answers. Ask before the phase C package that needs the
+decision, and record answers in `docs/decisions.md`.
+
+| ID | Question | Default if unanswered | Needed by |
+| --- | --- | --- | --- |
+| D-CF1 | Does the organization qualify for the free NetWasm Community License (under 250 employees and under USD 10M revenue, not government)? If not, buy a commercial license or stop. | **Blocking.** Phase S is evaluation (30 days allowed); phase C must not start without an answer. | Before CF3 |
+| D-CF2 | Which email API sends sign-in codes and invites from the Worker? | Cloudflare Email Service if available on the account, otherwise ask. | CF6 |
+| D-CF3 | Malware scanning of uploads on Cloudflare: (a) none, blobs marked unscanned; (b) ClamAV in a Cloudflare Container reached over HTTP; (c) external scanning API. | (b) | CF12 |
+| D-CF4 | Only if S4 fails: SSE cannot be produced. Accept a changed realtime contract (WebSockets or long polling, changing desktop and PWA), or stop the native Worker approach and fall back to Chaos.Server in Cloudflare Containers? | Stop and ask. No default. | After S4 |
+| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. | Paid | S10 |
+| D-CF6 | Only if ECDSA fails in S3: drop Sign in with Apple on Cloudflare, or sign through WebCrypto interop (S3b)? | WebCrypto interop if S3b passes, otherwise drop Apple. | CF6 |
+| D-CF7 | Public hostname for the Worker, for example `chaos-cf.example.com`. `Sharing:PublicBaseUrl` needs it for invite links. | `*.workers.dev` until set | CF15 |
+
+---
+
+## 5. Repository conventions for the Cloudflare work
+
+- **Spike folder.** `spikes/cloudflare/` contains:
+  - its own `Directory.Build.props`, which must **not** import the root one, because the root one sets
+    `RuntimeIdentifiers=win-x64` and lock files
+  - `Directory.Packages.props` with `ManagePackageVersionsCentrally=false`
+  - `.gitignore` covering `build/`, `dist/`, `.wrangler/`, `.dev.vars`, `bin/`, `obj/`, and `node_modules/`
+- **Worker project in phase C.** `src/Chaos.Cloudflare` also gets its own `Directory.Build.props` that imports the
+  root one and then clears what netwasm cannot use. Decide in S1 which properties must be cleared:
+  `RuntimeIdentifiers`, possibly `RestorePackagesWithLockFile`.
+  - Keep `TreatWarningsAsErrors=true` and `Nullable=enable`.
+  - The Worker is **not** added to `Chaos.slnx` until S10 shows it builds cleanly in CI conditions. Until then it
+    builds with its own script `eng/verify-cloudflare.ps1` (CF5).
+- **Worker coding rules.** Put these in `src/Chaos.Cloudflare/README.md`:
+  1. Every JSON type is listed in a `JsonSerializerContext`. Never call `JsonSerializer` without a `JsonTypeInfo`.
+  2. No `.Result`, `.Wait()`, `GetAwaiter().GetResult()`, `Thread`, `Timer`, `Task.Run`, or `Parallel`.
+  3. No statics that hold a `CfRequest`, `CfResponse`, `CfEnv` or JS handle. Static `CfRouter` instances are
+     allowed, as in the template.
+  4. Never log tokens, codes, cookies, the master key, or request bodies (PLAN2 §8.5).
+  5. Error responses use the problem-details JSON shape of Chaos.Server: `type`, `title`, `status`, `detail`.
+     Capture real examples from Chaos.Server in CF2 and match them.
+  6. Every D1 statement comes from `D1Queries.g.cs`. A hand-written SQL string in the Worker is a review failure.
+     If a query is missing, add it to the generator.
+- **Wrangler resource names.**
+  - Spikes: Worker `chaos-spike`, D1 `chaos-spike-db`, R2 `chaos-spike-blobs`, queue `chaos-spike-jobs`.
+  - Phase C: Worker `chaos`, D1 `chaos`, R2 `chaos-blobs`, queue `chaos-jobs`. Add the environments
+    `staging` and `production` in CF15.
+
+---
+
+## 6. Phase S: spikes (branch `cloudflare`)
+
+**Purpose.** Spikes prove or disprove what phase C needs. Each spike says:
+
+- what to build
+- the exact commands
+- the pass and fail criteria
+- what to record
+- what to do on failure
+
+Spikes run in order S0 to S12, except where a spike says it may run in parallel.
+
+### 6.0 Result template for `docs/cloudflare-spikes.md`
+
+```markdown
+## S<n> <title> — PASS | FAIL | PARTIAL (YYYY-MM-DD)
+
+- SharpFlare / NetWasm / wrangler / .NET SDK versions:
+- What was built (paths):
+- Commands run (exact):
+- Observations (numbers: bytes, ms, counts; exact error text):
+- Verdict against the pass criteria:
+- Consequence for phase C (which section of CLOUDFLARE.md changes, if any):
+```
+
+### S0. Branch, tooling, hello Worker
+
+- [ ] **S0.1 Create the branch.** If the working tree has uncommitted changes, stop and ask the owner what to do
+  with them. Do not stash or discard them yourself.
+  ```powershell
+  git status --short
+  git fetch origin
+  git switch -c cloudflare origin/main
+  ```
+  If `CLOUDFLARE.md` is not on `main`, copy it from the branch where it was written, commit it as the first commit
+  (`Add the Cloudflare backend plan`), and push nothing until asked.
+- [ ] **S0.2 Check the tools.** Record every version in the S0 result.
+  ```powershell
+  dotnet --version            # must print 11.0.100 (global.json)
+  node --version              # 20 or newer
+  wrangler --version
+  wrangler whoami             # must show the logged-in account; stop if not logged in
+  ```
+- [ ] **S0.3 Install the templates and scaffold.**
+  ```powershell
+  dotnet new install SharpFlare.Templates --prerelease
+  New-Item -ItemType Directory -Force spikes/cloudflare
+  ```
+  Create `spikes/cloudflare/Directory.Build.props`:
+  ```xml
+  <Project>
+    <PropertyGroup>
+      <Nullable>enable</Nullable>
+      <ImplicitUsings>enable</ImplicitUsings>
+      <LangVersion>latest</LangVersion>
+    </PropertyGroup>
+  </Project>
+  ```
+  Create `spikes/cloudflare/Directory.Packages.props`:
+  ```xml
+  <Project>
+    <PropertyGroup>
+      <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+  </Project>
+  ```
+  Create `spikes/cloudflare/.gitignore` with the lines `build/`, `dist/`, `.wrangler/`, `.dev.vars`, `bin/`, `obj/`,
+  `node_modules/`. Then scaffold:
+  ```powershell
+  Set-Location spikes/cloudflare
+  dotnet new sharpflare-http -n ChaosSpike
+  Set-Location ChaosSpike
+  ```
+- [ ] **S0.4 Run locally** (developing guide).
+  - If `wrangler.jsonc` is missing, generate it with `dotnet build -t:GenerateWranglerConfig`.
+  - Make sure it contains `"main": "build/worker/shim.mjs"`, `"compatibility_date": "2026-01-01"`, and
+    `"build": { "command": "dotnet build ChaosSpike.csproj -c Release" }`.
+  - Rename `"name"` to `chaos-spike`.
+  ```powershell
+  wrangler dev                 # or: dotnet build -t:WranglerDev
+  ```
+  In a second terminal:
+  ```powershell
+  curl.exe -s http://localhost:8787/
+  curl.exe -s http://localhost:8787/hello/chaos
+  ```
+- [ ] **S0.5 Try the fast inner loop.** Release runs `wasm-opt`, which is slow.
+  - Test whether a second environment with a Debug build command works:
+    `"env": { "fast": { "build": { "command": "dotnet build ChaosSpike.csproj" } } }`, then
+    `wrangler dev --env fast`.
+  - Record whether Wrangler accepts `build` per environment and how long the Release and Debug rebuilds take.
+  - If it does not work, the inner loop is `wrangler dev` with Release. Record the rebuild time.
+- [ ] **S0.6 Measure size.**
+  ```powershell
+  wrangler deploy --dry-run --outdir dist
+  ```
+  Record the size of `dist/` (raw and gzipped) and of `build/worker/*.wasm`.
+
+**Pass:** both curls return the template's responses locally, and the dry run succeeds. **Fail:** record the error
+and stop phase S. Everything else depends on S0.
+
+### S1. Shared libraries under NetWasm (Chaos.Domain, Chaos.Sync, Chaos.Application, Chaos.FeedSources)
+
+**Goal.** Find how the existing `net11.0` libraries can be compiled into the Worker, and whether they run.
+
+- [ ] **S1.1 Plain `ProjectReference`.** Add a reference to `../../../src/Chaos.Domain/Chaos.Domain.csproj` in
+  `ChaosSpike.csproj`. Build with `dotnet build -c Release`. Record the result. A `net11.0` library is expected to
+  fail against `net10.0-netwasm`. Also check whether the root `Directory.Build.props` (picked up by the
+  `src/Chaos.Domain` project) breaks the build.
+- [ ] **S1.2 Multi-targeting.** On a scratch copy only, do not commit changes to `src/`: add
+  `<TargetFrameworks>net11.0;net10.0-netwasm</TargetFrameworks>` to a copy of `Chaos.Domain.csproj` under
+  `spikes/cloudflare/shared/Chaos.Domain.Netwasm/Chaos.Domain.Netwasm.csproj`. It compiles the original sources
+  through `<Compile Include="../../../../src/Chaos.Domain/**/*.cs" />`. Try both:
+  - (a) `TargetFramework=net10.0` (plain) referenced from the Worker
+  - (b) `net10.0-netwasm` with `Sdk="SharpFlare.Sdk"`, or whichever SDK the NetWasm docs require for libraries
+
+  Record which compiles and links.
+- [ ] **S1.3 Language and API level.**
+  - The repo uses C# 15 and .NET 11 APIs. Record every compile error caused by `net10.0`: missing APIs, C# version.
+    That list is the porting cost of keeping shared code compatible with `net10.0`.
+  - If a .NET 11-based netwasm TFM exists (check the NetWasm docs and NuGet for `net11.0-netwasm`), test it and
+    prefer it.
+- [ ] **S1.4 Repeat for `Chaos.Sync`, `Chaos.Application`, `Chaos.FeedSources`.** For FeedSources, check whether
+  `Rocket.Syndication` compiles under NetWasm, since it may use reflection.
+- [ ] **S1.5 Run real code.** Add routes to `ChaosSpike`:
+  - `GET /s1/quickadd?text=…&zone=Africa/Cairo` runs `QuickAddParser` and returns the parsed result as JSON.
+  - `GET /s1/recurrence` runs `RecurrenceCalculator` on three fixed rules (daily, weekly on Mon/Wed, monthly on
+    the last Friday) and returns the next 5 dates.
+  - `GET /s1/routing` runs the routing table from `Chaos.Sync` (PLAN3 §7.3) on 5 fixed changes and returns the
+    target streams.
+  - `GET /s1/merge` runs the `Chaos.Sync` merge or apply logic on the fixtures that `tests/Chaos.Sync.Tests` uses.
+    Pick 3 cases.
+
+  Compare each output with the same code run on `net11.0`. Write a 20-line console app under
+  `spikes/cloudflare/S1Reference/` and diff the JSON.
+- [ ] **S1.6 Size.** Release-build size of the `.wasm` with all four libraries, and the gzipped dry-run size.
+
+**Pass:** all four libraries compile into the Worker by one documented method, every S1.5 output equals the
+`net11.0` output, and the gzipped size is under 10 MB.
+
+**Partial:** some libraries need source changes. List each change; phase C makes them in CF3.
+
+**Fail:** Domain or Sync cannot be compiled by any method. Stop phase S and report. The native approach loses its
+main benefit.
+
+### S2. Time zones
+
+- [ ] Add `GET /s2/tz` returning, for each of `UTC`, `Africa/Cairo`, `America/New_York`, `Europe/London`,
+  `Asia/Jakarta`, `Australia/Lord_Howe`:
+  - whether `TimeZoneInfo.FindSystemTimeZoneById` succeeds
+  - the UTC offset at four fixed instants around 2026 DST changes (`2026-03-08T07:30Z`, `2026-03-29T00:30Z`,
+    `2026-10-25T00:30Z`, `2026-11-01T05:30Z`)
+  - `TimeZoneInfo.ConvertTime` of `2026-07-01T12:00Z`
+- [ ] Compare with `net11.0` on Windows.
+
+**Pass:** all IDs are found and every offset matches.
+
+**Fail** (time zones missing or wrong): test fallback F2a, then F2b, and record which works.
+
+- **F2a.** Check NetWasm for a time-zone data option, such as an MSBuild property or invariant-mode setting.
+- **F2b.** Embed IANA tzdb rules as generated C# data. Write a small generator under
+  `spikes/cloudflare/S2TzGen/`. It reads the .NET 11 `TimeZoneInfo` adjustment rules on the build machine for the
+  zones Chaos needs and emits a `ZoneTable.g.cs`. Put a `ITimeZoneSource` port in front of
+  `FindSystemTimeZoneById`.
+  - That port is a Core change. List every call site: `RecurrenceCalculator`, `RecurrenceRule`, `QuickAddParser`,
+    `MeetingTime`, and `SavedViewMatch` in the server.
+  - Record the binary size cost.
+
+### S3. Cryptography
+
+- [ ] Add `GET /s3/crypto` that runs, and returns pass or fail plus timing for each:
+  1. `SHA256.HashData` on 1 MiB, compared with a known digest.
+  2. `HMACSHA256` with a fixed key, compared with RFC 4231 test case 2.
+  3. `RandomNumberGenerator.GetBytes(32)` twice: different results, not all zero. Also `RandomNumberGenerator.GetInt32`.
+  4. `AesGcm` (32-byte key, 12-byte nonce, 16-byte tag): encrypt and decrypt 1 MiB, then decrypt a ciphertext
+     produced by `src/Chaos.Server/Blobs/BlobCrypto.cs` on `net11.0`. Generate the fixture with a console under
+     `spikes/cloudflare/S3Fixtures/`. Also confirm a tampered tag throws.
+  5. `ECDsa` P-256 sign and verify (ES256), plus import of a PKCS#8 PEM key. Needed for Sign in with Apple.
+  6. `RSA` 2048 sign and verify (RS256). Needed only if a provider's ID token must be verified locally. Record it
+     anyway.
+  7. `HKDF.DeriveKey` (SHA-256), if `BlobAdapters.cs` derives keys. Read it first.
+- [ ] **S3b, only if anything above fails.** Find out whether user code can call WebCrypto (`crypto.subtle`)
+  through the JS interop:
+  - (a) `[JSImport]` in `System.Runtime.InteropServices.JavaScript`
+  - (b) calling methods on a `JSObject` taken from `env.GetRawBinding`, or from a global
+
+  Record the exact code that works. If neither works, record it. Phase C then needs D-CF6 and possibly a
+  different approach for AES-GCM. AES-GCM failing with no interop is a **stop** for phase S, because blobs cannot
+  be served.
+
+**Pass:** items 1–5 pass in managed code, or through S3b interop, with the timings recorded. Item 4's 1 MiB timing
+must be under 50 ms on the deployed Worker (measured in S10).
+
+### S4. Streaming responses and Server-Sent Events (critical)
+
+**Goal.** Return a `text/event-stream` response that stays open and receives events written later. The data
+comes either from the same request or from a Durable Object.
+
+- [ ] **S4.1 Same request.**
+  - Try to build a streaming body: create a JS `TransformStream` (or `ReadableStream` with a controller) through
+    interop. Return `new CfResponse(handleOfJsResponse)`, where the JS `Response` wraps the readable side. Write
+    `data: n\n\n` every second for 10 seconds from C# with `await Task.Delay(1000)` and the writable side. Use
+    `ctx.ExecutionContext.WaitUntil` if needed.
+  - Find out whether `Task.Delay` works at all under NetWasm.
+  - Test with `curl.exe -N http://localhost:8787/s4/sse`. Events must arrive one per second, not all at the end.
+- [ ] **S4.2 Through a Durable Object.**
+  - `GET /s4/hub/:name/events` is forwarded to `HubDO`, which holds the writable side of the stream.
+  - `POST /s4/hub/:name/emit` is forwarded to the same DO, which writes `data: {…}\n\n` to every open stream.
+  - Open two curl streams, emit three times, and confirm both receive all three.
+- [ ] **S4.3 Durable Object hibernatable WebSockets** (documented: `State.AcceptWebSocket`,
+  `WebSocketMessageAsync`). Implement the same hub over WebSockets with a Node test client (`node` with the
+  built-in `WebSocket` in Node 22+, or the `ws` package). This is the fallback realtime transport if D-CF4
+  happens. Record it either way.
+- [ ] **S4.4 Large streaming download.** Using the S4.1 technique, stream a 50 MiB R2 object in 1 MiB chunks.
+  Read the object as R2 ranges if the raw binding allows `get(key, { range })`. Measure peak memory if visible
+  (`wrangler dev` logs), or at least confirm that 50 MiB passes without the 128 MB isolate limit killing it. This
+  decides how blob downloads (`BlobEndpoints.Download`, up to 100 MiB) work.
+- [ ] **S4.5 Same check on the deployed Worker** (in S10). Hold one SSE connection open for 5 minutes with a
+  keep-alive comment every 15 s, and record whether Cloudflare closes it.
+
+**Pass:** S4.1 and S4.2 deliver events incrementally locally and when deployed, and S4.4 streams 50 MiB.
+
+**Fail:** record exactly what was tried. **Stop phase C planning and take D-CF4 to the owner.**
+
+### S5. D1 basics, migrations, and atomic batches
+
+- [ ] **S5.1 Create the local database.**
+  ```powershell
+  wrangler d1 create chaos-spike-db
+  ```
+  Add the binding to `wrangler.jsonc` with the returned `database_id`:
+  ```jsonc
+  "d1_databases": [ { "binding": "DB", "database_name": "chaos-spike-db", "database_id": "<id>", "migrations_dir": "migrations" } ]
+  ```
+- [ ] **S5.2 Migrations.** Write `migrations/0001_spike.sql` with two tables: `SyncStreams(Id TEXT PRIMARY KEY, Seq
+  INTEGER NOT NULL)` and `SyncChanges(StreamId TEXT, Seq INTEGER, Payload TEXT, PRIMARY KEY(StreamId, Seq))`.
+  ```powershell
+  wrangler d1 migrations apply chaos-spike-db --local
+  wrangler d1 execute chaos-spike-db --local --command "SELECT name FROM sqlite_master"
+  ```
+  Hand-written SQL is allowed in this spike only. S6b replaces it with generated SQL.
+- [ ] **S5.3 Typed queries from C#.** Use `Prepare(...).Bind(...).AllAsync()` and
+  `DeserializeResults(JsonTypeInfo<T>)` with a source-generated row record. Cover `Guid` as `TEXT`, `long`, `null`,
+  and a 200 KB `TEXT`.
+- [ ] **S5.4 Atomic batch with optimistic guard.**
+  - `BatchAsync` an `UPDATE SyncStreams SET Seq = Seq + 2 WHERE Id = ?1 AND Seq = ?2` plus two `INSERT`s.
+  - Prove atomicity: make the second `INSERT` violate the primary key and confirm the `UPDATE` rolled back.
+  - Find out how a guard that matched 0 rows can be detected inside the batch result (`meta.changes`), and
+    whether a 0-row guard can abort the rest of the batch. If not, use the pattern in section 3.4: commit, check
+    changes, and treat a mismatch as a conflict.
+- [ ] **S5.5 Limits.** Record from the [D1 limits page](https://developers.cloudflare.com/d1/platform/limits/) and by
+  experiment:
+  - bound parameters per statement
+  - maximum statement length
+  - maximum row size
+  - maximum statements per batch
+  - database size
+- [ ] **S5.6 Local state.** Record where `wrangler dev` keeps local D1 data (expected `.wrangler/state`) and whether it
+  survives restarts. Record how to reset it: delete `.wrangler/state/v3/d1`.
+
+**Pass:** typed reads work, batches are atomic, and the limits are recorded.
+
+### S6. EF Core: (a) runtime in NetWasm, (b) EF Core SQLite as the SQL generator for D1
+
+- [ ] **S6a. EF Core runtime (expected to fail).**
+  - Create `spikes/cloudflare/EfProbe/` as a second SharpFlare Worker (`dotnet new sharpflare-http -n EfProbe`).
+  - Add `Microsoft.EntityFrameworkCore.Sqlite` at the version in `Directory.Packages.props` for EF
+    (`10.0.15` today; match it).
+  - Define a one-entity `DbContext`, and on `GET /` build the model and call
+    `context.Model.ToDebugString()`.
+  - Then try `context.Database.EnsureCreated()` against `Data Source=:memory:`.
+  - Record the build error or runtime error verbatim. Also try EF Core's compiled model (`dotnet ef dbcontext
+    optimize`) and precompiled queries (`--precompile-queries`, if the EF version offers it), and record those
+    results.
+
+  If anything runs, record exactly what. Even a working model build does not give D1 access, because
+  Microsoft.Data.Sqlite needs a native SQLite and a file, and D1 is a remote async binding.
+- [ ] **S6b. Generated SQL for D1 (expected to pass).**
+  - Create `spikes/cloudflare/SchemaProbe/`, a `net11.0` console with its own `Directory.Build.props` that sets
+    `<ChaosAllowEfCore>true</ChaosAllowEfCore>` (the ban in `Directory.Build.targets` only matters if the root
+    targets are imported). It references `Microsoft.EntityFrameworkCore.Sqlite` and
+    `Microsoft.EntityFrameworkCore.Design`.
+  - Model three real row types copied from `src/Chaos.Server/Data/Entities.cs`: `SyncStream`, `SyncChangeRow`,
+    and `SpaceMember`. Use the section 3.3 type mapping as EF value converters.
+  - Generate the migration SQL:
+    ```powershell
+    dotnet ef migrations add Initial --project spikes/cloudflare/SchemaProbe
+    dotnet ef migrations script --project spikes/cloudflare/SchemaProbe --output spikes/cloudflare/ChaosSpike/migrations/0002_schemaprobe.sql
+    ```
+    Remove the `__EFMigrationsHistory` statements from the output, because D1 has its own `d1_migrations` table.
+    Record whether anything else needs editing. A transaction wrapper (`BEGIN TRANSACTION`/`COMMIT`) must be
+    removed if D1 rejects it.
+  - Write the query generator: `dotnet run --project spikes/cloudflare/SchemaProbe -- generate-queries`. For each
+    query, write it as LINQ with parameters taken from method arguments:
+    - pull: changes for a stream with `Seq > @after` ordered by `Seq` taking `@limit`
+    - membership: members of a space where `RemovedAt IS NULL`
+    - count: `COUNT(*)` grouped by kind
+
+    It calls `ToQueryString()`, parses the leading `.param set` lines to find parameter names and order, rewrites
+    `@__name_0` to `?1`, and writes `ChaosSpike/Data/D1Queries.g.cs` with:
+    ```csharp
+    internal static partial class D1Queries
+    {
+        public const string PullChanges = "SELECT … WHERE \"s\".\"StreamId\" = ?1 AND \"s\".\"Seq\" > ?2 ORDER BY … LIMIT ?3";
+        public static CfD1PreparedStatement PullChangesStatement(CfD1Database db, Guid streamId, long after, int limit)
+            => db.Prepare(PullChanges).Bind(streamId.ToString("D"), after, limit);
+    }
+    ```
+    plus a row record per projection and a `D1JsonContext`.
+  - Generate `INSERT`/`UPDATE … WHERE` statements from `IEntityType` metadata (`GetTableName()`,
+    `GetColumnName()`, keys).
+  - Run all of it in `ChaosSpike` against local D1 and compare with expected rows.
+
+**Pass:** the migration applies with `wrangler d1 migrations apply --local`, and the generated queries return
+correct rows from the Worker. Record any LINQ shape EF Core SQLite translates in a way D1 rejects.
+
+### S7. Durable Objects: ordering, D1 access, alarms
+
+- [ ] **S7.1 D1 from a DO.**
+  - In `StreamDO`, access the D1 binding. Find how a `DurableObjectBase` gets `CfEnv`: a property, a constructor
+    parameter, or something else. The sample overrides `FetchAsync(CfRequest)` with no env. Check the API reference
+    page for `DurableObjectBase`.
+  - If no env is exposed, test passing data through the request instead, and record it as a phase C constraint.
+- [ ] **S7.2 Serialization.**
+  - Fire 50 concurrent `POST /s7/stream/:id/push` requests. Use a small PowerShell `ForEach-Object -Parallel`
+    with `-ThrottleLimit 50`, or a Node script.
+  - Each push allocates the next seq and inserts a row through one `BatchAsync`.
+  - Verify the seqs are exactly 1–50 with no gaps or duplicates.
+  - Repeat with the S5.4 guard and two DOs for different streams.
+- [ ] **S7.3 Alarms and storage.** `SetAlarmAfterAsync` fires `AlarmAsync`. Use it to model the lease expiry in
+  section 3.4.
+- [ ] **S7.4 DO to DO.** `StreamDO` calls `AccountHubDO` (a stub `FetchAsync`) after commit. Combine with S4.2 so a
+  push wakes an open SSE stream.
+- [ ] **S7.5 Migration tag.** Confirm `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]`
+  deploys.
+
+**Pass:** 50/50 ordered seqs, D1 reachable from the DO (or the constraint recorded), and DO-to-DO notify reaches an
+SSE client.
+
+### S8. R2: parts, multipart, ranges
+
+- [ ] **S8.1 Basics.** Create the bucket with `wrangler r2 bucket create chaos-spike-blobs` and bind it as `BLOBS`.
+  `PutAsync`/`GetAsync`/`HeadAsync`/`DeleteAsync` a 1 MiB `byte[]` (one encrypted part per `BlobCrypto`).
+- [ ] **S8.2 Multipart.** Through `env.GetRawBinding("BLOBS")`, try `createMultipartUpload`, `uploadPart`, and
+  `complete` from C#. Record whether a raw `JSObject` method call and a `Promise` await are possible.
+  - R2 multipart parts must be at least 5 MiB except the last; verify on the R2 docs. Chaos parts are 1 MiB, so
+    the likely design stores **one R2 object per encrypted part** (`blobs/{sha256}/{part:D5}`). Compare with how
+    `src/Chaos.Server/Blobs/S3BlobStore.cs` lays out objects today and record which layout phase C uses.
+- [ ] **S8.3 Range reads.** `get(key, { range: { offset, length } })` through the typed API or the raw binding.
+
+**Pass:** per-part storage works with byte arrays, and range or part reads work.
+
+### S9. Outbound HTTP, email, feeds
+
+- [ ] **S9.1 Outbound fetch.** `CfFetch.FetchAsync` GET and POST with JSON body and headers against
+  `https://httpbin.org/anything`. Also check whether `System.Net.Http.HttpClient` compiles and works. Record both.
+  If `HttpClient` fails, the `IFeedFetcher` and email ports in Core must use an abstraction implemented on
+  `CfFetch`.
+- [ ] **S9.2 Feeds.** Fetch a public RSS feed and an Atom feed, and parse them with the `Chaos.FeedSources` parser
+  (if S1.4 compiled it).
+- [ ] **S9.3 Email dry run.** Do **not** send real email in phase S. Build the request for the D-CF2 default
+  provider and stop before sending, or send only if the owner has answered D-CF2 and given a test recipient.
+
+### S10. Deployed measurements: size, cold start, CPU
+
+Needs S1, S3, S4, S5 and S7 passed.
+
+- [ ] Build one combined Worker with everything above in Release.
+  ```powershell
+  wrangler deploy --dry-run --outdir dist
+  wrangler deploy
+  wrangler d1 migrations apply chaos-spike-db --remote
+  ```
+- [ ] **Measure on the `*.workers.dev` URL:**
+  - **Gzipped bundle size:** under 10 MB, and also whether under 3 MB.
+  - **Cold start:** the first request after 15 minutes idle, 5 samples.
+  - **Warm latency:** p50 and p95 of `/s1/quickadd` over 100 requests.
+  - **CPU time of the heaviest operation:** an S1.5 merge on a realistic push of 200 changes. Take it from the
+    Cloudflare dashboard (Workers → chaos-spike → Metrics → CPU time) or `wrangler tail` output.
+  - **AES-GCM:** time to decrypt 1 MiB.
+  - **SSE (S4.5):** whether a 5-minute connection stays open.
+- [ ] Use `wrangler tail chaos-spike` while measuring, and record any runtime exceptions.
+
+**Pass:** the bundle is under 10 MB, the warm p95 is under 200 ms for reads, the heaviest operation's CPU fits the
+Paid limits, and SSE survives 5 minutes.
+
+### S11. Client compatibility checks (no Cloudflare needed; can run in parallel with S1–S9)
+
+- [ ] **S11.1 Opaque tokens.** Read `src/Chaos.Infrastructure/Service/ChaosServiceClient.cs` and every caller of
+  its token methods.
+  - Confirm the desktop never decodes access or refresh tokens. Check `exp` claims, JWT parsing, and token length
+    assumptions.
+  - Confirm it relies only on `expires_in` and the token response fields.
+  - List every OAuth parameter and response field it sends or reads. CF6 must match that list exactly.
+- [ ] **S11.2 PWA.** Read `src/Chaos.Web/src/mobileData.js`, `usePwa.js`, and `worker.js`. List every endpoint,
+  header, cookie and status-code behaviour the PWA depends on: 401 → sign in, 409 → session changed,
+  502/503/504 → offline.
+- [ ] **S11.3 MCP clients.** Read `src/Chaos.Server/Auth/McpAuth.cs` and `src/Chaos.Server/Sync/McpEndpoint.cs`.
+  List the MCP transport (streamable HTTP), the protocol revision, the methods used (`initialize`, `tools/list`,
+  `tools/call`, and any others), and the well-known documents. CF13 must reproduce these without the SDK.
+
+### S12. Review and cleanup
+
+- [ ] Fill in `docs/cloudflare-spikes.md` for S0–S11, and the go/no-go table in section 7.
+- [ ] Delete the remote spike resources only after the results are recorded. Deleting is irreversible, so list
+  the resources first with `wrangler d1 list` and `wrangler r2 bucket list`, and delete only `chaos-spike*`
+  names:
+  ```powershell
+  wrangler delete --name chaos-spike
+  wrangler d1 delete chaos-spike-db
+  wrangler r2 bucket delete chaos-spike-blobs     # empty it first if required
+  ```
+- [ ] Commit the spike code and results on `cloudflare` (`Record the Cloudflare spikes`). Do not push unless asked.
+
+---
+
+## 7. Go / no-go after phase S
+
+Fill this table in `docs/cloudflare-spikes.md` and take it to the owner. Phase C starts only when every **must**
+row is PASS and D-CF1 is answered.
+
+| Capability | Spike | Must / should | Consequence of failure |
+| --- | --- | --- | --- |
+| Domain and Sync compile and match `net11.0` output | S1 | must | Native approach loses its point. Recommend Chaos.Server in Cloudflare Containers. |
+| Time zones correct (directly or F2b) | S2 | must | Recurrence and planning are wrong. |
+| SHA-256, CSPRNG, AES-GCM | S3 | must | Blobs and tokens are impossible. |
+| ECDSA P-256 | S3 | should | D-CF6 (Apple sign-in). |
+| SSE streaming, same request and through DO | S4 | must | D-CF4. |
+| 50 MiB streamed download | S4.4 | must | Blob downloads over ~100 MB of memory impossible. |
+| D1 typed reads and atomic batch | S5 | must | — |
+| EF Core SQLite generates working D1 SQL | S6b | must | Fall back to a smaller in-house query builder. Owner decision. |
+| DO ordering and D1 access from DO | S7 | must | Sync seq integrity impossible. |
+| R2 per-part storage | S8 | must | — |
+| Outbound fetch | S9 | must | No email, providers or feeds. |
+| Bundle under 10 MB, CPU within limits | S10 | must | — |
+
+---
+
+## 8. Phase C: packages
+
+Every package has:
+
+- **Dependencies.**
+- **Read first.**
+- **Steps.**
+- **Exit criteria.** Always includes "conformance tests for this package pass against Chaos.Server **and** the Worker
+  under `wrangler dev`", unless the package says otherwise.
+
+Add progress notes under each heading.
+
+### CF1. Extract the PWA build
+
+- **Dependencies:** none. It may start during phase S, on the `cloudflare` branch.
+- **Read first:** `src/Chaos.Web/vite.config.js`, `src/Chaos.Server/Chaos.Server.csproj` (the `MobileWebProject`
+  target and `wwwroot/app` content), `src/Chaos.Web/src/worker.js`, `docs/mobile-web.md`.
+- **Steps:**
+  1. In `vite.config.js`, read the output folder from `process.env.CHAOS_WEB_OUT_DIR`. Default to today's
+     `../Chaos.Server/wwwroot/app`, so the Chaos.Server build is unchanged. Keep `base` `/app/`. Both backends
+     serve the PWA at `/app/`.
+  2. Add `npm run build:cloudflare`, which sets `CHAOS_WEB_OUT_DIR=../Chaos.Cloudflare/public/app`. Use
+     `cross-env` only if a plain Node script cannot set it; prefer a tiny `scripts/build-cloudflare.mjs` that sets
+     `process.env` and calls Vite's `build()` API.
+  3. Confirm `sw.js` generation still works for both outputs. The cache name hash covers the files, so it is
+     independent of the output folder.
+  4. Do not change any PWA runtime code. The API base stays `/v1/web` on the same origin.
+- **Exit:**
+  - `dotnet build src/Chaos.Server -c Release` still produces `wwwroot/app` identical to before: compare the file
+    list and `sw.js`.
+  - `npm run build:cloudflare` produces `src/Chaos.Cloudflare/public/app/index.html` and `sw.js`.
+  - `npm test` and `npm run lint` in `src/Chaos.Web` pass. Record the counts.
+
+### CF2. Black-box conformance suite
+
+- **Dependencies:** CF1. Can run in parallel with CF3.
+- **Read first:**
+  - `tests/Chaos.Server.Tests/AuthKit.cs`, `WebReadTests.cs`, `WebWriteTests.cs`, `WebSessionTests.cs`, and the
+    `Sync` and `Sharing` folders. These show how sign-in and sessions are driven today.
+  - S11's lists.
+- **Steps:**
+  1. Create `tests/Chaos.Api.Conformance` (TUnit, `net11.0`, same conventions as the other test projects). Add it
+     to `Chaos.slnx`. Mark every test with a category `Conformance` so `eng/verify.ps1` can skip it when no target
+     is configured.
+  2. Configure the target through environment variables:
+     - `CHAOS_CONFORMANCE_BASE_URL`, for example `http://127.0.0.1:5080` for Chaos.Server or
+       `http://localhost:8787` for the Worker
+     - `CHAOS_CONFORMANCE_MAILBOX` = `mailpit:<url>` or `worker-outbox:<url>`
+
+     Without a base URL, every test is skipped with a clear message. Skipped is not passed: report the counts.
+  3. **Mailbox adapter** for sign-in codes and invites:
+     - **Mailpit:** Chaos.Server in development sends SMTP to Mailpit. Read messages through the Mailpit HTTP API.
+     - **Worker outbox:** in local dev only, the Worker writes outgoing mail to D1 table `DevOutbox` when var
+       `CHAOS_DEV_OUTBOX=1`, and exposes `GET /__dev/outbox?to=` only when that var is set. CF6 implements it.
+       Never enable it in `production`.
+  4. **Helpers:**
+     - `SignInWebAsync(email)` drives `/signin` pages exactly as a browser does: GET the form, read the
+       antiforgery hidden input, POST the email, read the code from the mailbox, POST verify, and follow the
+       redirects with a cookie container.
+     - `SignInDesktopAsync(email)` runs the desktop OAuth code flow with PKCE against `/connect/authorize` and
+       `/connect/token`, using a loopback redirect URI that matches the desktop client registration in
+       `AuthSetup.EnsureDesktopClientAsync`.
+  5. **Shape assertions.** Compare JSON responses against `src/Chaos.Web/contract/web-dto.json` (reuse the
+     PWA's `contractSupport.js` rules in C#). Compare problem details by `status` and `title`/`detail` text.
+  6. **Port tests endpoint by endpoint.** Start with the `/v1/web` reads and writes, then sync, spaces, blobs,
+     agents and auth. Use the section 9 inventory as the checklist. Each endpoint needs at least the success path,
+     unauthenticated (401), the wrong role (403), and not found (404) where applicable.
+  7. **Runner scripts.**
+     - `eng/conformance-server.ps1` starts PostgreSQL (the test container from `AGENTS.md`) and Mailpit through
+       `wslc`, runs `Chaos.Server migrate`, starts Chaos.Server in Development, and runs the suite.
+     - `eng/conformance-worker.ps1` resets local D1 (`.wrangler/state`), applies migrations `--local`, starts
+       `wrangler dev` in the background, waits for port 8787, and runs the suite.
+     - Both stop what they started.
+- **Exit:**
+  - The suite passes against Chaos.Server for every endpoint in section 9. Record the counts; this is the
+    baseline.
+  - Against the Worker it is expected to fail until the later packages land. Record the counts per package from
+    here on.
+
+### CF3. Extract `Chaos.Server.Core` (the big refactor)
+
+- **Dependencies:** phase S go decision, D-CF1 answered, and S1's compile method known.
+- **Read first:**
+  - every file in `src/Chaos.Server/Sync`, `Web`, `Blobs`, `Api`, `Auth`, and `Data/Entities.cs`
+  - PLAN2 §7 and PLAN3 §7
+- **Rules:**
+  - Chaos.Server's behaviour and API must not change.
+  - Move code in small slices. Each slice keeps `Chaos.Server.Tests` green with the real PostgreSQL from
+    `AGENTS.md`, and runs focused test classes for that slice.
+  - Core references no ASP.NET, EF Core, Npgsql, OpenIddict, or ModelContextProtocol package. Add a build check
+    like `ChaosBanEfCoreOnClient` that fails Core if it resolves `Microsoft.AspNetCore*`, `Microsoft.EntityFrameworkCore*`,
+    `Npgsql*` or `OpenIddict*`.
+  - Core builds for `net11.0` and for the netwasm target, using the method S1 proved. If S1 required `net10.0`,
+    Core multi-targets, and every API it uses must exist in both.
+- **Steps:**
+  1. Create `src/Chaos.Server.Core` and `tests/Chaos.Server.Core.Tests`, and add both to `Chaos.slnx`.
+  2. **Rows.** Move the row classes from `Data/Entities.cs` to `Chaos.Server.Core/Data/Rows/*.cs` as plain classes
+     without EF attributes. Move the attribute configuration into `ChaosDbContext.OnModelCreating`.
+     - Run `dotnet ef migrations add NoChange --project src/Chaos.Server`. It must be empty. Delete it.
+  3. **JSON.** Add `ServerJsonContext` (source-generated) in Core for every request and response type, and every
+     `Web*` record.
+     - Switch Chaos.Server to it with
+       `builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, ServerJsonContext.Default))`.
+     - `WebContractTests` must still pass unchanged.
+  4. **Ports.** Define the ports in Core, one interface per concern, named after the operation the service
+     performs, not after EF:
+     - `IAccountStore`, `IDeviceStore`, `IEmailCodeStore`
+     - `ISyncStreamStore` (read state, commit a prepared write set atomically with an expected seq)
+     - `ISpaceStore`, `IAgentStore`
+     - `IBlobMetadataStore`, `IBlobObjectStore` (parts in and out)
+     - `IStreamNotifier` (publish stream seq and membership)
+     - `IEmailSender`, `IFeedFetcher`, `IMalwareScanner`, `ITimeZoneSource` (S2), `ISecretKeys` (blob master key)
+     - `TimeProvider`
+  5. **Services.** Move the services one at a time: `WebReadModel`, then `WebTaskWrites`, `WebRecurrence`,
+     `SavedViewMatch`, `SyncService`/`ServerChangeWriter`, `SpaceService`, `AgentService`, `BlobService`,
+     `AccountDeletion`, and `EmailCodeService` rules.
+     - Each becomes a Core class that takes ports.
+     - The EF implementation of each port stays in Chaos.Server as `Ef*Store`. It may keep its transactions and
+       `FOR UPDATE`; the port hides them.
+     - **Write path.** Core computes a `WriteSet` (rows to insert, guarded updates, deletes, notifications). The
+       adapter commits it. In Chaos.Server, one EF transaction commits it. In the Worker, one D1 batch inside the
+       stream's DO commits it (section 3.4).
+  6. **Core tests.** Write tests against in-memory fakes of the ports, covering the cases each service's existing
+     server tests cover.
+- **Exit:**
+  - The `Chaos.Server.Tests` count is the same as before CF3 and all pass (record the count).
+  - The `Chaos.Server.Core.Tests` pass.
+  - Core builds for the netwasm target inside a scratch Worker.
+  - The conformance suite against Chaos.Server is unchanged.
+
+### CF4. D1 schema and query generation (`Chaos.Cloudflare.Schema`)
+
+- **Dependencies:** CF3 step 2 (rows in Core) and S6b.
+- **Steps:**
+  1. Create `src/Chaos.Cloudflare.Schema` (`net11.0`, `ChaosAllowEfCore=true`, EF Core SQLite and Design). Do not
+     add it to the Worker's references.
+  2. **Model.** `D1SchemaContext` configures the same Core row types for SQLite using section 3.3. Add the
+     Worker-only tables: `WebSessions`, `OAuthClients`, `OAuthAuthorizations`, `OAuthTokens`, `PendingLinks`,
+     `StreamLeases`, `DevOutbox`, `RateLimits` if needed (CF5).
+  3. **Migrations.** `dotnet ef migrations add <Name>`, then a script that writes
+     `src/Chaos.Cloudflare/migrations/NNNN_<name>.sql` (four-digit sequence). Post-process it as S6b established
+     (strip EF history and transactions). Wrap it in `eng/cloudflare-schema.ps1 -Name <Name>`.
+  4. **Queries.** Implement `generate-queries` (from S6b) for every query the D1 adapters need. Queries live in
+     `src/Chaos.Cloudflare.Schema/Queries/*.cs`, grouped by port. Output goes to
+     `src/Chaos.Cloudflare/Data/D1Queries.g.cs`.
+  5. **Freshness test** (in `tests/Chaos.Server.Core.Tests` or a new small test project): regenerate into a temp
+     folder and fail if it differs from the committed migrations or `D1Queries.g.cs`.
+- **Exit:**
+  - `wrangler d1 migrations apply chaos --local` applies every migration on an empty database.
+  - The freshness test passes.
+  - Each generated query is executed at least once by a CF7+ conformance test.
+
+### CF5. Worker skeleton
+
+- **Dependencies:** CF1, CF3, CF4.
+- **Steps:**
+  1. Create `src/Chaos.Cloudflare`, following S0 and S1's working project setup, with its `Directory.Build.props`
+     per section 5. References: `Chaos.Server.Core` (netwasm build), Domain, and Sync.
+  2. **`wrangler.jsonc`:**
+     - name `chaos`
+     - `main` `build/worker/shim.mjs`
+     - `compatibility_date` `2026-01-01`
+     - build command `dotnet build Chaos.Cloudflare.csproj -c Release`
+     - `d1_databases` (`DB` → `chaos`, `migrations_dir: "migrations"`)
+     - `r2_buckets` (`BLOBS` → `chaos-blobs`)
+     - `durable_objects` (`STREAMS` → `StreamDO`, `HUBS` → `AccountHubDO`) plus the `migrations` tag
+     - `queues` producer and consumer `chaos-jobs`
+     - `triggers.crons` `["*/5 * * * *"]`
+     - `vars` (`CHAOS_ENV`, `CHAOS_DEV_OUTBOX` only in the dev environment)
+     - `assets`: `{ "directory": "public", "run_worker_first": ["/v1/*", "/v2/*", "/signin*", "/connect/*", "/mcp*", "/invite/*", "/.well-known/*"] }`.
+       Verify the `assets` options against current Cloudflare static-assets docs, and check that `/app/` resolves
+       `public/app/index.html` and that `/app/sw.js` is served with the right content type.
+     - Put secrets in `.dev.vars` (git-ignored) and commit `.dev.vars.example` with the names only.
+  3. **Infrastructure in code:**
+     - `ProblemResults` (same JSON as Chaos.Server).
+     - Security headers equal to `UseSecurityHeaders`. Read it and copy every header and value.
+     - Route-group filters: `/v1` and `/v2` require bearer auth and `ActiveDeviceFilter`, and `/v2` also runs
+      `SpaceEndpoints.V2ProtocolFilter` (`Api/ServiceEndpoints.cs` `MapServiceEndpoints`). Reproduce each filter
+      as `CfRouter` middleware with identical responses.
+    - A cookie parser and writer.
+     - Client IP from `CF-Connecting-IP`. The Worker trusts Cloudflare as the only proxy; this is the equivalent of
+       `Proxy:KnownProxies`.
+     - Rate limits equal to the policies in `ServiceEndpoints.AddServiceRateLimits`. Use the Workers Rate Limiting
+       binding through `GetRawBinding` if S-checks allow it; otherwise a per-account counter in `AccountHubDO`.
+  4. `GET /health` and `/alive` equivalents of `MapDefaultEndpoints`, if Chaos.Server exposes them outside
+     development. Check `Chaos.ServiceDefaults`.
+  5. `eng/verify-cloudflare.ps1`: build the PWA for Cloudflare, build the Worker in Release, apply migrations
+     locally, run `wrangler deploy --dry-run --outdir dist`, and report the gzipped size.
+- **Exit:** `wrangler dev` serves `/app/` (the PWA loads and shows the sign-in prompt) and returns problem-details
+  404 for unknown `/v1/*` paths, identical to Chaos.Server's 404. The conformance smoke tests pass on both.
+
+### CF6. Authentication and sessions
+
+- **Dependencies:** CF5 and D-CF2 (D-CF6 if Apple).
+- **Read first:**
+  - `Auth/AuthEndpoints.cs`, `AuthSetup.cs`, `EmailCodeService.cs`, `SignInThrottle.cs`, `EmailSender.cs`,
+    and `McpAuth.cs`
+  - `Web/WebSession.cs` (including `WebAntiforgery`) and `Web/SecurityHeaders.cs`
+  - S11.1's lists
+- **Steps:**
+  1. **Email code sign-in pages.** `/signin`, `/signin/email`, `/signin/verify`, `/signin/confirm`.
+     - Reproduce the HTML pages as the same markup. Copy the rendered HTML from Chaos.Server, including form field
+       names and antiforgery hidden inputs.
+     - Replace Data Protection's pending-link cookie with a random ID cookie pointing to `PendingLinks` in D1,
+       with the same expiry.
+  2. **Web session.** Implement it per section 3.6: `/v1/web/session`, `/v1/web/signout`, the
+     `Chaos-Web-Device` check (409 with the same message), and the antiforgery check on POST.
+  3. **OAuth server.**
+     - `/connect/authorize`, `/connect/token` (`authorization_code` with PKCE S256, `refresh_token` with rotation),
+       `/connect/revocation`, `/connect/register` (same redirect URI checks as `McpAuth.cs`).
+     - The same error codes and descriptions, including the `DesktopClient.AccountDeletedCode` and
+       `DeviceRevokedCode` messages.
+     - Opaque tokens stored hashed. Seed the desktop and MCP clients the way `EnsureDesktopClientAsync` and
+       `McpOAuth.EnsureClientAsync` do, in a migration or on first request.
+  4. **Bearer authentication** for `/v1`, `/v2` and `/mcp`: look up the token hash, check the expiry and
+     `ActiveDeviceFilter` equivalents (revoked device and deleted account give the same responses).
+  5. **External providers.** Google, Microsoft and GitHub through `CfFetch`; Apple per D-CF6. Use the same
+     callback paths as `AuthSetup.cs`. Store client IDs and secrets as Wrangler secrets.
+  6. **Email.** The D-CF2 provider through `CfFetch`, with the same subjects and bodies as `EmailSender.cs`. In
+     dev, write to `DevOutbox` and serve `/__dev/outbox` only when `CHAOS_DEV_OUTBOX=1`.
+- **Exit:** the auth and session conformance tests pass on both backends, and `SignInWebAsync` and
+  `SignInDesktopAsync` work against the Worker. A manual check: the real desktop app, pointed at
+  `http://localhost:8787`, signs in and registers its device. Record how (`--data-dir` with a scratch folder, so
+  no real data is touched).
+
+### CF7. PWA reads (`/v1/web` GETs)
+
+- **Dependencies:** CF6.
+- **Steps:**
+  - Implement every GET in `Web/WebReadEndpoints.cs` and `Web/WebFeeds.cs` (the reads) over Core's
+    `WebReadModel`, with D1 adapters from `D1Queries.g.cs`.
+  - `/v1/web/attachments/{id}` depends on CF12. Return the same 404 as Chaos.Server for unknown IDs until then.
+- **Exit:** the read conformance tests pass on both. The PWA, built for Cloudflare and served by `wrangler dev`,
+  shows My Day, lists, task detail, pad, pages, search and calendar for an account seeded through sync (CF8).
+
+### CF8. Sync v1 and v2
+
+- **Dependencies:** CF6. CF7 is useful for checking.
+- **Steps:**
+  - `/v1/sync/push|pull|snapshot|calendar-cache` and `/v2/streams`, `/v2/sync/push|pull|snapshot`,
+    `/v2/presence` (POST and DELETE).
+  - Every push goes through `StreamDO` (section 3.4). Pull and snapshot read D1 directly.
+  - Account and device registration: `/v1/devices`, `/v1/account`, `/v1/account/bind`, `/v1/devices/{id}`
+    (DELETE).
+  - Port the `Chaos.Server.Tests/Sync` scenarios into conformance tests: conflicts, protocol 2 routing to space
+    streams, and viewer 403.
+- **Exit:**
+  - Sync conformance passes on both.
+  - The real desktop app, with a scratch `--data-dir`, syncs a new task to the Worker, and a second scratch
+    desktop instance receives it.
+  - A 50-concurrent-push test produces gap-free seqs.
+
+### CF9. Realtime events
+
+- **Dependencies:** CF8, and S4 passed.
+- **Steps:**
+  - `/v1/sync/events`, `/v2/sync/events`, `/v1/web/events` through `AccountHubDO`, using the S4 technique.
+  - Same event payloads as PLAN3 §7.8 and `SyncEvents.cs`/`WebEvents.cs`: stream seq, membership, and presence.
+  - Same keep-alive interval as `SyncEvents.cs`.
+- **Exit:**
+  - The conformance test opens events, pushes from another device, and receives the event within 2 s on both
+    backends.
+  - The PWA refreshes live in the browser.
+
+### CF10. PWA writes
+
+- **Dependencies:** CF8, CF9.
+- **Steps:** every POST in `Web/WebTaskWrites.cs`, plus feed follow and unfollow. Each goes through Core into the
+  stream's DO, the same as Chaos.Server's "a web change is a sync change" rule (`docs/mobile-web.md`).
+- **Exit:** the write conformance tests pass on both, and the PWA capture, complete, reopen, My Day membership and
+  edit flows work against the Worker.
+
+### CF11. Spaces, invites, members, account deletion
+
+- **Dependencies:** CF8. Email from CF6.
+- **Steps:**
+  - Everything in `Sync/SpaceEndpoints.cs`.
+  - `DELETE /v1/account` (`Api/AccountDeletion.cs`), using the multi-stream lease protocol in section 3.4.
+  - Membership changes notify `AccountHubDO`s.
+  - Invite links use `Sharing:PublicBaseUrl` from a Worker var.
+- **Exit:** the sharing conformance tests (ported from `Chaos.Server.Tests/Sharing`) pass on both.
+
+### CF12. Blobs
+
+- **Dependencies:** CF8, S3, S4.4, S8, D-CF3.
+- **Steps:**
+  - `POST /v1/blobs/{sha256}` (start), `PUT` (part), `POST …/complete`, `GET` (download with ranges), and
+    `/v1/web/attachments/{id}`.
+  - The same encryption format as `BlobCrypto.cs`, with the master key from a Wrangler secret.
+  - The object layout chosen in S8, the deletion queue and deadline (`BlobDeletions`) through cron or Queue, and
+    scanning per D-CF3.
+  - Quota (`StorageBytes`) is updated in the completion batch inside the stream's DO.
+- **Exit:**
+  - Blob conformance passes on both, including the tampered-chunk abort behaviour.
+  - A 100 MiB upload and download round trip works against the deployed staging Worker.
+
+### CF13. Agents and MCP
+
+- **Dependencies:** CF8, and S11.3.
+- **Steps:**
+  - Everything in `Sync/AgentEndpoints.cs`.
+  - `/mcp`, implemented with the transport, protocol revision and methods listed in S11.3, without the SDK: a
+    JSON-RPC handler with source-generated types.
+  - The tool definitions come from `AgentWorkTools.cs` and `AgentPadPageTools.cs` through Core. Move the tool
+    schemas and handlers into Core during this package, keeping Chaos.Server on the SDK.
+  - `/.well-known/oauth-protected-resource` (both paths) and the authorization-server metadata that MCP clients
+    fetch.
+- **Exit:** the agent conformance tests pass on both. An MCP probe (reuse `spikes/phase3-mcp-http/probe.py` against
+  the Worker URL) passes initialize, tools/list and one tools/call.
+
+### CF14. Feeds and calendar cache
+
+- **Dependencies:** CF8, and S9.
+- **Steps:** the feed endpoints left over from CF7 and CF10, `IFeedFetcher` on `CfFetch`, and the calendar-cache
+  upload and expiry.
+- **Exit:** the feed conformance tests (`WebFeedTests.cs` scenarios) pass on both.
+
+### CF15. Environments, deployment, operations
+
+- **Dependencies:** CF5–CF14, and D-CF7.
+- **Steps:**
+  1. Add the `wrangler.jsonc` environments `staging` and `production`, each with its own D1, R2, queue and vars.
+     Create them with `wrangler d1 create chaos-staging` and so on, only after the owner confirms the names.
+  2. **Secrets** (`wrangler secret put <NAME> --env staging`): the blob master key, OAuth provider secrets, the
+     email API key, and the Apple key. Document each in `src/Chaos.Cloudflare/README.md`.
+  3. **Deploy:**
+     ```powershell
+     wrangler d1 migrations apply chaos-staging --remote --env staging
+     wrangler deploy --env staging
+     ```
+     Then run the conformance suite against the staging URL.
+  4. **Backups.** Document D1 Time Travel restore (`wrangler d1 time-travel`) and R2 retention.
+  5. **Observability.** `wrangler tail --env staging` and Workers Logs. Make sure no token or code is ever logged
+     (grep the tail output during a full conformance run).
+  6. **Custom domain.** Route it per D-CF7. Production deploys only on the owner's instruction.
+- **Exit:** the full conformance suite passes against staging, and the owner has signed off on production.
+
+### CF16. Documentation and gate
+
+- Update `README.md` (a short "Cloudflare backend" section), `docs/mobile-web.md` (the PWA is served by either
+  backend), and `docs/decisions.md` (D-CF1–D-CF7).
+- Add `eng/verify-cloudflare.ps1` to the documented gate. The owner decides whether `eng/verify.ps1` calls it.
+- **Exit:** the owner runs, or asks for, the full gate including both conformance runs. Record the counts.
+
+---
+
+## 9. Endpoint inventory (checklist for CF2 and the packages)
+
+The source files are under `src/Chaos.Server/`. Tick each route when its conformance tests pass on both backends.
+
+| Group (prefix) | Routes | Source | Package |
+| --- | --- | --- | --- |
+| Sign-in pages | GET `/signin`, POST `/signin/email`, POST `/signin/verify`, GET `/signin/confirm`, GET `/signin/external/{provider}` (+ provider callbacks) | `Auth/AuthEndpoints.cs`, `Auth/AuthSetup.cs` | CF6 |
+| OAuth | `/connect/authorize`, POST `/connect/token`, `/connect/revocation`, `/connect/register` | `Auth/AuthSetup.cs`, `Auth/AuthEndpoints.cs`, `Auth/McpAuth.cs` | CF6 |
+| Well-known | GET `/.well-known/oauth-protected-resource`, GET `/.well-known/oauth-protected-resource/mcp` (+ AS metadata) | `Auth/McpAuth.cs` | CF13 |
+| Web session (`/v1/web`) | GET `/session`, GET `/events`, POST `/signout` | `Web/WebSession.cs`, `Web/WebEvents.cs` | CF6, CF9 |
+| Web reads (`/v1/web`) | GET `/appearance`, `/assigned`, `/attachments/{id}`, `/calendar`, `/lists`, `/lists/{id}/tasks`, `/pad`, `/pad/{id}`, `/pages`, `/pages/{id}`, `/search`, `/standard-views/{name}`, `/tasks/{id}`, `/today`, `/views`, `/views/{id}`, `/week` | `Web/WebReadEndpoints.cs` | CF7 (attachments CF12) |
+| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | CF7, CF14 |
+| Web writes (`/v1/web`) | POST `/pad`, `/pages/daily/append`, `/tasks`, `/tasks/{id}/delegations/{delegation}/respond`, `/tasks/{id}/edit`, `/tasks/{id}/reply`, `/today/carry`, `/today/move` | `Web/WebTaskWrites.cs` | CF10 |
+| Account (`/v1`) | POST `/devices`, GET `/account`, POST `/account/bind`, DELETE `/account`, DELETE `/devices/{id}` | `Api/ServiceEndpoints.cs`, `Api/AccountDeletion.cs` | CF8, CF11 |
+| Sync v1 (`/v1/sync`) | POST `/push`, POST `/calendar-cache`, GET `/pull`, GET `/snapshot`, GET `/events` | `Sync/SyncEndpoints.cs`, `Sync/SyncEvents.cs` | CF8, CF9, CF14 |
+| Sync v2 (`/v2`) | GET `/streams`, POST `/sync/push`, GET `/sync/pull`, GET `/sync/snapshot`, GET `/sync/events`, POST `/presence`, DELETE `/presence` | `Sync/SyncEndpoints.cs` | CF8, CF9 |
+| Blobs (`/v1/blobs`) | POST `/{sha256}`, PUT `/{sha256}`, POST `/{sha256}/complete`, GET `/{sha256}` | `Blobs/BlobEndpoints.cs` | CF12 |
+| Spaces (`/v2`, with `ActiveDeviceFilter` and `SpaceEndpoints.V2ProtocolFilter`) | POST `/spaces`, DELETE `/spaces/{id}`, POST `/spaces/{id}/restore`, POST `/spaces/{id}/leave`, POST `/spaces/{id}/moves`, GET/POST `/spaces/{id}/invites`, DELETE `/spaces/{id}/invites/{inviteId}`, GET `/spaces/{id}/members`, PATCH `/spaces/{id}/members/me`, PATCH/DELETE `/spaces/{id}/members/{memberId}`, POST `/invites/accept` | `Sync/SpaceEndpoints.cs`, `Sync/SpaceService.cs` | CF11 |
+| Invite pages | GET `/invite/{token}`, POST `/invite/{token}` | `Sync/SpaceEndpoints.cs` (`MapInvitePages`) | CF11 |
+| Agents (`/v2`, same filters as spaces) | GET/POST `/agents`, PATCH/DELETE `/agents/{id}`, POST `/agents/{id}/revert`, GET/POST `/spaces/{id}/agents`, POST `/spaces/{id}/agents/{agentId}/pause`, POST `/tasks/{id}/claim`, `/heartbeat`, `/release`, `/takeover` | `Sync/AgentEndpoints.cs`, `Sync/AgentService.cs` | CF13 |
+| MCP | `/mcp` (streamable HTTP) | `Sync/McpEndpoint.cs`, `Sync/AgentWorkTools.cs`, `Sync/AgentPadPageTools.cs` | CF13 |
+| Static | `/app/**` | `Program.cs` (`UseWhen` … `UseStaticFiles`) | CF1, CF5 |
+| Service defaults | health endpoints (`LivePath`, `ReadyPath`; check the conditions around `MapHealthChecks`) | `src/Chaos.ServiceDefaults` | CF5 |
+
+---
+
+## 10. Commands cheat sheet
+
+```powershell
+# Local loop (from the Worker folder)
+wrangler dev                                    # builds (Release) and serves http://localhost:8787
+dotnet build -t:WranglerDev                     # same, through MSBuild
+dotnet build                                    # Debug build only, skips wasm-opt
+wrangler dev --test-scheduled                   # then: curl.exe "http://localhost:8787/__scheduled?cron=*/5+*+*+*+*"
+
+# D1
+wrangler d1 migrations apply chaos --local
+wrangler d1 execute chaos --local --command "SELECT COUNT(*) FROM SyncChanges"
+Remove-Item -Recurse -Force .wrangler/state/v3/d1   # reset local D1 (local only!)
+
+# Size and deploy
+wrangler deploy --dry-run --outdir dist
+wrangler deploy --env staging                   # staging only; production on owner instruction
+wrangler tail --env staging
+
+# Conformance
+pwsh -File eng/conformance-server.ps1
+pwsh -File eng/conformance-worker.ps1
+```
+
+## 11. References
+
+- SharpFlare: https://sebastienros.github.io/SharpFlare/. Getting started, Developing, Deploying, Limitations,
+  Licensing, Bindings, Workers (HTTP, Durable Objects, WebSockets), API reference.
+- SharpFlare samples: https://github.com/sebastienros/SharpFlare/tree/main/samples (`StorageWorker`,
+  `DurableObjectWorker`, `QueueWorker`, `ServiceBindingsWorker`).
+- Cloudflare D1 limits: https://developers.cloudflare.com/d1/platform/limits/
+- Cloudflare R2 multipart: https://developers.cloudflare.com/r2/objects/multipart-objects/
+- Workers static assets: https://developers.cloudflare.com/workers/static-assets/
+- Workers limits: https://developers.cloudflare.com/workers/platform/limits/
+- In this repo: `AGENTS.md`, `PLAN3.md` §0 and §7, `docs/mobile-web.md`, `docs/decisions.md`, `spikes/phase3-*`
+  (spike conventions).
