@@ -1,13 +1,12 @@
-using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Sync;
 
 /// <summary>Checks that an attachment belongs to a live diary entry written by the caller.</summary>
 internal static class DiaryAttachmentAuthorization
 {
-    public static async Task<bool> IsAuthorAsync(ChaosDbContext db, Guid streamId, Guid profileId,
+    public static async Task<bool> IsAuthorAsync(ISyncStreamStore db, Guid streamId, Guid profileId,
         IReadOnlyDictionary<string, SyncGroupState> groups, CancellationToken ct, bool allowDeletedAttachment = false)
     {
         if (!groups.TryGetValue("create", out var create)
@@ -18,7 +17,7 @@ internal static class DiaryAttachmentAuthorization
             return false;
         }
 
-        var diary = await db.SyncEntities.FindAsync([streamId, "diary_entry", ownerId], ct);
+        var diary = await db.FindEntityAsync(streamId, "diary_entry", ownerId, ct);
         if (diary is null || diary.PurgedAt is not null || diary.MovedTo is not null)
         {
             return false;

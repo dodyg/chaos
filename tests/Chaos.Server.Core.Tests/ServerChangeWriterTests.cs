@@ -6,7 +6,7 @@ using Chaos.Sync;
 namespace Chaos.Server.Core.Tests;
 
 /// <summary>An in-memory unit of work: rows added stay in lists, and finds see them straight away.</summary>
-internal sealed class FakeSyncStreamStore : ISyncStreamStore
+internal class FakeSyncStreamStore : ISyncStreamStore
 {
     public List<SyncStream> Streams { get; } = [];
     public List<SyncEntityRow> Entities { get; } = [];

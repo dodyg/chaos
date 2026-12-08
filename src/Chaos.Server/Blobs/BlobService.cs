@@ -87,7 +87,7 @@ public sealed class BlobService(ChaosDbContext db, IBlobStore store, IMalwareSca
             && b.AttachmentId == attachmentId && b.CustodianAccountId == accountId && b.Sha256 == sha256, ct);
         var attachment = binding is null ? null : await db.SyncEntities.FindAsync([streamId, "attachment", attachmentId], ct);
         return attachment is { PurgedAt: null, MovedTo: null }
-            && await DiaryAttachmentAuthorization.IsAuthorAsync(db, streamId, member.MemberId, SyncJson.ReadGroups(attachment.Groups), ct);
+            && await DiaryAttachmentAuthorization.IsAuthorAsync(new EfSyncStreamStore(db), streamId, member.MemberId, SyncJson.ReadGroups(attachment.Groups), ct);
     }
 
     /// <summary>Finds a blob only in the requested readable stream, using the server-recorded attachment custody.</summary>
