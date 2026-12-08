@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using System.Globalization;
 using System.Text.Json;
 using Chaos.Domain.Tasks;
@@ -10,7 +11,7 @@ using static Chaos.Server.Web.WebReadModel;
 namespace Chaos.Server.Web;
 
 /// <summary>Evaluates the shared saved-view definition against task groups and related synced records.</summary>
-internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneInfo zone, DayOfWeek first, DateTimeOffset now,
+internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, ChaosZone zone, DayOfWeek first, DateTimeOffset now,
     ILookup<(string Kind, string Parent), SavedViewMatch.Related> related, ILookup<Guid, SpaceMember> members, HashSet<string> tagRoots, HashSet<string> overdueZones)
 {
     internal sealed record Related(string Kind, string Key, WebEntity Entity)
@@ -29,7 +30,7 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
     }
 
     public static async Task<SavedViewMatch> LoadAsync(ChaosDbContext db, ReadScope scope, Guid[] streams, HashSet<string> fields, bool overdue,
-        DateOnly today, TimeZoneInfo zone, DayOfWeek first, DateTimeOffset now, CancellationToken ct)
+        DateOnly today, ChaosZone zone, DayOfWeek first, DateTimeOffset now, CancellationToken ct)
     {
         var kinds = new HashSet<string>(StringComparer.Ordinal);
         if (fields.Contains("tag")) kinds.UnionWith(["tag", "task_tag", "subtask", "subtask_tag"]);
@@ -204,7 +205,7 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
 
     private DateTime InZone(string id)
     {
-        var local = TimeZoneInfo.ConvertTime(now, TimeZoneInfo.TryFindSystemTimeZoneById(id, out var found) ? found : zone).DateTime;
+        var local = ChaosZone.ConvertTime(now, ChaosZone.TryFindById(id, out var found) ? found : zone).DateTime;
         return local.AddTicks(-(local.Ticks % TimeSpan.TicksPerSecond));
     }
 
@@ -273,7 +274,7 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, TimeZoneIn
         op switch { "lessThan" => a < b, "moreThan" => a > b, "atLeast" => a >= b, "atMost" => a <= b, _ => a == b };
 
     private DateOnly? LocalDay(DateTimeOffset? instant) =>
-        instant is { } at ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime) : null;
+        instant is { } at ? DateOnly.FromDateTime(ChaosZone.ConvertTime(at, zone).DateTime) : null;
 
     private bool DateMatches(ViewCondition c, DateOnly? value)
     {

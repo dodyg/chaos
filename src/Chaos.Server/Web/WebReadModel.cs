@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using System.Globalization;
 using System.Text.Json;
 using Chaos.Server.Data;
@@ -500,14 +501,14 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
         return [.. updates.OrderBy(update => update.At).ThenBy(update => update.Id)];
     }
 
-    public async Task<(DateOnly Date, TimeZoneInfo Zone)> LocalDayAsync(Account account, DateTimeOffset now, CancellationToken ct)
+    public async Task<(DateOnly Date, ChaosZone Zone)> LocalDayAsync(Account account, DateTimeOffset now, CancellationToken ct)
     {
         var key = account.ProfileId?.ToString("D");
         var profile = await Rows(account.Id, "profile").SingleOrDefaultAsync(e => e.EntityKey == key, ct);
         var entity = profile is null ? null : new WebEntity(profile);
         var zone = entity is { IsDeleted: false } ? FindZone(entity.Text("zone", "ZoneId")) : null;
-        zone ??= TimeZoneInfo.Utc;
-        return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime), zone);
+        zone ??= ChaosZone.Utc;
+        return (DateOnly.FromDateTime(ChaosZone.ConvertTime(now, zone).DateTime), zone);
     }
 
     /// <summary>The day plan, or the confirmed week's open assignments for the day before the plan exists. Week assignments are personal overlays that may name a shared task.</summary>
@@ -616,8 +617,8 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     private static bool InPersonalSpace(WebEntity entity, Account account) =>
         account.PersonalSpaceId is { } spaceId && entity.Id("create", "SpaceId") == spaceId;
 
-    private static TimeZoneInfo? FindZone(string? id) =>
-        id is { Length: > 0 } && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
+    private static ChaosZone? FindZone(string? id) =>
+        id is { Length: > 0 } && ChaosZone.TryFindById(id, out var zone) ? zone : null;
 }
 
 internal sealed class WebEntity(SyncEntityRow row)

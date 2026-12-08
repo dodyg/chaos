@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using Chaos.Domain.Planning;
 using Chaos.Domain.Reminders;
 
@@ -42,14 +43,14 @@ public static class SummarySchedule
     }
 
     /// <summary>The instant a local date and wall time occur in the zone.</summary>
-    public static DateTimeOffset At(DateOnly date, TimeOnly time, TimeZoneInfo zone) => ReminderTiming.ResolveLocal(zone, date, time);
+    public static DateTimeOffset At(DateOnly date, TimeOnly time, ChaosZone zone) => ReminderTiming.ResolveLocal(zone, date, time);
 
     /// <summary>
     /// The dates whose evening summary should exist by <paramref name="now"/>: today once its
     /// evening time has passed, and up to <see cref="CatchUpDays"/> earlier dates, never before
     /// <paramref name="earliest"/> (the day the profile was created). Newest first.
     /// </summary>
-    public static IReadOnlyList<DateOnly> DailyDatesDue(DateOnly today, DateTimeOffset now, TimeOnly eveningTime, TimeZoneInfo zone, DateOnly earliest)
+    public static IReadOnlyList<DateOnly> DailyDatesDue(DateOnly today, DateTimeOffset now, TimeOnly eveningTime, ChaosZone zone, DateOnly earliest)
     {
         var dates = new List<DateOnly>();
         if (now >= At(today, eveningTime, zone) && today >= earliest)

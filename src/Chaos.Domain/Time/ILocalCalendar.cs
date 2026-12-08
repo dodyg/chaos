@@ -8,7 +8,7 @@ namespace Chaos.Domain.Time;
 public interface ILocalCalendar
 {
     /// <summary>Profile time zone (validated canonical ID at profile creation/update).</summary>
-    TimeZoneInfo Zone { get; }
+    ChaosZone Zone { get; }
 
     /// <summary>The profile's current local date.</summary>
     DateOnly Today();

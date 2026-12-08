@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Generates src/Chaos.Domain/Time/ZoneTable.g.cs from this machine's TimeZoneInfo (CLOUDFLARE.md CF3).
+       Run: dotnet run, project eng/zonegen, Release, with the output path as its first argument. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>Chaos.ZoneGen</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>

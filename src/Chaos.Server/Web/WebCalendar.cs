@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using System.Globalization;
 using Chaos.Domain.Planning;
 using Microsoft.EntityFrameworkCore;
@@ -70,11 +71,11 @@ internal sealed partial class WebReadModel
     }
 
     private static IReadOnlyList<WebMeeting> MeetingsOn(
-        IReadOnlyList<MeetingCache> calendars, DateOnly day, TimeZoneInfo zone, bool clipToDay = false)
+        IReadOnlyList<MeetingCache> calendars, DateOnly day, ChaosZone zone, bool clipToDay = false)
     {
         if (calendars.Count == 0) return [];
         var (start, end) = MeetingTime.DayBounds(day, zone);
-        string LocalTime(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
+        string LocalTime(DateTimeOffset instant) => ChaosZone.ConvertTime(instant, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
         return [.. calendars.SelectMany(cache => (cache.Snapshot?.Events ?? [])
             .Where(item => item.AllDay ? item.StartDate <= day && item.EndDate > day : item.StartUtc < end && item.EndUtc > start)
             .Select(item => new WebMeeting(cache.SourceId + ":" + item.ExternalId, item.Title, item.AllDay, item.StartUtc, item.EndUtc,

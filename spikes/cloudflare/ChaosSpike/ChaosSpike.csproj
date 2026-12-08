@@ -7,7 +7,7 @@
   <ItemGroup>
     <Compile Include="../shared/S1Cases/*.cs" />
     <Compile Include="../../../src/Chaos.Server/Blobs/BlobCrypto.cs" />
-    <Compile Include="../../../src/Chaos.Server/Data/Entities.cs" />
+    <Compile Include="../../../src/Chaos.Server.Core/Data/Rows/Rows.cs" />
     <Compile Include="../shared/S6/Seed.cs" />
     <ProjectReference Include="../../../src/Chaos.Sync/Chaos.Sync.csproj" />
     <ProjectReference Include="../../../src/Chaos.Domain/Chaos.Domain.csproj" />

@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using Chaos.Domain.Tasks;
 using Chaos.Domain.Views;
 
@@ -50,7 +51,7 @@ internal sealed partial class WebReadModel
                 .OrderBy(item => related.WaitingPerson(item) is null).ThenBy(related.WaitingPerson, StringComparer.Ordinal)
                 .ThenBy(item => related.FollowUpDue(item) ?? DateTimeOffset.MaxValue),
             WebStandardView.RecentlyCompleted => candidates.Where(item => item.Task.Status == Done && Completed(item) is { } completed
-                    && DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(completed, zone).DateTime) >= recentFrom)
+                    && DateOnly.FromDateTime(ChaosZone.ConvertTime(completed, zone).DateTime) >= recentFrom)
                 .OrderByDescending(Completed),
             WebStandardView.AssignedToMe => open.Where(related.IsAssignedToMe).OrderBy(item => item.ListPosition).ThenBy(item => item.Task.Position),
             WebStandardView.DelegatedByMe => open.Select(item => (Item: item, Delegation: related.Delegation(item)))
