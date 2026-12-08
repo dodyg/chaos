@@ -1037,6 +1037,10 @@ Add progress notes under each heading.
   - **A fresh account cannot write from the web:** capture answers `409 Connect Chaos on your desktop and sync your Inbox before adding tasks here.` until a desktop has registered a device, bound the canonical ids (`POST /v1/account/bind`) and pushed the Inbox container. `SeededAccount` does exactly that over HTTP (schema 4, raw sync changes with the HLC form `<13 digit wall>-<5 digit counter>-<32 hex device>`). The Worker must keep this behaviour and wire format.
   - Observations the Worker must match: `add-to-my-day` returns the task without setting `plannedDate` (the day plan item carries it), and `/pad` and `/pages/daily/append` return 204.
   - Still to port: account bind and delete, device rules, sync v1 and v2 (push, pull, snapshot, events, presence), spaces and invites, blobs, agents, MCP and well-known documents, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (third slice).** Added `SyncAccountTests` (18). **Against Chaos.Server: 56 total, 56 passed, 0 failed, 0 skipped.**
+  - Covered: `/v1/account` (canonical ids, devices, 401), bind (repeat keeps the first ids, repeated ids 400, another account's ids 409), delete (confirmation phrase, then `account-deleted`), device revoke (`device-revoked`, unknown 404), `/v2/streams`, push (protocol header, device mismatch 403, malformed body, accept and replay), pull (change visible, empty after head, missing or foreign stream), snapshot, presence.
+  - Wire details the Worker must match: a personal tag is created with `OwnerProfileId` and **no** `SpaceId` (otherwise `forbidden`); a v2 push answers `accepted` as `[{changeId, stream}]`; pull answers `{changes, next, more, snapshotRequired}`; a stream the caller is not in is `403 not-member`.
+  - Still to port: v1 sync, SSE events, spaces and invites, blobs, agents, MCP, well-known documents, then `eng/conformance-worker.ps1`.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
