@@ -106,12 +106,22 @@ base URL. A package is done only when its conformance tests pass against **both*
 - Multi-region replication beyond what D1 and Durable Objects give by default.
 - Changes to desktop or PWA behaviour, other than making the PWA build output configurable (CF1).
 
+**Owner decision 2026-12-08 (time zones, from S2).** Non-UTC zones are **not** dropped. Core gets its own zone type, so the
+Worker never calls `TimeZoneInfo.FindSystemTimeZoneById` or `CreateCustomTimeZone` (both fail on NetWasm, see S2).
+- CF3 introduces a `ChaosZone` type (or similar) in `Chaos.Domain`, with `FindById`, `GetUtcOffset`, `ConvertTime`,
+  `IsInvalidTime`, `IsAmbiguousTime` and the other members the Domain code uses today. It sits behind an `ITimeZoneSource`.
+- Zone rules are generated C# data (`ZoneTable.g.cs`), built from the .NET 11 `TimeZoneInfo` adjustment rules for the
+  zones Chaos supports. Chaos.Server and the desktop keep using the same type, so both backends behave alike.
+- Acceptance: a parity test that compares `ChaosZone` with `TimeZoneInfo` for every supported zone over a fixed grid of
+  instants (all 2026 transitions, plus 1970–2100 samples). Any difference fails CF3.
+- The 7 `Chaos.Domain` files that use `TimeZoneInfo` change, and so do the call sites in `Chaos.Server`
+  (`SavedViewMatch` and others), which S2's list names. Record the binary size of the table when it exists.
+
 **Dropped features** (rule 11 in section 0):
 
 | Feature | Why | Proof | Endpoints |
 | --- | --- | --- | --- |
 | Feeds (RSS and Atom reading) | Any use of `System.Xml` stops the module from loading on NetWasm 0.16.0 (`wasi:filesystem` import). `Rocket.Syndication` needs it. | [S1](docs/cloudflare-spikes.md) | GET `/v1/web/feeds`, GET `/v1/web/feeds/{id}/articles`, POST `/v1/web/feeds/follow`, POST `/v1/web/feeds/{id}/unfollow` answer `501` |
-| Time zones other than UTC | Pending S2. Dropped only if S2 fails. | S1 shows `Africa/Cairo` failing | decided in S2 |
 
 ---
 
@@ -592,7 +602,7 @@ main benefit.
 - F2a: the `NetWasmTimeZone` sidecar (2,936,962 bytes for 5 zones) is produced but SharpFlare 0.1.0's shim never mounts it. Needs a post-build shim patch.
 - F2b: `TimeZoneInfo.CreateCustomTimeZone` throws `Custom timezone definitions are not supported.` A replacement needs an own zone type in 7 `Chaos.Domain` files.
 - Not done: the zone-aware features were not dropped, because that removes core behaviour (rule 11 still needs the owner's call here). Smallest next action: owner chooses the option below, then S3.
-- Options: (1) drop non-UTC zones and accept UTC-only accounts on the Worker; (2) own zone type in Domain, driven by generated rule data (a CF3 change, with a conformance risk); (3) patch the generated shim to mount the sidecar (fragile, adds about 3 MB per 5 zones before compression); (4) wait for a SharpFlare release that mounts it.
+- Decision (owner, 2026-12-08): option 2, an own zone type (see "Owner decision 2026-12-08 (time zones" in section 1.4). Smallest next action: S3.
 
 **Fail** (time zones missing or wrong): test fallback F2a, then F2b, and record which works.
 

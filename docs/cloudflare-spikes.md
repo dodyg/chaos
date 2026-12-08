@@ -110,5 +110,5 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
     (`MeetingTime`, `ReminderTiming`, `SummarySchedule`, `QuickAddParser.ToUtc`, and the `FindSystemTimeZoneById` calls in `QuickAddParser`, `RecurrenceCalculator`, `RecurrenceRule`) would have to change to an own zone type.
   - Local time zone use in Domain (Grep of `TimeZoneInfo` in `src/Chaos.Domain`): 7 files.
 - Verdict against the pass criteria: **FAIL.** Not all IDs are found.
-- Consequence for phase C: without a fix, the Worker supports only `UTC` zone ids. Every feature that converts between an account's zone and UTC is affected: recurrence, quick add,
+- Consequence for phase C: the owner chose an own zone type (CLOUDFLARE.md section 1.4). Without it the Worker would support only `UTC` zone ids. Every feature that converts between an account's zone and UTC is affected: recurrence, quick add,
   reminders and quiet hours, My Day and week boundaries, meeting free time, summaries. Options are listed in the progress note in CLOUDFLARE.md; the owner chooses.
