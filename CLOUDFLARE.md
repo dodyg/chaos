@@ -424,7 +424,7 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
 
 ### S0. Branch, tooling, hello Worker
 
-- [ ] **S0.1 Create the branch.** If the working tree has uncommitted changes, stop and ask the owner what to do
+- [x] **S0.1 Create the branch.** If the working tree has uncommitted changes, stop and ask the owner what to do
   with them. Do not stash or discard them yourself.
   ```powershell
   git status --short
@@ -433,14 +433,14 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
   ```
   If `CLOUDFLARE.md` is not on `main`, copy it from the branch where it was written, commit it as the first commit
   (`Add the Cloudflare backend plan`), and push nothing until asked.
-- [ ] **S0.2 Check the tools.** Record every version in the S0 result.
+- [x] **S0.2 Check the tools.** Record every version in the S0 result.
   ```powershell
   dotnet --version            # must print 11.0.100 (global.json)
   node --version              # 20 or newer
   wrangler --version
   wrangler whoami             # must show the logged-in account; stop if not logged in
   ```
-- [ ] **S0.3 Install the templates and scaffold.**
+- [x] **S0.3 Install the templates and scaffold.**
   ```powershell
   dotnet new install SharpFlare.Templates --prerelease
   New-Item -ItemType Directory -Force spikes/cloudflare
@@ -470,7 +470,7 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
   dotnet new sharpflare-http -n ChaosSpike
   Set-Location ChaosSpike
   ```
-- [ ] **S0.4 Run locally** (developing guide).
+- [x] **S0.4 Run locally** (developing guide).
   - If `wrangler.jsonc` is missing, generate it with `dotnet build -t:GenerateWranglerConfig`.
   - Make sure it contains `"main": "build/worker/shim.mjs"`, `"compatibility_date": "2026-01-01"`, and
     `"build": { "command": "dotnet build ChaosSpike.csproj -c Release" }`.
@@ -483,17 +483,25 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
   curl.exe -s http://localhost:8787/
   curl.exe -s http://localhost:8787/hello/chaos
   ```
-- [ ] **S0.5 Try the fast inner loop.** Release runs `wasm-opt`, which is slow.
+- [x] **S0.5 Try the fast inner loop.** Release runs `wasm-opt`, which is slow.
   - Test whether a second environment with a Debug build command works:
     `"env": { "fast": { "build": { "command": "dotnet build ChaosSpike.csproj" } } }`, then
     `wrangler dev --env fast`.
   - Record whether Wrangler accepts `build` per environment and how long the Release and Debug rebuilds take.
   - If it does not work, the inner loop is `wrangler dev` with Release. Record the rebuild time.
-- [ ] **S0.6 Measure size.**
+- [x] **S0.6 Measure size.**
   ```powershell
   wrangler deploy --dry-run --outdir dist
   ```
   Record the size of `dist/` (raw and gzipped) and of `build/worker/*.wasm`.
+
+**Progress note 2026-12-08.** S0 done; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s0-branch-tooling-hello-worker--pass-2026-12-08).
+Dirty tree: the owner chose to commit the three frontend edits on `q16-time-blocking` first. Branch `cloudflare` was cut
+from `origin/main`, with the plan cherry-picked as the first commit. Nothing is pushed.
+Release build 67.5 s, wasm 496,031 bytes, dry-run upload 641.33 KiB / 200.98 KiB gzip. Debug per-environment build works.
+Deviations: `SharpFlare.Sdk` 0.1.0-preview.1 does not exist (0.1.0 used), `NetWasm.Sdk` needs a `global.json` pin (0.16.0),
+and wrangler is not installed globally (`npx --yes wrangler` 4.171.1, logged in).
+Not done: S1 onwards. Smallest next action: S1.1, a plain `ProjectReference` to `src/Chaos.Domain`.
 
 **Pass:** both curls return the template's responses locally, and the dry run succeeds. **Fail:** record the error
 and stop phase S. Everything else depends on S0.
