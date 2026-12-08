@@ -9,13 +9,6 @@ using Microsoft.Extensions.Options;
 namespace Chaos.Server.Sync;
 
 public sealed record IncomingChange(string ChangeId, SyncChange? Change, string? Rejection);
-public sealed record PushRejection(string ChangeId, string Reason);
-public sealed record PushOutcome(
-    IReadOnlyList<string> Accepted,
-    IReadOnlyList<PushRejection> Rejected,
-    string? ServerHlc,
-    long LastSeq,
-    IReadOnlyDictionary<string, Guid>? Streams = null);
 
 internal sealed record PreparedPush(IReadOnlyList<IncomingChange> Changes, string? Refusal = null, bool Atomic = false,
     IReadOnlySet<string>? DelegationReturnChanges = null);
@@ -1476,7 +1469,6 @@ public sealed class SyncService(
     }
 }
 
-public sealed record SyncStreamDto(Guid Id, short Kind, Guid? SpaceId, short? Role, long Head, long Pruned);
 
 file static class Utf8JsonWriterExtensions
 {

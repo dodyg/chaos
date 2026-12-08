@@ -29,6 +29,7 @@ builder.AddNpgsqlDbContext<ChaosDbContext>(
     ServerResources.DatabaseName,
     configureDbContextOptions: options => options.UseOpenIddict());
 
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, Chaos.Server.ServerJsonContext.Default));
 builder.Services.AddChaosAuth(builder.Configuration, builder.Environment);
 builder.Services.AddServiceRateLimits().AddAccountServices();
 builder.Services.AddSyncService(builder.Configuration);

@@ -7,7 +7,6 @@ using HtmlUtils = Rocket.Syndication.Parsing.HtmlUtils;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebFeedArticle(string Id, string Title, string? Link, DateTimeOffset? PublishedAt, string? Excerpt);
 
 /// <summary>Reads publisher data on demand. The transport can connect only to public addresses.</summary>
 internal sealed class WebFeedSource(IFeedFetcher fetcher, IFeedParser parser)

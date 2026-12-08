@@ -6,7 +6,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Api;
 
-public sealed record AccountDeletionResult(bool Deleted, IReadOnlyList<string> TransferFirst);
 
 /// <summary>Deletes private account data while retaining a content-free former-member row in shared spaces.</summary>
 public sealed class AccountDeletion(

@@ -8,19 +8,6 @@ using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Sync;
 
-public sealed record CreateAgentRequest(string? Name);
-public sealed record UpdateAgentRequest(string? Name, bool? Paused);
-public sealed record AgentMembershipDto(Guid SpaceId, DateTimeOffset JoinedAt, IReadOnlyList<Guid>? AllowedContainerIds);
-public sealed record AgentDto(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset? PausedAt,
-    IReadOnlyList<AgentMembershipDto> Memberships);
-public sealed record AddAgentRequest(Guid AgentId, IReadOnlyList<Guid>? AllowedContainerIds);
-/// <summary>An agent the caller could add to the space (their own, or one whose owner is a live member) and whether it is in it.</summary>
-public sealed record SpaceAgentDto(AgentDto Agent, string OwnerName, bool Member);
-public sealed record RevertAgentRequest(Guid SpaceId, int Hours);
-/// <summary><paramref name="Skipped"/> names the groups a person changed after the agent, as <c>kind:key:group</c>.</summary>
-public sealed record RevertAgentDto(int RestoredGroups, int Trashed, IReadOnlyList<string> Skipped);
-/// <summary>A task's claim as the REST endpoints return it. <paramref name="ClaimedById"/> is an actor ID (<c>person:…</c> or <c>agent:…</c>).</summary>
-public sealed record ClaimDto(Guid TaskId, Guid StreamId, string? ClaimedById, string? ClaimedAtUtc, string? ClaimExpiresAtUtc, string Status);
 /// <summary>The outcome of one claim operation: an error code (<see cref="AgentToolStatus"/>, a <see cref="SyncRejection"/> or <c>agents-disabled</c>), or the claim as it now stands.</summary>
 public sealed record ClaimOperation(string? Error, int? RetryAfterSeconds, ClaimDto? Claim);
 

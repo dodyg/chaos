@@ -134,13 +134,7 @@ internal sealed class WebSession(ChaosDbContext db, TimeProvider clock) : Cookie
         var tokens = antiforgery.GetAndStoreTokens(http);
         var expires = session.Properties!.ExpiresUtc;
         SetOfflineMarker(http, caller.DeviceId, expires);
-        return Results.Ok(new
-        {
-            caller.DeviceId,
-            ExpiresAt = expires,
-            AntiforgeryToken = tokens.RequestToken,
-            AntiforgeryHeader = tokens.HeaderName,
-        });
+        return Results.Ok(new SessionInfoResponse(caller.DeviceId, expires, tokens.RequestToken, tokens.HeaderName));
     }
 
     internal static async Task<IResult> SignOut(HttpContext http, ChaosDbContext db, TimeProvider clock, CancellationToken ct)

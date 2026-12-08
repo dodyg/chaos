@@ -7,8 +7,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebSavedView(Guid Id, Guid SpaceId, string Name);
-internal sealed record WebSavedViewPage(WebSavedView View, IReadOnlyList<WebTask> Tasks, int Offset, int Total);
 
 internal sealed partial class WebReadModel
 {

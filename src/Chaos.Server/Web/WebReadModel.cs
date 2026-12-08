@@ -8,70 +8,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebList(Guid SpaceId, Guid Id, string Name, bool IsInbox, long Position, bool IsArchived);
 
-/// <summary>
-/// The lists of one space, as the picker groups them: Personal first, then each shared space the caller belongs to.
-/// <see cref="Role"/> is the caller's role there (1 owner, 2 editor, 3 viewer); Personal has none.
-/// </summary>
-internal sealed record WebSpace(Guid Id, string Name, bool IsShared, short? Role, bool CanChange, string? ColorKey, string? Icon,
-    IReadOnlyList<WebList> Lists);
 
-internal sealed record WebLists(IReadOnlyList<WebSpace> Spaces);
 
-/// <summary>A member named on a task, as an assignee. <see cref="IsMe"/> is the signed-in person.</summary>
-internal sealed record WebPerson(Guid MemberId, string Name, bool IsMe, DateTimeOffset? CompletedAt = null);
-internal sealed record WebNextOccurrence(Guid Id, DateOnly Date, IReadOnlyList<WebPerson> Assignees);
 
-/// <summary>
-/// A diary entry of a task: an update or a comment, and who wrote it. An entry an owner removed keeps its place with
-/// no text (<see cref="RemovedByOwner"/>); the author's own deletion removes it.
-/// </summary>
-internal sealed record WebUpdate(Guid Id, string Markdown, string Author, bool IsMine, DateTimeOffset At, bool RemovedByOwner);
 
-internal sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes, long Status, DateOnly? PlannedDate,
-    DateOnly? DueDate, bool IsRecurring, long Priority, long Position, TimeOnly? PlannedTime, string? PlannedZoneId,
-    TimeOnly? DueTime, string? DueZoneId)
-{
-    /// <summary>The space the task belongs to: the Personal space, or a shared space.</summary>
-    public Guid SpaceId { get; init; }
-
-    public bool IsOnMyDay { get; init; }
-
-    /// <summary>False in a space where the caller is a viewer: the service refuses changes to the task there.</summary>
-    public bool CanChange { get; init; }
-
-    /// <summary>Every live assignee must complete their own part before the task is Done.</summary>
-    public bool EachMustComplete { get; init; }
-
-    public WebNextOccurrence? NextOccurrence { get; init; }
-
-    public WebDelegation? Delegation { get; init; }
-
-    public IReadOnlyList<WebPerson> Assignees { get; init; } = [];
-
-    /// <summary>The task's diary. Only <c>GET /tasks/{id}</c> fills it; rows in list and My Day responses leave it empty.</summary>
-    public IReadOnlyList<WebUpdate> Updates { get; init; } = [];
-
-    public bool IsTerminal => Status is WebReadModel.Done or WebReadModel.Cancelled;
-}
-internal sealed record WebNote(Guid Id, string Markdown, long Kind, long Position, bool IsArchived)
-{
-    /// <summary>For a drawing item (Kind 1): the stored strokes JSON and the canvas size it was drawn on.</summary>
-    public Guid? SpaceId { get; init; }
-    public IReadOnlyList<WebReferenceFile>? Attachments { get; init; }
-    public string? Strokes { get; init; }
-    public long? DrawingWidth { get; init; }
-    public long? DrawingHeight { get; init; }
-}
-internal sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null);
-internal sealed record WebReferenceFile(Guid Id, string Name);
-internal sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);
-internal sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail, bool? IsTerminal = null, string? SpaceName = null);
-internal sealed record WebSearchResult(IReadOnlyList<WebSearchItem> Items, bool Truncated);
-internal sealed record WebAppearance(string? Theme, string? Background);
-internal sealed record WebMeeting(string Id, string Title, bool AllDay, DateTimeOffset StartUtc, DateTimeOffset EndUtc, string Start, string End, string? VideoUrl, string? WebUrl, string? Color, bool Busy);
-internal sealed record WebToday(DateOnly Date, IReadOnlyList<WebTask> Tasks, IReadOnlyList<WebMeeting> Meetings);
 internal sealed record WebDayMember(string Key, string TaskKey, long Position, WebEntity? Entity)
 {
     public bool IsActive => Entity?.Text("removed", "RemovedAtUtc") is null;
@@ -124,8 +65,8 @@ internal sealed record ReadScope(Account Account, IReadOnlyList<SpaceAccess> Spa
 internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCache memberships, TimeProvider clock)
 {
     internal const int NotStarted = 0;
-    internal const int Done = 4;
-    internal const int Cancelled = 5;
+    internal const int Done = WebStatus.Done;
+    internal const int Cancelled = WebStatus.Cancelled;
 
     /// <summary><c>Tasks.AssignMode</c> 1: each assignee completes the task (0, anyone of them, is the default).</summary>
     internal const long AssignModeEach = 1;

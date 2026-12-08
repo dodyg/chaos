@@ -6,10 +6,6 @@ using static Chaos.Server.Web.WebTaskWrites;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebWeekEntry(WebTask Task, DateOnly? PlannedDate, DateOnly? DueDate);
-internal sealed record WebWeek(DateOnly? Start, IReadOnlyList<WebWeekEntry> Entries);
-internal sealed record WebAssigned(IReadOnlyList<WebTask> Tasks);
-internal sealed record WebDelegation(Guid Id, int State, string? Message, string? DoneDefinition, string? Response, bool CanRespond);
 
 internal sealed partial class WebReadModel
 {

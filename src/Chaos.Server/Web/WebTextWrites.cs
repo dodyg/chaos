@@ -6,8 +6,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebTextCapture(string? Markdown, Guid RequestId);
-internal sealed record WebDelegationResponse(bool Accept, string? Reason, Guid RequestId);
 
 internal sealed partial class WebTaskWrites
 {

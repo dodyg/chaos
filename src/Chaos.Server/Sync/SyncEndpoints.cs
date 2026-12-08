@@ -70,7 +70,6 @@ public static class SyncEndpoints
         v2.MapDelete("/presence", LeavePresence);
     }
 
-    internal sealed record PresenceRequest(Guid SpaceId, string EntityKind, string EntityId, string? State);
 
     /// <summary>PLAN3 9.9: "I have this open." Members only; a Personal entity is never recorded or sent.</summary>
     private static async Task<IResult> ReportPresence(HttpContext http, ClaimsPrincipal user, PresenceRequest request, ChaosDbContext db,
@@ -150,15 +149,7 @@ public static class SyncEndpoints
                 .Select(a => a.MembershipVersion).FirstAsync(ct);
             var rows = await sync.StreamsAsync(caller.AccountId, ct);
             memberships.Invalidate(caller.AccountId);
-            return Results.Ok(new
-            {
-                membershipVersion = version,
-                streams = rows.Select(row => new
-                {
-                    id = row.Id, kind = row.Kind, spaceId = row.SpaceId, role = row.Role,
-                    head = row.Head, pruned = row.Pruned,
-                }),
-            });
+            return Results.Ok(new SyncStreamsResponse(version, [.. rows]));
         }
     }
 
@@ -231,14 +222,11 @@ public static class SyncEndpoints
             return ApiErrors.Problem(DesktopClient.AccountDeletedCode, "This account was deleted.", StatusCodes.Status401Unauthorized);
         }
 
-        return Results.Ok(new
-        {
-            accepted = protocolVersion == SyncProtocol.Version1
-                ? (object)outcome.Accepted
-                : outcome.Accepted.Select(id => new { changeId = id, stream = outcome.Streams!.GetValueOrDefault(id) }).ToArray(),
-            rejected = outcome.Rejected.Select(r => new { changeId = r.ChangeId, reason = r.Reason }),
-            serverHlc = outcome.ServerHlc,
-        });
+        return protocolVersion == SyncProtocol.Version1
+            ? Results.Ok(new PushResponseV1(outcome.Accepted, outcome.Rejected, outcome.ServerHlc))
+            : Results.Ok(new PushResponseV2(
+                [.. outcome.Accepted.Select(id => new PushAcceptedV2(id, outcome.Streams!.GetValueOrDefault(id)))],
+                outcome.Rejected, outcome.ServerHlc));
     }
 
     private static async Task<IResult> Pull(HttpContext http, ClaimsPrincipal user, SyncService sync, long? after, int? limit, CancellationToken ct)

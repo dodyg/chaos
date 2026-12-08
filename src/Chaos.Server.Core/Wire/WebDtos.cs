@@ -1,0 +1,108 @@
+using Chaos.Server.Data;
+using Chaos.Sync;
+
+namespace Chaos.Server.Web;
+
+// Wire types moved from Chaos.Server (CLOUDFLARE.md CF3). Serialized by ServerJsonContext.
+
+public sealed record WebCalendarEntry(Guid TaskId, string Title, Guid SpaceId, string Kind, TimeOnly? Time, long? EstimateMinutes);
+public sealed record WebCalendarDay(DateOnly Date, IReadOnlyList<WebCalendarEntry> Entries, IReadOnlyList<WebMeeting> Meetings);
+public sealed record WebCalendar(DateOnly Start, DateOnly Today, DateOnly? Previous, DateOnly? Next,
+    DateTimeOffset? MeetingsAsOf, bool MeetingsPending, bool MeetingsStale, IReadOnlyList<WebCalendarDay> Days);
+public sealed record WebFeed(Guid Id, string Title, string Url);
+public sealed record WebFeedArticles(IReadOnlyList<WebFeedArticle> Articles);
+public sealed record WebFollowFeed(string? Url);
+public sealed record WebFeedArticle(string Id, string Title, string? Link, DateTimeOffset? PublishedAt, string? Excerpt);
+public sealed record WebWeekEntry(WebTask Task, DateOnly? PlannedDate, DateOnly? DueDate);
+public sealed record WebWeek(DateOnly? Start, IReadOnlyList<WebWeekEntry> Entries);
+public sealed record WebAssigned(IReadOnlyList<WebTask> Tasks);
+public sealed record WebDelegation(Guid Id, int State, string? Message, string? DoneDefinition, string? Response, bool CanRespond);
+public sealed record WebList(Guid SpaceId, Guid Id, string Name, bool IsInbox, long Position, bool IsArchived);
+/// <summary>
+/// The lists of one space, as the picker groups them: Personal first, then each shared space the caller belongs to.
+/// <see cref="Role"/> is the caller's role there (1 owner, 2 editor, 3 viewer); Personal has none.
+/// </summary>
+public sealed record WebSpace(Guid Id, string Name, bool IsShared, short? Role, bool CanChange, string? ColorKey, string? Icon,
+    IReadOnlyList<WebList> Lists);
+public sealed record WebLists(IReadOnlyList<WebSpace> Spaces);
+/// <summary>A member named on a task, as an assignee. <see cref="IsMe"/> is the signed-in person.</summary>
+public sealed record WebPerson(Guid MemberId, string Name, bool IsMe, DateTimeOffset? CompletedAt = null);
+public sealed record WebNextOccurrence(Guid Id, DateOnly Date, IReadOnlyList<WebPerson> Assignees);
+/// <summary>
+/// A diary entry of a task: an update or a comment, and who wrote it. An entry an owner removed keeps its place with
+/// no text (<see cref="RemovedByOwner"/>); the author's own deletion removes it.
+/// </summary>
+public sealed record WebUpdate(Guid Id, string Markdown, string Author, bool IsMine, DateTimeOffset At, bool RemovedByOwner);
+public sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes, long Status, DateOnly? PlannedDate,
+    DateOnly? DueDate, bool IsRecurring, long Priority, long Position, TimeOnly? PlannedTime, string? PlannedZoneId,
+    TimeOnly? DueTime, string? DueZoneId)
+{
+    /// <summary>The space the task belongs to: the Personal space, or a shared space.</summary>
+    public Guid SpaceId { get; init; }
+
+    public bool IsOnMyDay { get; init; }
+
+    /// <summary>False in a space where the caller is a viewer: the service refuses changes to the task there.</summary>
+    public bool CanChange { get; init; }
+
+    /// <summary>Every live assignee must complete their own part before the task is Done.</summary>
+    public bool EachMustComplete { get; init; }
+
+    public WebNextOccurrence? NextOccurrence { get; init; }
+
+    public WebDelegation? Delegation { get; init; }
+
+    public IReadOnlyList<WebPerson> Assignees { get; init; } = [];
+
+    /// <summary>The task's diary. Only <c>GET /tasks/{id}</c> fills it; rows in list and My Day responses leave it empty.</summary>
+    public IReadOnlyList<WebUpdate> Updates { get; init; } = [];
+
+    public bool IsTerminal => Status is WebStatus.Done or WebStatus.Cancelled;
+}
+public sealed record WebNote(Guid Id, string Markdown, long Kind, long Position, bool IsArchived)
+{
+    /// <summary>For a drawing item (Kind 1): the stored strokes JSON and the canvas size it was drawn on.</summary>
+    public Guid? SpaceId { get; init; }
+    public IReadOnlyList<WebReferenceFile>? Attachments { get; init; }
+    public string? Strokes { get; init; }
+    public long? DrawingWidth { get; init; }
+    public long? DrawingHeight { get; init; }
+}
+public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null);
+public sealed record WebReferenceFile(Guid Id, string Name);
+public sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);
+public sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail, bool? IsTerminal = null, string? SpaceName = null);
+public sealed record WebSearchResult(IReadOnlyList<WebSearchItem> Items, bool Truncated);
+public sealed record WebAppearance(string? Theme, string? Background);
+public sealed record WebMeeting(string Id, string Title, bool AllDay, DateTimeOffset StartUtc, DateTimeOffset EndUtc, string Start, string End, string? VideoUrl, string? WebUrl, string? Color, bool Busy);
+public sealed record WebToday(DateOnly Date, IReadOnlyList<WebTask> Tasks, IReadOnlyList<WebMeeting> Meetings);
+public sealed record WebSavedView(Guid Id, Guid SpaceId, string Name);
+public sealed record WebSavedViewPage(WebSavedView View, IReadOnlyList<WebTask> Tasks, int Offset, int Total);
+public sealed record WebStandardViewPage(IReadOnlyList<WebTask> Tasks, int Offset, int Total);
+public enum WebStandardView { Today, Upcoming, Overdue, Waiting, RecentlyCompleted, AssignedToMe, DelegatedByMe }
+public sealed record WebCaptureRequest(string? Title, Guid? ListId, DateOnly? PlannedDate, Guid? RequestId);
+public sealed record WebEditTaskRequest(string? Title, string? Notes, int? Status, bool SetPlannedDate,
+    DateOnly? PlannedDate, bool SetDueDate, DateOnly? DueDate, int? PlanOffset);
+public sealed record WebMoveDayTaskRequest(DateOnly Date, Guid TaskId, Guid RelativeTo, bool Before);
+public sealed record WebCarryDayRequest(DateOnly Date, DateOnly FromDate);
+public enum WebTaskAction
+{
+    Complete,
+    Reopen,
+    PlanToday,
+    AddToMyDay,
+    RemoveFromMyDay,
+}
+public sealed record WebTextCapture(string? Markdown, Guid RequestId);
+public sealed record WebDelegationResponse(bool Accept, string? Reason, Guid RequestId);
+
+/// <summary>The task status values the read model needs to name.</summary>
+public static class WebStatus
+{
+    public const int Done = 4;
+    public const int Cancelled = 5;
+}
+
+public sealed record ListTasksResponse(WebList List, IReadOnlyList<WebTask> Tasks);
+
+public sealed record SessionInfoResponse(Guid DeviceId, DateTimeOffset? ExpiresAt, string? AntiforgeryToken, string? AntiforgeryHeader);

@@ -6,10 +6,6 @@ using static Chaos.Server.Web.WebTaskWrites;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebCalendarEntry(Guid TaskId, string Title, Guid SpaceId, string Kind, TimeOnly? Time, long? EstimateMinutes);
-internal sealed record WebCalendarDay(DateOnly Date, IReadOnlyList<WebCalendarEntry> Entries, IReadOnlyList<WebMeeting> Meetings);
-internal sealed record WebCalendar(DateOnly Start, DateOnly Today, DateOnly? Previous, DateOnly? Next,
-    DateTimeOffset? MeetingsAsOf, bool MeetingsPending, bool MeetingsStale, IReadOnlyList<WebCalendarDay> Days);
 
 internal sealed partial class WebReadModel
 {

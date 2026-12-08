@@ -6,7 +6,6 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Chaos.Server.Sync;
 
-public sealed record PauseAgentRequest(bool Paused);
 
 /// <summary>
 /// <c>/v2/agents…</c>, Members → Add agent, and the claim endpoints people use from the UI (PLAN3 12.3, 12.4). An agent

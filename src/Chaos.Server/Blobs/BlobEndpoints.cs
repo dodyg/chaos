@@ -12,7 +12,6 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Chaos.Server.Blobs;
 
-public sealed record StartUploadRequest(long Size);
 
 /// <summary>The blob endpoints (PLAN2 §9.2). The account comes from the token, so another account's hash is simply "not found".</summary>
 public static class BlobEndpoints
@@ -137,7 +136,7 @@ public static class BlobEndpoints
 
         var outcome = await blobs.StartAsync(caller.AccountId, caller.DeviceId, stream ?? caller.AccountId, sha256, request.Size, ct);
         return outcome.Succeeded
-            ? Results.Ok(new { state = outcome.Value!.BlobState, partSize = outcome.Value.PartSize, partCount = outcome.Value.PartCount, received = outcome.Value.Received })
+            ? Results.Ok(new UploadStatusResponse(outcome.Value!.BlobState, outcome.Value.PartSize, outcome.Value.PartCount, outcome.Value.Received))
             : Failure(outcome.Failure);
     }
 
@@ -171,7 +170,7 @@ public static class BlobEndpoints
 
         var outcome = await blobs.CompleteAsync(caller.AccountId, caller.DeviceId, stream ?? caller.AccountId, sha256, attachment, ct);
         return outcome.Succeeded
-            ? Results.Ok(new { state = outcome.Value!.State, size = outcome.Value.ByteSize, detail = outcome.Value.Detail })
+            ? Results.Ok(new BlobCompleteResponse(outcome.Value!.State, outcome.Value.ByteSize, outcome.Value.Detail))
             : Failure(outcome.Failure);
     }
 

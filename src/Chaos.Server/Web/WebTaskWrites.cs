@@ -8,22 +8,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebCaptureRequest(string? Title, Guid? ListId, DateOnly? PlannedDate, Guid? RequestId);
 
-internal sealed record WebEditTaskRequest(string? Title, string? Notes, int? Status, bool SetPlannedDate,
-    DateOnly? PlannedDate, bool SetDueDate, DateOnly? DueDate, int? PlanOffset);
 
-internal sealed record WebMoveDayTaskRequest(DateOnly Date, Guid TaskId, Guid RelativeTo, bool Before);
-internal sealed record WebCarryDayRequest(DateOnly Date, DateOnly FromDate);
 
-internal enum WebTaskAction
-{
-    Complete,
-    Reopen,
-    PlanToday,
-    AddToMyDay,
-    RemoveFromMyDay,
-}
 
 /// <summary>
 /// The PWA's task writes. Each becomes ordinary sync changes, pushed through <see cref="SyncService"/> with protocol 2, so a

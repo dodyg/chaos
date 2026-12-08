@@ -8,9 +8,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebFeed(Guid Id, string Title, string Url);
-internal sealed record WebFeedArticles(IReadOnlyList<WebFeedArticle> Articles);
-internal sealed record WebFollowFeed(string? Url);
 
 internal sealed partial class WebReadModel
 {

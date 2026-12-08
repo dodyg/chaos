@@ -122,7 +122,7 @@ internal static class WebReadEndpoints
         }
 
         return await model.ListAsync(scope, id, ct) is { } list
-            ? Results.Ok(new { List = list, Tasks = await model.TasksInListAsync(scope, id, ct) })
+            ? Results.Ok(new ListTasksResponse(list, await model.TasksInListAsync(scope, id, ct)))
             : Results.NotFound();
     }
 

@@ -11,19 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Sync;
 
-public sealed record CreateSpaceRequest(Guid SpaceId, string? Name, string? ColorKey, string? Icon);
-public sealed record MemberRoleRequest(short Role);
-public sealed record MemberProfileRequest(string? DisplayName, string? GitHubLogin);
-public sealed record CreateInviteRequest(string? Email, short Role, DateTimeOffset? ExpiresAt, int? MaxUses);
-public sealed record AcceptInviteRequest(string? Token);
-public sealed record MoveRequest(Guid MoveId, Guid ContainerId);
 
-public sealed record SpaceDto(Guid Id, string Name, short Role);
-public sealed record MemberDto(Guid MemberId, string Name, short Role, short Kind, DateTimeOffset JoinedAt, DateTimeOffset? RemovedAt);
-public sealed record InviteDto(Guid Id, string? Email, short Role, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt,
-    int? MaxUses, int Uses, DateTimeOffset? RevokedAt);
-public sealed record CreatedInviteDto(InviteDto Invite, string? Link);
-public sealed record MoveDto(Guid MoveId, Guid SpaceId, int EntityCount);
 
 public sealed record SpaceOperation<T>(T? Value, string? Error = null, string? Detail = null)
 {

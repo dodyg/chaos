@@ -4,8 +4,6 @@ using Chaos.Domain.Views;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebStandardViewPage(IReadOnlyList<WebTask> Tasks, int Offset, int Total);
-internal enum WebStandardView { Today, Upcoming, Overdue, Waiting, RecentlyCompleted, AssignedToMe, DelegatedByMe }
 
 internal sealed partial class WebReadModel
 {

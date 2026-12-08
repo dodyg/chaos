@@ -8,8 +8,6 @@ using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Blobs;
 
-/// <summary>The answer to starting or resuming an upload: the part layout and the parts already held, or the finished blob's state.</summary>
-public sealed record UploadStatus(string? BlobState, int PartSize, int PartCount, IReadOnlyList<int> Received);
 
 public enum BlobFailure
 {

@@ -82,17 +82,11 @@ public sealed class PresenceService(TimeProvider clock, SyncBroadcaster broadcas
 
     /// <summary>The event line for one entity's current presence (also sent to a stream that has just connected).</summary>
     public static string Payload(PresenceKey key, IReadOnlyDictionary<Guid, string> people) =>
-        JsonSerializer.Serialize(new
-        {
-            presence = new
-            {
-                spaceId = key.SpaceId,
-                entityKind = key.Kind,
-                entityId = key.EntityId,
-                members = people.Keys.Order().ToArray(),
-                editing = people.Where(pair => pair.Value == "editing").Select(pair => pair.Key).Order().ToArray(),
-            },
-        });
+        JsonSerializer.Serialize(new PresenceEvent(new PresenceBody(
+            key.SpaceId, key.Kind, key.EntityId,
+            people.Keys.Order().ToArray(),
+            people.Where(pair => pair.Value == "editing").Select(pair => pair.Key).Order().ToArray())),
+            ServerJsonContext.Default.PresenceEvent);
 
     private void Publish(PresenceKey key, Room room)
     {
