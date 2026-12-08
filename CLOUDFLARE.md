@@ -384,7 +384,7 @@ decision, and record answers in `docs/decisions.md`.
 
 | ID | Question | Default if unanswered | Needed by |
 | --- | --- | --- | --- |
-| D-CF1 | Does the organization qualify for the free NetWasm Community License (under 250 employees and under USD 10M revenue, not government)? If not, buy a commercial license or stop. | **Blocking.** Phase S is evaluation (30 days allowed); phase C must not start without an answer. | Before CF3 |
+| D-CF1 | Does the organization qualify for the free NetWasm Community License (under 250 employees and under USD 10M revenue, not government)? If not, buy a commercial license or stop. | **ANSWERED 2026-12-08: yes, the license is fine** (recorded in `docs/decisions.md`). | Before CF3 |
 | D-CF2 | Which email API sends sign-in codes and invites from the Worker? | Cloudflare Email Service if available on the account, otherwise ask. | CF6 |
 | D-CF3 | Malware scanning of uploads on Cloudflare: (a) none, blobs marked unscanned; (b) ClamAV in a Cloudflare Container reached over HTTP; (c) external scanning API. | (b) | CF12 |
 | D-CF4 | Only if S4 fails: SSE cannot be produced. Accept a changed realtime contract (WebSockets or long polling, changing desktop and PWA), or stop the native Worker approach and fall back to Chaos.Server in Cloudflare Containers? | Stop and ask. No default. | After S4 |
