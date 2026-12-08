@@ -31,6 +31,8 @@ public sealed class SyncPushEngine(ISyncPushStore store, IStreamNotifier notifie
         return result;
     }
 
+    internal static bool AllowsOwnerWrite(short role) => role == SpaceMember.OwnerRole;
+
     private sealed class PushRun(ISyncPushSession db, TimeProvider clock, SyncOptions options, SyncKindCatalog kinds, SpaceMembershipCache memberships)
     {
         public async Task<(PushOutcome? Outcome, string? Refusal)> RunAsync(Guid accountId, Guid deviceId, int clientSchema,
@@ -639,8 +641,6 @@ public sealed class SyncPushEngine(ISyncPushStore store, IStreamNotifier notifie
             }
             return null;
         }
-
-        internal static bool AllowsOwnerWrite(short role) => role == SpaceMember.OwnerRole;
 
         /// <summary>
         /// What an agent may write in a space (PLAN3 8.4, the Agent column; 12.2; E5): tasks, subtasks, its own diary

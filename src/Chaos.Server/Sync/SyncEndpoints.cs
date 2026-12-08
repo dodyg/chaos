@@ -4,6 +4,7 @@ using System.Text.Json;
 using Chaos.Server.Api;
 using Chaos.Server.Auth;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Microsoft.EntityFrameworkCore;
 using Chaos.Sync;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -40,7 +41,16 @@ public static class SyncEndpoints
         services.AddSingleton<SpaceMembershipCache>();
         services.AddScoped<ServerChangeWriter>();
         services.AddSingleton<InviteAcceptanceLimiter>();
-        services.AddScoped<SpaceService>();
+        services.AddScoped<IStreamNotifier, EfStreamNotifier>();
+        services.AddScoped<IMembershipNotifier, EfMembershipNotifier>();
+        services.AddScoped<ISpaceStore, EfSpaceStore>();
+        services.AddScoped<ISpaceAgents>(provider => provider.GetRequiredService<AgentService>());
+        services.AddScoped(provider => new SpaceService(provider.GetRequiredService<ISpaceStore>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ServerChangeWriter>(),
+            provider.GetRequiredService<SpaceMembershipCache>(), provider.GetRequiredService<IStreamNotifier>(),
+            provider.GetRequiredService<IMembershipNotifier>(), provider.GetRequiredService<IEmailSender>(),
+            provider.GetRequiredService<IOptions<SharingOptions>>().Value, provider.GetRequiredService<IChaosLog>(),
+            provider.GetRequiredService<ISpaceAgents>()));
         services.AddHostedService<SpacePurgeService>();
         services.AddScoped<AgentService>();
         services.AddScoped<AgentTools>();

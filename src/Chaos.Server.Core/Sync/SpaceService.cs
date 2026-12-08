@@ -3,11 +3,12 @@ using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Chaos.Server.Api;
 using Chaos.Server.Auth;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
+using Chaos.Server.Web;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Sync;
 
@@ -22,15 +23,16 @@ public sealed record SpaceOperation<T>(T? Value, string? Error = null, string? D
 
 /// <summary>Authoritative shared-space membership, invites, server changes and moves.</summary>
 public sealed class SpaceService(
-    ChaosDbContext db,
+    ISpaceStore store,
     TimeProvider clock,
     ServerChangeWriter changes,
     SpaceMembershipCache memberships,
-    SyncBroadcaster broadcaster,
+    IStreamNotifier streamNotifier,
+    IMembershipNotifier membershipNotifier,
     IEmailSender mail,
-    IOptions<SharingOptions> options,
-    ILogger<SpaceService> log,
-    AgentService agents)
+    SharingOptions options,
+    IChaosLog log,
+    ISpaceAgents agents)
 {
     private readonly TimeSpan _emailExpiry = TimeSpan.FromDays(14);
 
@@ -43,13 +45,9 @@ public sealed class SpaceService(
             return SpaceOperation<SpaceDto>.Refuse("invalid-space", "The space needs an ID and a name of at most 200 characters.");
         }
 
-        var strategy = db.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync(async () =>
+        return await strategy(async db =>
         {
-            db.ChangeTracker.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var account = await db.Accounts.FromSqlInterpolated($"""SELECT * FROM "Accounts" WHERE "Id" = {accountId} FOR UPDATE""")
-                .FirstOrDefaultAsync(ct);
+            var account = await db.LockAccountAsync(accountId, ct);
             if (account is null || account.DeletedAt is not null)
             {
                 return SpaceOperation<SpaceDto>.Refuse("account-unavailable", "This account was deleted.");
@@ -58,18 +56,16 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<SpaceDto>.Refuse("setup-required", "Connect and bind this account on a desktop first.");
             }
-            var existing = await db.SyncStreams.AsNoTracking().SingleOrDefaultAsync(s => s.Id == request.SpaceId, ct);
+            var existing = await db.FindStreamAsync(request.SpaceId, ct);
             if (existing is not null)
             {
-                var mine = await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(
-                    m => m.SpaceId == request.SpaceId && m.MemberId == profile && m.RemovedAt == null, ct);
+                var mine = await db.FindLiveMemberAsync(request.SpaceId, profile, ct);
                 return mine is not null && existing.DeletedAt is null
-                    ? SpaceOperation<SpaceDto>.Success(new(request.SpaceId, SpaceName(existing.Id), mine.Role))
+                    ? SpaceOperation<SpaceDto>.Success(new(request.SpaceId, await SpaceNameAsync(db, existing.Id, ct), mine.Role))
                     : SpaceOperation<SpaceDto>.Refuse("space-id-in-use", "That space ID is already in use.");
             }
-            var owned = await db.SpaceMembers.CountAsync(m =>
-                m.AccountId == accountId && m.Role == SpaceMember.OwnerRole && m.RemovedAt == null, ct);
-            if (owned >= options.Value.MaxSpacesPerAccount)
+            var owned = await db.CountOwnedSpacesAsync(accountId, ct);
+            if (owned >= options.MaxSpacesPerAccount)
             {
                 return SpaceOperation<SpaceDto>.Refuse("space-limit", "This account has reached its shared-space limit.");
             }
@@ -79,14 +75,14 @@ public sealed class SpaceService(
             {
                 Id = request.SpaceId, Kind = SyncStream.SpaceKind, SpaceId = request.SpaceId, CreatedAt = now,
             };
-            db.SyncStreams.Add(stream);
-            db.SpaceMembers.Add(new SpaceMember
+            db.AddStream(stream);
+            db.AddMember(new SpaceMember
             {
                 SpaceId = request.SpaceId, MemberId = profile, MemberKind = SpaceMember.PersonKind, AccountId = accountId,
                 Role = SpaceMember.OwnerRole, DisplayName = account.DisplayName ?? "A member", JoinedAt = now,
             });
             account.MembershipVersion++;
-            await db.SaveChangesAsync(ct);
+            await db.SaveAsync(ct);
 
             var spaceKey = request.SpaceId.ToString("D");
             var hlc = await changes.NextHlcAsync(request.SpaceId, "space", spaceKey, ct);
@@ -99,14 +95,14 @@ public sealed class SpaceService(
                     ["settings"] = Settings(),
                     ["deleted"] = new() { ["DeletedAtUtc"] = null },
                 })), ct);
-            await AppendMemberAsync(stream, profile, null, account, SpaceMember.OwnerRole, now, ct);
-            db.AuditEvents.Add(new AuditEvent
+            await AppendMemberAsync(db, stream, profile, null, account, SpaceMember.OwnerRole, now, ct);
+            db.AddAudit(new AuditEvent
             {
                 AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.SpaceCreated, At = now,
             });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(request.SpaceId, ct);
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(request.SpaceId, ct);
             await NotifyMembershipAsync(accountId, account.MembershipVersion, ct);
             return SpaceOperation<SpaceDto>.Success(new(request.SpaceId, name, SpaceMember.OwnerRole));
         });
@@ -114,14 +110,12 @@ public sealed class SpaceService(
 
     public async Task<SpaceOperation<IReadOnlyList<MemberDto>>> ListMembersAsync(Guid accountId, Guid spaceId, CancellationToken ct)
     {
-        var member = await CurrentMemberAsync(accountId, spaceId, ct);
+        var member = await store.CurrentMemberAsync(accountId, spaceId, ct);
         if (member is null)
         {
             return SpaceOperation<IReadOnlyList<MemberDto>>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
         }
-        var rows = await db.SpaceMembers.AsNoTracking().Where(m => m.SpaceId == spaceId).OrderBy(m => m.JoinedAt)
-            .Select(m => new MemberDto(m.MemberId, m.DisplayName, m.Role, m.MemberKind, m.JoinedAt, m.RemovedAt))
-            .ToListAsync(ct);
+        var rows = await store.ListMembersAsync(spaceId, ct);
         return SpaceOperation<IReadOnlyList<MemberDto>>.Success(rows);
     }
 
@@ -133,11 +127,11 @@ public sealed class SpaceService(
             return SpaceOperation<MemberDto>.Refuse("invalid-role", "The role must be owner, editor or viewer.");
         }
 
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var stream = await SpaceStreamForUpdateAsync(spaceId, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var current = await CurrentMemberAsync(accountId, spaceId, ct);
+            var stream = await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Any, ct) ?? throw new InvalidOperationException("The space stream is missing.");
+            await db.LockMembersAsync(spaceId, ct);
+            var current = await db.CurrentMemberAsync(accountId, spaceId, ct);
             if (current is null)
             {
                 return SpaceOperation<MemberDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -146,14 +140,13 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<MemberDto>.Refuse(SyncRejection.Forbidden, "Only an owner can change roles.");
             }
-            var target = await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId
-                && m.MemberId == memberId && m.RemovedAt == null, ct);
+            var target = await db.FindLiveMemberAsync(spaceId, memberId, ct);
             if (target is null)
             {
                 return SpaceOperation<MemberDto>.Refuse("member-not-found", "That member is not in this space.");
             }
             if (target.Role == SpaceMember.OwnerRole && role != SpaceMember.OwnerRole
-                && await db.SpaceMembers.CountAsync(m => m.SpaceId == spaceId && m.Role == SpaceMember.OwnerRole && m.RemovedAt == null, ct) == 1)
+                && await db.CountLiveOwnersAsync(spaceId, ct) == 1)
             {
                 return SpaceOperation<MemberDto>.Refuse("last-owner", "The space must keep an owner.");
             }
@@ -166,14 +159,14 @@ public sealed class SpaceService(
             target.Role = role;
             await AppendMemberGroupAsync(stream, current.MemberId, target, "role", new() { ["Role"] = (long)role }, ct);
             if (wasOwner) await changes.ClearGitHubRunnerAsync(stream.Id, current.MemberId, target.AccountId, ct);
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.MemberRole, At = clock.GetUtcNow() });
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.MemberRole, At = clock.GetUtcNow() });
             if (target.AccountId is { } affected)
             {
-                await BumpMembershipAsync(affected, ct);
+                await BumpAsync(db, affected, ct);
             }
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(spaceId, ct);
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(spaceId, ct);
             if (target.AccountId is { } changedAccount)
             {
                 await NotifyCurrentMembershipAsync(changedAccount, ct);
@@ -185,15 +178,14 @@ public sealed class SpaceService(
     public async Task<SpaceOperation<MemberDto>> RemoveAsync(Guid accountId, Guid deviceId, Guid spaceId, Guid memberId,
         CancellationToken ct)
     {
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var stream = await SpaceStreamForUpdateAsync(spaceId, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var current = await CurrentMemberAsync(accountId, spaceId, ct);
+            var stream = await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Any, ct) ?? throw new InvalidOperationException("The space stream is missing.");
+            await db.LockMembersAsync(spaceId, ct);
+            var current = await db.CurrentMemberAsync(accountId, spaceId, ct);
             var target = current is not null && current.MemberId == memberId
                 ? current
-                : await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId
-                    && m.MemberId == memberId && m.RemovedAt == null, ct);
+                : await db.FindLiveMemberAsync(spaceId, memberId, ct);
             if (current is null || (current.MemberId != memberId && current.Role != SpaceMember.OwnerRole) || target is null)
             {
                 return SpaceOperation<MemberDto>.Refuse(current is null ? SyncRejection.NotMember : SyncRejection.Forbidden,
@@ -211,7 +203,7 @@ public sealed class SpaceService(
             else
             {
                 if (target.Role == SpaceMember.OwnerRole
-                    && await db.SpaceMembers.CountAsync(m => m.SpaceId == spaceId && m.Role == SpaceMember.OwnerRole && m.RemovedAt == null, ct) == 1)
+                    && await db.CountLiveOwnersAsync(spaceId, ct) == 1)
                 {
                     return SpaceOperation<MemberDto>.Refuse("last-owner", "The space must keep an owner.");
                 }
@@ -224,15 +216,15 @@ public sealed class SpaceService(
                 await changes.SettleDelegationsAsync(spaceId, target.MemberId, current.MemberId, now, ct);
                 if (target.AccountId is { } affected)
                 {
-                    await TombstoneOverlaysAsync(affected, spaceId, current.MemberId, ct);
-                    await BumpMembershipAsync(affected, ct);
+                    await TombstoneOverlaysAsync(db, affected, spaceId, current.MemberId, ct);
+                    await BumpAsync(db, affected, ct);
                 }
             }
 
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.MemberRemoved, At = clock.GetUtcNow() });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(spaceId, ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.MemberRemoved, At = clock.GetUtcNow() });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(spaceId, ct);
             if (target.MemberKind == SpaceMember.PersonKind && target.AccountId is { } changedAccount)
             {
                 await NotifyCurrentMembershipAsync(changedAccount, ct);
@@ -257,11 +249,11 @@ public sealed class SpaceService(
         }
         githubLogin = string.IsNullOrEmpty(githubLogin) ? null : githubLogin;
 
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var stream = await SpaceStreamForUpdateAsync(spaceId, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var member = await CurrentMemberAsync(accountId, spaceId, ct);
+            var stream = await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Any, ct) ?? throw new InvalidOperationException("The space stream is missing.");
+            await db.LockMembersAsync(spaceId, ct);
+            var member = await db.CurrentMemberAsync(accountId, spaceId, ct);
             if (member is null)
             {
                 return SpaceOperation<MemberDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -277,8 +269,7 @@ public sealed class SpaceService(
                 if (githubLogin is not null)
                 {
                     var lowered = githubLogin.ToLowerInvariant();
-                    if (await db.SpaceMembers.AnyAsync(other => other.SpaceId == spaceId && other.MemberId != member.MemberId && other.RemovedAt == null
-                            && other.GitHubLogin != null && other.GitHubLogin.ToLower() == lowered, ct))
+                    if (await db.GitHubLoginTakenAsync(spaceId, member.MemberId, lowered, ct))
                     {
                         return SpaceOperation<MemberDto>.Refuse("invalid-member", "Another member of this space already uses that GitHub login.");
                     }
@@ -288,9 +279,9 @@ public sealed class SpaceService(
             }
             await AppendMemberGroupAsync(stream, member.MemberId, member, "profile",
                 new() { ["DisplayName"] = member.DisplayName, ["GitHubLogin"] = member.GitHubLogin }, ct);
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(spaceId, ct);
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(spaceId, ct);
             return SpaceOperation<MemberDto>.Success(ToDto(member));
         });
     }
@@ -298,7 +289,7 @@ public sealed class SpaceService(
     public async Task<SpaceOperation<MemberDto>> RemoveCurrentAsync(Guid accountId, Guid deviceId, Guid spaceId,
         CancellationToken ct)
     {
-        var member = await CurrentMemberAsync(accountId, spaceId, ct);
+        var member = await store.CurrentMemberAsync(accountId, spaceId, ct);
         return member is null
             ? SpaceOperation<MemberDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.")
             : await RemoveAsync(accountId, deviceId, spaceId, member.MemberId, ct);
@@ -330,11 +321,11 @@ public sealed class SpaceService(
         SpaceInvite? invite = null;
         string inviterName = string.Empty;
         string spaceName = "Shared space";
-        var result = await strategy(async tx =>
+        var result = await strategy(async db =>
         {
-            var stream = await SpaceStreamForUpdateAsync(spaceId, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var owner = await CurrentMemberAsync(accountId, spaceId, ct);
+            var stream = await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Any, ct) ?? throw new InvalidOperationException("The space stream is missing.");
+            await db.LockMembersAsync(spaceId, ct);
+            var owner = await db.CurrentMemberAsync(accountId, spaceId, ct);
             if (owner is null)
             {
                 return SpaceOperation<CreatedInviteDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -343,20 +334,15 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<CreatedInviteDto>.Refuse(SyncRejection.Forbidden, "Only an owner can invite people.");
             }
-            var active = await db.SpaceInvites.CountAsync(i => i.SpaceId == spaceId && i.RevokedAt == null
-                && (i.ExpiresAt == null || i.ExpiresAt > clock.GetUtcNow())
-                && (i.MaxUses == null || i.Uses < i.MaxUses), ct);
-            if (active >= options.Value.MaxOpenInvitesPerSpace)
+            var active = await db.CountOpenInvitesAsync(spaceId, clock.GetUtcNow(), ct);
+            if (active >= options.MaxOpenInvitesPerSpace)
             {
                 return SpaceOperation<CreatedInviteDto>.Refuse("invite-limit", "This space has reached its open-invite limit.");
             }
             if (email is not null)
             {
-                var recent = await db.SpaceInvites.CountAsync(i => i.Email != null
-                    && db.SpaceMembers.Any(m => m.SpaceId == i.SpaceId && m.MemberId == i.CreatedByMemberId
-                        && m.AccountId == accountId)
-                    && i.CreatedAt >= clock.GetUtcNow().AddDays(-1), ct);
-                if (recent >= options.Value.MaxInviteEmailsPerAccountPerDay)
+                var recent = await db.CountEmailInvitesSinceAsync(accountId, clock.GetUtcNow().AddDays(-1), ct);
+                if (recent >= options.MaxInviteEmailsPerAccountPerDay)
                 {
                     return SpaceOperation<CreatedInviteDto>.Refuse("invite-email-limit", "This account has sent too many invite emails today.");
                 }
@@ -370,12 +356,12 @@ public sealed class SpaceService(
                 ExpiresAt = email is null ? request.ExpiresAt : now + _emailExpiry,
                 MaxUses = email is null ? request.MaxUses : 1,
             };
-            db.SpaceInvites.Add(invite);
+            db.AddInvite(invite);
             inviterName = owner.DisplayName;
-            spaceName = SpaceName(spaceId);
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.InviteCreated, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            spaceName = await SpaceNameAsync(db, spaceId, ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.InviteCreated, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
             var dto = ToDto(invite);
             return SpaceOperation<CreatedInviteDto>.Success(new(dto, email is null ? InviteLink(baseUrl, token) : null));
         });
@@ -394,16 +380,15 @@ public sealed class SpaceService(
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            await db.SpaceInvites.Where(i => i.Id == result.Value!.Invite.Id)
-                .ExecuteUpdateAsync(s => s.SetProperty(i => i.RevokedAt, clock.GetUtcNow()), CancellationToken.None);
-            log.LogWarning("An invite email could not be sent ({ErrorType})", error.GetType().Name);
+            await store.RevokeInviteAsync(result.Value!.Invite.Id, clock.GetUtcNow(), CancellationToken.None);
+            log.Warning(error, $"An invite email could not be sent ({error.GetType().Name})");
             return SpaceOperation<CreatedInviteDto>.Refuse("email-unavailable", "The invite email could not be sent.");
         }
     }
 
     public async Task<SpaceOperation<IReadOnlyList<InviteDto>>> ListInvitesAsync(Guid accountId, Guid spaceId, CancellationToken ct)
     {
-        var current = await CurrentMemberAsync(accountId, spaceId, ct);
+        var current = await store.CurrentMemberAsync(accountId, spaceId, ct);
         if (current is null)
         {
             return SpaceOperation<IReadOnlyList<InviteDto>>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -412,20 +397,18 @@ public sealed class SpaceService(
         {
             return SpaceOperation<IReadOnlyList<InviteDto>>.Refuse(SyncRejection.Forbidden, "Only an owner can list invites.");
         }
-        var rows = await db.SpaceInvites.AsNoTracking().Where(i => i.SpaceId == spaceId).OrderByDescending(i => i.CreatedAt)
-            .Select(i => new InviteDto(i.Id, i.Email, i.Role, i.CreatedAt, i.ExpiresAt, i.MaxUses, i.Uses, i.RevokedAt))
-            .ToListAsync(ct);
+        var rows = await store.ListInvitesAsync(spaceId, ct);
         return SpaceOperation<IReadOnlyList<InviteDto>>.Success(rows);
     }
 
     public async Task<SpaceOperation<bool>> RevokeInviteAsync(Guid accountId, Guid deviceId, Guid spaceId, Guid inviteId,
         CancellationToken ct)
     {
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            await SpaceStreamForUpdateAsync(spaceId, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var current = await CurrentMemberAsync(accountId, spaceId, ct);
+            await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Any, ct);
+            await db.LockMembersAsync(spaceId, ct);
+            var current = await db.CurrentMemberAsync(accountId, spaceId, ct);
             if (current is null)
             {
                 return SpaceOperation<bool>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -434,15 +417,15 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<bool>.Refuse(SyncRejection.Forbidden, "Only an owner can revoke invites.");
             }
-            var invite = await db.SpaceInvites.SingleOrDefaultAsync(i => i.SpaceId == spaceId && i.Id == inviteId, ct);
+            var invite = await db.FindInviteAsync(spaceId, inviteId, ct);
             if (invite is null)
             {
                 return SpaceOperation<bool>.Refuse("invite-not-found", "That invite does not exist.");
             }
             invite.RevokedAt ??= clock.GetUtcNow();
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.InviteRevoked, At = invite.RevokedAt.Value });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.InviteRevoked, At = invite.RevokedAt.Value });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
             return SpaceOperation<bool>.Success(true);
         });
     }
@@ -450,10 +433,9 @@ public sealed class SpaceService(
     public async Task<SpaceOperation<SpaceDto>> AcceptAsync(Guid accountId, Guid? deviceId, string token, CancellationToken ct)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var invite = await db.SpaceInvites.FromSqlInterpolated(
-                $"""SELECT * FROM "SpaceInvites" WHERE "TokenHash" = {hash} FOR UPDATE""").SingleOrDefaultAsync(ct);
+            var invite = await db.LockInviteByHashAsync(hash, ct);
             if (invite is null)
             {
                 return SpaceOperation<SpaceDto>.Refuse("invite-invalid", "That invitation is not valid.");
@@ -471,24 +453,23 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<SpaceDto>.Refuse("invite-used", "That invitation has already been used.");
             }
-            var stream = await SpaceStreamForUpdateAsync(invite.SpaceId, requireDeleted: false, ct);
+            var stream = await db.LockSpaceStreamAsync(invite.SpaceId, StreamDeletion.NotDeleted, ct);
             if (stream is null)
             {
                 return SpaceOperation<SpaceDto>.Refuse("invite-invalid", "That space is no longer available.");
             }
-            await LockSpaceMembersAsync(invite.SpaceId, ct);
-            var account = await db.Accounts.FromSqlInterpolated($"""SELECT * FROM "Accounts" WHERE "Id" = {accountId} FOR UPDATE""")
-                .SingleOrDefaultAsync(ct);
+            await db.LockMembersAsync(invite.SpaceId, ct);
+            var account = await db.LockAccountAsync(accountId, ct);
             if (account?.ProfileId is not { } profile || account.DeletedAt is not null)
             {
                 return SpaceOperation<SpaceDto>.Refuse("setup-required", "Connect and bind this account on a desktop first.");
             }
-            if (invite.Email is not null && !await HasVerifiedEmailAsync(account, invite.Email, ct))
+            if (invite.Email is not null && !await HasVerifiedEmailAsync(db, account, invite.Email, ct))
             {
                 return SpaceOperation<SpaceDto>.Refuse("invite-email-mismatch", "Sign in with the email address named by this invitation.");
             }
 
-            var member = await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == invite.SpaceId && m.MemberId == profile, ct);
+            var member = await db.FindMemberAsync(invite.SpaceId, profile, ct);
             if (member is not null && member.AccountId != accountId)
             {
                 return SpaceOperation<SpaceDto>.Refuse("member-account-mismatch",
@@ -500,9 +481,8 @@ public sealed class SpaceService(
                 : HigherRole(member.Role, invite.Role);
             if (member is null || reactivating)
             {
-                var people = await db.SpaceMembers.CountAsync(m => m.SpaceId == invite.SpaceId
-                    && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
-                if (people >= options.Value.MaxPeoplePerSpace)
+                var people = await db.CountLivePeopleAsync(invite.SpaceId, ct);
+                if (people >= options.MaxPeoplePerSpace)
                 {
                     return SpaceOperation<SpaceDto>.Refuse("member-limit", "This space has reached its people limit.");
                 }
@@ -529,9 +509,9 @@ public sealed class SpaceService(
                 }
                 else
                 {
-                    db.SpaceMembers.Add(member);
-                    await db.SaveChangesAsync(ct);
-                    await AppendMemberAsync(stream, profile, invite.CreatedByMemberId, account, invite.Role, now, ct);
+                    db.AddMember(member);
+                    await db.SaveAsync(ct);
+                    await AppendMemberAsync(db, stream, profile, invite.CreatedByMemberId, account, invite.Role, now, ct);
                 }
                 account.MembershipVersion++;
             }
@@ -550,23 +530,22 @@ public sealed class SpaceService(
             }
             invite.Uses++;
             invite.LastUsedAt = now;
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.InviteUsed, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(invite.SpaceId, ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.InviteUsed, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(invite.SpaceId, ct);
             await NotifyMembershipAsync(accountId, account.MembershipVersion, ct);
-            return SpaceOperation<SpaceDto>.Success(new(invite.SpaceId, SpaceName(invite.SpaceId), higher));
+            return SpaceOperation<SpaceDto>.Success(new(invite.SpaceId, await SpaceNameAsync(db, invite.SpaceId, ct), higher));
         });
     }
 
     public async Task<SpaceOperation<bool>> DeleteAsync(Guid accountId, Guid deviceId, Guid spaceId, CancellationToken ct)
     {
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var stream = await SpaceStreamForUpdateAsync(spaceId, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var current = await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId
-                && m.AccountId == accountId && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+            var stream = await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Any, ct) ?? throw new InvalidOperationException("The space stream is missing.");
+            await db.LockMembersAsync(spaceId, ct);
+            var current = await db.FindPersonAsync(accountId, spaceId, ct);
             if (current is null)
             {
                 return SpaceOperation<bool>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -589,17 +568,16 @@ public sealed class SpaceService(
                 {
                     ["deleted"] = new(hlc, new SyncGroupValues(new Dictionary<string, object?> { ["DeletedAtUtc"] = Instant(now) })),
                 }), ct);
-            var live = await db.SpaceMembers.Where(m => m.SpaceId == spaceId && m.RemovedAt == null
-                && m.AccountId != null).Select(m => m.AccountId!.Value).ToListAsync(ct);
+            var live = await db.LiveMemberAccountsAsync(spaceId, ct);
             foreach (var affected in live)
             {
-                await TombstoneOverlaysAsync(affected, spaceId, owner.MemberId, ct);
-                await BumpMembershipAsync(affected, ct);
+                await TombstoneOverlaysAsync(db, affected, spaceId, owner.MemberId, ct);
+                await BumpAsync(db, affected, ct);
             }
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.SpaceDeleted, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(spaceId, ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.SpaceDeleted, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(spaceId, ct);
             foreach (var affected in live)
             {
                 await NotifyCurrentMembershipAsync(affected, ct);
@@ -610,13 +588,12 @@ public sealed class SpaceService(
 
     public async Task<SpaceOperation<bool>> RestoreAsync(Guid accountId, Guid deviceId, Guid spaceId, CancellationToken ct)
     {
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var stream = await SpaceStreamForUpdateAsync(spaceId, requireDeleted: true, ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var account = await db.Accounts.SingleOrDefaultAsync(a => a.Id == accountId, ct);
-            var member = await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId && m.AccountId == accountId
-                && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+            var stream = await db.LockSpaceStreamAsync(spaceId, StreamDeletion.Deleted, ct);
+            await db.LockMembersAsync(spaceId, ct);
+            var account = await db.FindAccountAsync(accountId, ct);
+            var member = await db.FindPersonAsync(accountId, spaceId, ct);
             if (member is null)
             {
                 return SpaceOperation<bool>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -625,16 +602,11 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<bool>.Refuse(SyncRejection.Forbidden, "Only an owner can restore this space.");
             }
-            var writes = await db.SyncChanges.AsNoTracking()
-                .Where(c => c.AccountId == spaceId && c.Kind == "space" && c.EntityKey == spaceId.ToString("D")
-                    && c.Op == "upsert")
-                .OrderByDescending(c => c.Seq)
-                .Select(c => new { c.ActorId, c.Groups })
-                .ToListAsync(ct);
+            var writes = await db.SpaceWritesAsync(spaceId, ct);
             var lastDeletion = writes.FirstOrDefault(write =>
                 SyncJson.ReadGroups(write.Groups).GetValueOrDefault("deleted")?.Values.Values
                     .GetValueOrDefault("DeletedAtUtc") is not null);
-            if (lastDeletion?.ActorId != member.MemberId)
+            if (lastDeletion.ActorId != member.MemberId)
             {
                 return SpaceOperation<bool>.Refuse(SyncRejection.Forbidden,
                     "Only the owner who deleted this space can restore it.");
@@ -651,17 +623,15 @@ public sealed class SpaceService(
                 {
                     ["deleted"] = new(hlc, new SyncGroupValues(new Dictionary<string, object?> { ["DeletedAtUtc"] = null })),
                 }), ct);
-            foreach (var affected in await db.SpaceMembers.Where(m => m.SpaceId == spaceId && m.RemovedAt == null
-                && m.AccountId != null).Select(m => m.AccountId!.Value).Distinct().ToListAsync(ct))
+            foreach (var affected in (await db.LiveMemberAccountsAsync(spaceId, ct)).Distinct())
             {
-                await BumpMembershipAsync(affected, ct);
+                await BumpAsync(db, affected, ct);
             }
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.SpaceRestored, At = clock.GetUtcNow() });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(spaceId, ct);
-            foreach (var affected in await db.SpaceMembers.AsNoTracking().Where(m => m.SpaceId == spaceId && m.RemovedAt == null
-                && m.AccountId != null).Select(m => m.AccountId!.Value).Distinct().ToListAsync(ct))
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.SpaceRestored, At = clock.GetUtcNow() });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(spaceId, ct);
+            foreach (var affected in (await db.LiveMemberAccountsAsync(spaceId, ct)).Distinct())
             {
                 await NotifyCurrentMembershipAsync(affected, ct);
             }
@@ -672,13 +642,12 @@ public sealed class SpaceService(
     public async Task<SpaceOperation<MoveDto>> MoveAsync(Guid accountId, Guid deviceId, Guid spaceId, MoveRequest request,
         CancellationToken ct)
     {
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
             var streamIds = new[] { accountId, spaceId }.Order().ToArray();
-            var locked = await db.SyncStreams.FromSqlInterpolated(
-                $"""SELECT * FROM "SyncStreams" WHERE "Id" = ANY({streamIds}) ORDER BY "Id" FOR UPDATE""").ToListAsync(ct);
-            await LockSpaceMembersAsync(spaceId, ct);
-            var current = await CurrentMemberAsync(accountId, spaceId, ct);
+            var locked = await db.LockStreamsAsync(streamIds, ct);
+            await db.LockMembersAsync(spaceId, ct);
+            var current = await db.CurrentMemberAsync(accountId, spaceId, ct);
             if (current?.Role is not (SpaceMember.OwnerRole or SpaceMember.EditorRole))
             {
                 return SpaceOperation<MoveDto>.Refuse(current is null ? SyncRejection.NotMember : SyncRejection.Forbidden,
@@ -690,15 +659,13 @@ public sealed class SpaceService(
             {
                 return SpaceOperation<MoveDto>.Refuse("space-unavailable", "The target space is not available.");
             }
-            if (await db.SyncChanges.AsNoTracking().AnyAsync(c => c.AccountId == accountId && c.ChangeId == request.MoveId, ct))
+            if (await db.ChangeLoggedAsync(accountId, request.MoveId, ct))
             {
                 return SpaceOperation<MoveDto>.Success(new(request.MoveId, spaceId, 0));
             }
 
-            var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == accountId, ct);
-            var root = await db.SyncEntities.SingleOrDefaultAsync(e =>
-                e.AccountId == accountId && e.Kind == "container" && e.EntityKey == request.ContainerId.ToString("D")
-                && e.PurgedAt == null && e.MovedTo == null, ct);
+            var account = await db.FindAccountAsync(accountId, ct) ?? throw new InvalidOperationException("The account is missing.");
+            var root = await db.FindLiveContainerAsync(accountId, request.ContainerId.ToString("D"), ct);
             if (root is null)
             {
                 return SpaceOperation<MoveDto>.Refuse("container-not-found", "That list is no longer in your Personal space.");
@@ -710,8 +677,7 @@ public sealed class SpaceService(
                 return SpaceOperation<MoveDto>.Refuse("inbox-cannot-move", "The Inbox cannot move into a shared space.");
             }
 
-            var all = await db.SyncEntities.Where(e => e.AccountId == accountId && e.PurgedAt == null && e.MovedTo == null)
-                .ToListAsync(ct);
+            var all = await db.LiveRowsAsync(accountId, ct);
             var parsed = all.ToDictionary(e => (e.Kind, e.EntityKey), e => SyncJson.ReadGroups(e.Groups));
             var included = new HashSet<(string Kind, string Key)> { ("container", root.EntityKey) };
             bool changed;
@@ -770,7 +736,7 @@ public sealed class SpaceService(
                     // status, and issue a clock that also wins over the mover's local status.
                     var values = status.Values.Values.ToDictionary();
                     values["CustomStateId"] = null;
-                    var hybrid = new HybridClock(ServerChangeWriter.DeviceId, clock);
+                    var hybrid = new HybridClock(ServerDevice.Id, clock);
                     hybrid.Receive(status.Hlc);
                     groups["status"] = new SyncGroupState(hybrid.TickLocal(), new SyncGroupValues(values));
                 }
@@ -779,14 +745,14 @@ public sealed class SpaceService(
                 if (kind == "attachment" && groups.TryGetValue("file", out var file))
                 {
                     // It comes from the mover's own stream, so the mover's blob holds its bytes.
-                    await SyncService.BindAttachmentAsync(db, spaceId, key, file, accountId, ct);
+                    await AttachmentBinding.BindAsync(db, spaceId, key, file, accountId, ct);
                 }
 
                 old.MovedTo = spaceId;
                 old.Groups = "{}";
                 old.LastSeq = accountStream.NextSeq;
                 old.UpdatedAt = now;
-                db.SyncChanges.Add(new SyncChangeRow
+                db.AddChange(new SyncChangeRow
                 {
                     AccountId = accountId, Seq = accountStream.NextSeq++,
                     ChangeId = kind == "container" && key == root.EntityKey ? request.MoveId : Guid.NewGuid(),
@@ -794,59 +760,25 @@ public sealed class SpaceService(
                     Groups = JsonSerializer.Serialize(new { to = spaceId }), ActorId = current.MemberId, CreatedAt = now,
                 });
             }
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.Move, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await NotifyStreamAsync(accountId, ct);
-            await NotifyStreamAsync(spaceId, ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.Move, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await streamNotifier.NotifyAsync(accountId, ct);
+            await streamNotifier.NotifyAsync(spaceId, ct);
             return SpaceOperation<MoveDto>.Success(new(request.MoveId, spaceId, moving.Count));
         });
     }
 
-    private async Task<SpaceOperation<T>> strategy<T>(Func<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction,
-        Task<SpaceOperation<T>>> body)
-    {
-        var execution = db.Database.CreateExecutionStrategy();
-        return await execution.ExecuteAsync(async () =>
-        {
-            db.ChangeTracker.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync();
-            return await body(tx);
-        });
-    }
+    private Task<SpaceOperation<T>> strategy<T>(Func<ISpaceSession, Task<SpaceOperation<T>>> body) =>
+        store.RunAsync(body, default);
 
-    private async Task<SpaceMember?> CurrentMemberAsync(Guid accountId, Guid spaceId, CancellationToken ct) =>
-        await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId && m.AccountId == accountId
-            && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null
-            && db.SyncStreams.Any(s => s.Id == spaceId && s.DeletedAt == null), ct);
+    private Task<SpaceMember?> CurrentMemberAsync(Guid accountId, Guid spaceId, CancellationToken ct) =>
+        store.CurrentMemberAsync(accountId, spaceId, ct);
 
-    private async Task LockSpaceMembersAsync(Guid spaceId, CancellationToken ct) =>
-        await db.SpaceMembers.FromSqlInterpolated($"""
-            SELECT * FROM "SpaceMembers" WHERE "SpaceId" = {spaceId}
-            ORDER BY "MemberId" FOR UPDATE
-            """).ToListAsync(ct);
-
-    private async Task<SyncStream> SpaceStreamForUpdateAsync(Guid spaceId, CancellationToken ct) =>
-        (await db.SyncStreams.FromSqlInterpolated($"""
-            SELECT * FROM "SyncStreams" WHERE "Id" = {spaceId} FOR UPDATE
-            """).ToListAsync(ct)).Single();
-
-    private async Task<SyncStream?> SpaceStreamForUpdateAsync(Guid spaceId, bool requireDeleted, CancellationToken ct)
-    {
-        var rows = requireDeleted
-            ? await db.SyncStreams.FromSqlInterpolated($"""
-                SELECT * FROM "SyncStreams" WHERE "Id" = {spaceId} AND "DeletedAt" IS NOT NULL FOR UPDATE
-                """).ToListAsync(ct)
-            : await db.SyncStreams.FromSqlInterpolated($"""
-                SELECT * FROM "SyncStreams" WHERE "Id" = {spaceId} AND "DeletedAt" IS NULL FOR UPDATE
-                """).ToListAsync(ct);
-        return rows.SingleOrDefault();
-    }
-
-    private async Task AppendMemberAsync(SyncStream stream, Guid actor, Guid? invitedBy, Account account, short role,
+    private async Task AppendMemberAsync(ISpaceSession db, SyncStream stream, Guid actor, Guid? invitedBy, Account account, short role,
         DateTimeOffset now, CancellationToken ct)
     {
-        var member = await db.SpaceMembers.SingleAsync(m => m.SpaceId == stream.Id && m.MemberId == account.ProfileId, ct);
+        var member = await db.FindMemberAsync(stream.Id, account.ProfileId!.Value, ct) ?? throw new InvalidOperationException("The member is missing.");
         member.InvitedByMemberId = invitedBy;
         var key = MemberKey(stream.Id, member.MemberId);
         var hlc = await changes.NextHlcAsync(stream.Id, "space_member", key, ct);
@@ -873,11 +805,10 @@ public sealed class SpaceService(
             new Dictionary<string, SyncGroupState> { [group] = new(hlc, new SyncGroupValues(values)) }), ct);
     }
 
-    private async Task TombstoneOverlaysAsync(Guid accountId, Guid spaceId, Guid actorId, CancellationToken ct)
+    private async Task TombstoneOverlaysAsync(ISpaceSession db, Guid accountId, Guid spaceId, Guid actorId, CancellationToken ct)
     {
-        var ids = (await db.SyncEntities.AsNoTracking().Where(e => e.AccountId == spaceId && e.PurgedAt == null)
-            .Select(e => e.EntityKey).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
-        foreach (var entity in await db.SyncEntities.Where(e => e.AccountId == accountId && e.PurgedAt == null).ToListAsync(ct))
+        var ids = await db.UnpurgedKeysAsync(spaceId, ct);
+        foreach (var entity in await db.UnpurgedRowsAsync(accountId, ct))
         {
             if (SyncKinds.Find(entity.Kind) is not { OverlayRefs.Count: > 0 } kind)
             {
@@ -918,39 +849,27 @@ public sealed class SpaceService(
             or "week_goal_task" or "task_tag" or "subtask_tag" or "pad_tag" or "page_tag";
     }
 
-    private async Task BumpMembershipAsync(Guid accountId, CancellationToken ct)
+    private async Task BumpAsync(ISpaceSession db, Guid accountId, CancellationToken ct)
     {
-        await db.Accounts.Where(a => a.Id == accountId)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.MembershipVersion, a => a.MembershipVersion + 1), ct);
+        await db.BumpMembershipAsync(accountId, ct);
         memberships.Invalidate(accountId);
     }
 
-    private async Task NotifyCurrentMembershipAsync(Guid accountId, CancellationToken ct)
-    {
-        var version = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId)
-            .Select(a => a.MembershipVersion).SingleAsync(ct);
-        await NotifyMembershipAsync(accountId, version, ct);
-    }
+    private async Task NotifyCurrentMembershipAsync(Guid accountId, CancellationToken ct) =>
+        await NotifyMembershipAsync(accountId, await store.MembershipVersionAsync(accountId, ct), ct);
 
-    private Task NotifyStreamAsync(Guid streamId, CancellationToken ct) => StreamNotifications.NotifyAsync(db, broadcaster, streamId, ct);
-
-    private async Task NotifyMembershipAsync(Guid accountId, long version, CancellationToken ct)
+    private Task NotifyMembershipAsync(Guid accountId, long version, CancellationToken ct)
     {
         memberships.Invalidate(accountId);
-        broadcaster.PublishMembership(accountId, version);
-        var payload = SyncNotificationListener.Payload(accountId, version);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_notify({SyncNotificationListener.MembershipChannel}, {payload})", CancellationToken.None);
+        return membershipNotifier.NotifyMembershipAsync(accountId, version, CancellationToken.None);
     }
 
-    private async Task<bool> HasVerifiedEmailAsync(Account account, string email, CancellationToken ct) =>
-        account.PrimaryEmail == email
-        || await db.AccountLogins.AsNoTracking().AnyAsync(l => l.AccountId == account.Id && l.Email == email, ct);
+    private static async Task<bool> HasVerifiedEmailAsync(ISpaceSession db, Account account, string email, CancellationToken ct) =>
+        account.PrimaryEmail == email || await db.HasLoginAsync(account.Id, email, ct);
 
-    private string SpaceName(Guid spaceId)
+    private async Task<string> SpaceNameAsync(ISpaceReads reads, Guid spaceId, CancellationToken ct)
     {
-        var json = db.SyncEntities.AsNoTracking().Where(e => e.AccountId == spaceId && e.Kind == "space")
-            .Select(e => e.Groups).FirstOrDefault();
+        var json = await reads.SpaceGroupsAsync(spaceId, ct);
         return json is null ? "Shared space" : SyncJson.ReadGroups(json).GetValueOrDefault("name")?
             .Values.Values.GetValueOrDefault("Name")?.ToString() ?? "Shared space";
     }

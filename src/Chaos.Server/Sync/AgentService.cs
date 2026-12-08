@@ -1,3 +1,4 @@
+using Chaos.Server.Ports;
 using System.Globalization;
 using System.Text.Json;
 using Chaos.Server.Auth;
@@ -22,7 +23,7 @@ public sealed class AgentService(
     ServerChangeWriter changes,
     SpaceMembershipCache memberships,
     SyncBroadcaster broadcaster,
-    IOptions<SharingOptions> options)
+    IOptions<SharingOptions> options) : ISpaceAgents
 {
     private static readonly Dictionary<string, string> Refusals = new(StringComparer.Ordinal)
     {
@@ -280,7 +281,7 @@ public sealed class AgentService(
     }
 
     /// <summary>Members → Remove, for an agent (12.3): only an owner may, and its claims in the space are released first. Inside the caller's transaction.</summary>
-    internal async Task<SpaceOperation<MemberDto>> RemoveFromSpaceAsync(SpaceMember remover, SpaceMember target, DateTimeOffset now, CancellationToken ct)
+    public async Task<SpaceOperation<MemberDto>> RemoveFromSpaceAsync(SpaceMember remover, SpaceMember target, DateTimeOffset now, CancellationToken ct)
     {
         if (remover.Role != SpaceMember.OwnerRole)
         {

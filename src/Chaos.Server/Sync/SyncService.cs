@@ -26,6 +26,8 @@ public sealed class SyncService(
         int protocolVersion, Guid? agentId, Func<Account, CancellationToken, Task<PreparedPush>> prepare, CancellationToken ct) =>
         _engine.PushCoreAsync(accountId, deviceId, clientSchema, protocolVersion, agentId, prepare, ct);
 
+    internal static bool AllowsOwnerWrite(short role) => SyncPushEngine.AllowsOwnerWrite(role);
+
     internal static Task BindAttachmentAsync(ChaosDbContext db, Guid streamId, string attachmentId, SyncGroupState file, Guid custodian, CancellationToken ct) =>
         AttachmentBinding.BindAsync(new EfAttachmentStore(db), streamId, attachmentId, file, custodian, ct);
 
