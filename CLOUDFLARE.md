@@ -1070,6 +1070,13 @@ Add progress notes under each heading.
   - `/connect/revocation` of an unknown token answers 200.
   - The Worker serves `/app/**` from its assets (CF1, CF5) and must set the manifest content type and the headers itself.
   - Still to port: MCP tool calls with an agent token, enabling agents in a space and claim/heartbeat/release/takeover on a real task, then the remaining 403 cases and contract checks.
+- **Update 2026-12-08 (agents and MCP tools).** Added `McpClient` (the assistant OAuth flow and JSON-RPC over `/mcp`) and `AgentWorkTests` (10). **Against Chaos.Server: 121 total, 121 passed, 0 failed, 0 skipped.**
+  - The assistant flow as the suite drives it: `GET /connect/authorize` with client `chaos-mcp`, scope `offline_access mcp`, PKCE and a loopback redirect (`http://127.0.0.1:43111/callback`), email sign-in, a consent page (HTML form posting to `/connect/authorize` with the hidden fields plus `agent_id`, `consent=1`, `decision=allow`), then `POST /connect/token`. The agent is the `agent_id` claim.
+  - `/mcp` accepts `Accept: application/json, text/event-stream`; the reply is plain JSON or one SSE `data:` line, and the suite reads both.
+  - Covered: 15 tools listed (names include `list_spaces`, `create_task`, `claim_task`, `heartbeat`, `hand_back`), `initialize` names the server `Chaos`, a desktop token never reaches the tools, a paused agent cannot create tasks, create then get and list in an allowed list, create in a list the agent was not added to is refused, add_update and hand_back, and the person endpoints claim, heartbeat, release and takeover on an agent-made task; a stranger cannot claim.
+  - Enabling agents in a space is a sync change: `space` entity, group `settings`, `{AgentsAllowed: 1}`, pushed by an owner. A list is a `container` with `Kind = 1`, `IsInbox = 0` and the shared `SpaceId`. The agent is added with `allowedContainerIds`.
+  - The paused-agent, forbidden-list and hand-back assertions are deliberately loose (error flag or message text) because the tool result wording is not part of the contract; tighten them when CF13 fixes it.
+  - Still to port: the remaining 403 cases and contract checks, saved views, attachments and delegations on the web, presence delivery to a second member.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
