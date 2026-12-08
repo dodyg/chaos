@@ -1046,6 +1046,12 @@ Add progress notes under each heading.
   - Invite links need `SharingOptions.PublicBaseUrl`; Chaos.Server only falls back to the request host in Development. The Worker needs the equivalent setting.
   - Blobs are not ported yet: Chaos.Server needs ClamAV for them, and `eng/conformance-server.ps1` does not start it.
   - Still to port: v1 sync, SSE events, blobs, agents, MCP, well-known documents, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (fifth slice).** Added `BlobTests` (6) and `AgentMcpTests` (10). **Against Chaos.Server: 82 total, 82 passed, 0 failed, 0 skipped.** ClamAV is not needed: in Development the server uses its file store and the EICAR scanner, so the Worker's blob tests will run against R2 with whatever scanner CF-blobs chooses.
+  - Blobs: start, put part `?part=0`, complete (state `Clean`, capitalised, also in `X-Chaos-Blob-State`), head with `Content-Length`, download, `Range` (206 with `Content-Range`, 416 when impossible), wrong bytes 422 `hash-mismatch`, bad hash 400, unknown 404, another account's blob 404, no token 401.
+  - Agents: create, list, rename, pause, delete, blank name refused, another account's agent refused, adding to a space is `403 agents-disabled` by default, claim of an unknown task refused. Quirk: a PATCH carrying both `name` and `paused` applies only `paused`.
+  - MCP edge (no token): 401 with `resource_metadata` pointing at `/.well-known/oauth-protected-resource/mcp`, any `Origin` header 403 `cross-origin-refused`, OPTIONS 405, protected-resource and authorization-server metadata, and client registration (`chaos-mcp`, loopback redirects only).
+  - Not covered: MCP tool calls with an agent token (needs the agent OAuth flow), enabling agents in a space, SSE events, v1 sync, static `/app/**`.
+  - Still to port: those, then `eng/conformance-worker.ps1`.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
