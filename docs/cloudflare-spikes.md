@@ -218,3 +218,20 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - No LINQ shape tried was translated in a way D1 rejects.
 - Verdict against the pass criteria: S6a FAIL as expected, S6b **PASS.**
 - Consequence for phase C: CF4 keeps `Chaos.Cloudflare.Schema` as a design-time `net11.0` project (EF never referenced by the Worker); the Worker uses only generated SQL strings and `Prepare().Bind()`.
+
+## S7 Durable Objects: ordering, D1 access, alarms — PASS locally, with one design rule (2026-12-08)
+
+- Versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1 (local `wrangler dev`, local D1 `chaos-spike-db-s7`, no remote resources).
+- What was built: `spikes/cloudflare/S7Spike/` (`Worker.cs` with `StreamDO` and `AccountHubDO`, `stream.mjs` and `patch-shim.mjs` copied from S4, `migrations/0001_s7.sql`, `t.mjs` test client).
+- Commands: `wrangler d1 migrations apply chaos-spike-db-s7 --local`; `wrangler dev --port 8797`; `node t.mjs` (unlocked) and `A=pushlock node t.mjs` (locked); `wrangler deploy --dry-run --outdir dist`.
+- Observations:
+  - **S7.1 D1 from a DO: pass.** `DurableObjectBase.Env` is a property (`CfEnv`), set by `Initialize(state, env)`. `Env.GetD1("DB")` works inside the DO, and so does `Env.GetDurableObject("HUB")`. `State.Storage` has `SetAlarmAfterAsync`, `GetAlarmAsync`, `DeleteAlarmAsync`, `SetAlarmAsync`. No constraint for phase C.
+  - **S7.2 serialization: FAIL as written, PASS with a lock.** 50 concurrent pushes to one `StreamDO`, each doing read-seq, then a `BatchAsync` with the S5.4 guard:
+    - Without a lock only 2 of 50 succeeded (48 returned 500 `NOT NULL constraint failed: SyncStreams.Seq`). Two streams with 25 each gave 3 and 1 successes. **A DO does not serialize requests across `await` on D1** (input gates only cover DO storage). Requests interleave at every D1 call.
+      The guard did its job: the table held exactly the committed rows with no gaps or duplicates (n=2, min 1, max 2).
+    - With a per-DO `SemaphoreSlim(1,1)` around the whole read-then-batch: 50/50 ok, seqs exactly 1–50, n=50. Two other DOs of 25 pushes each ran together: 25/25 each, seqs 1–25 each. 830 ms for 50 locally.
+  - **S7.3 alarms: pass.** `SetAlarmAfterAsync(3 s)` fired `AlarmAsync` (it wrote to D1 and logged `s7.3 alarm fired`). `GetAlarmAsync` showed the time while pending and was empty after firing. Alarms cannot be tested for precision here (local).
+  - **S7.4 DO to DO: pass.** After the commit, `StreamDO` calls `AccountHubDO` with `stub.FetchAsync(string url)` (a string overload exists; the body and method are not settable through it, so data goes in the URL path). An open SSE client received every notify: 100 events for 100 pushes (6 for the 6 successful pushes in the unlocked run).
+  - **S7.5 migration tag: pass (local and dry run).** `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]` runs in `wrangler dev`, and `wrangler deploy --dry-run` lists both classes as bindings (bundle 1076 KiB, gzip 326 KiB). A real deploy is left to S10.
+- Verdict against the pass criteria: **PASS** (50/50 ordered seqs with the lock, D1 reachable from the DO, DO-to-DO notify reaches an SSE client).
+- Consequence for phase C (section 3.4): `StreamDO` must hold an in-DO async lock around read-seq plus batch (or chain requests on one task); the `CASE ... ELSE NULL` guard stays as a second line of defence, with a retry on a guard failure. A DO's `fetch` handler is not a critical section. Notify payloads to `AccountHubDO` travel in the URL path (or the request object passed through), not in a body.

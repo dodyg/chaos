@@ -789,26 +789,31 @@ correct rows from the Worker. Record any LINQ shape EF Core SQLite translates in
 
 ### S7. Durable Objects: ordering, D1 access, alarms
 
-- [ ] **S7.1 D1 from a DO.**
+- [x] **S7.1 D1 from a DO.**
   - In `StreamDO`, access the D1 binding. Find how a `DurableObjectBase` gets `CfEnv`: a property, a constructor
     parameter, or something else. The sample overrides `FetchAsync(CfRequest)` with no env. Check the API reference
     page for `DurableObjectBase`.
   - If no env is exposed, test passing data through the request instead, and record it as a phase C constraint.
-- [ ] **S7.2 Serialization.**
+- [x] **S7.2 Serialization.**
   - Fire 50 concurrent `POST /s7/stream/:id/push` requests. Use a small PowerShell `ForEach-Object -Parallel`
     with `-ThrottleLimit 50`, or a Node script.
   - Each push allocates the next seq and inserts a row through one `BatchAsync`.
   - Verify the seqs are exactly 1–50 with no gaps or duplicates.
   - Repeat with the S5.4 guard and two DOs for different streams.
-- [ ] **S7.3 Alarms and storage.** `SetAlarmAfterAsync` fires `AlarmAsync`. Use it to model the lease expiry in
+- [x] **S7.3 Alarms and storage.** `SetAlarmAfterAsync` fires `AlarmAsync`. Use it to model the lease expiry in
   section 3.4.
-- [ ] **S7.4 DO to DO.** `StreamDO` calls `AccountHubDO` (a stub `FetchAsync`) after commit. Combine with S4.2 so a
+- [x] **S7.4 DO to DO.** `StreamDO` calls `AccountHubDO` (a stub `FetchAsync`) after commit. Combine with S4.2 so a
   push wakes an open SSE stream.
-- [ ] **S7.5 Migration tag.** Confirm `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]`
+- [x] **S7.5 Migration tag.** Confirm `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]`
   deploys.
 
 **Pass:** 50/50 ordered seqs, D1 reachable from the DO (or the constraint recorded), and DO-to-DO notify reaches an
 SSE client.
+
+**Progress note 2026-12-08 (S7).** Result PASS locally; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s7-durable-objects-ordering-d1-access-alarms--pass-locally-with-one-design-rule-2026-12-08).
+- `DurableObjectBase.Env` exposes D1 and other DOs. Alarms fire. A push to `StreamDO` reached an SSE client through `AccountHubDO` (100/100).
+- **Requests interleave across D1 awaits.** Without a lock 2 of 50 pushes succeeded (the stale guard aborted the rest, no gaps). With a `SemaphoreSlim` around read plus batch: 50/50, seqs 1–50. CF9 needs the lock.
+- Not done: nothing in S7 except a real deploy (S10). Smallest next action: S8, R2.
 
 ### S8. R2: parts, multipart, ranges
 
