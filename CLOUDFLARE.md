@@ -388,7 +388,7 @@ decision, and record answers in `docs/decisions.md`.
 | D-CF2 | Which email API sends sign-in codes and invites from the Worker? | Cloudflare Email Service if available on the account, otherwise ask. | CF6 |
 | D-CF3 | Malware scanning of uploads on Cloudflare: (a) none, blobs marked unscanned; (b) ClamAV in a Cloudflare Container reached over HTTP; (c) external scanning API. | (b) | CF12 |
 | D-CF4 | Only if S4 fails: SSE cannot be produced. Accept a changed realtime contract (WebSockets or long polling, changing desktop and PWA), or stop the native Worker approach and fall back to Chaos.Server in Cloudflare Containers? | Stop and ask. No default. | After S4 |
-| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. **Urgent: S8 and S10 on the real account looked like the Free 10 ms CPU limit.** | Paid | S10 |
+| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. **ANSWERED 2026-12-08: the account is on Free, not Paid** (recorded in `docs/decisions.md`). Upgrade needed, then repeat S10. | Paid | S10 |
 | D-CF6 | Only if ECDSA fails in S3: drop Sign in with Apple on Cloudflare, or sign through WebCrypto interop (S3b)? | WebCrypto interop if S3b passes, otherwise drop Apple. | CF6 |
 | D-CF7 | Public hostname for the Worker, for example `chaos-cf.example.com`. `Sharing:PublicBaseUrl` needs it for invite links. | `*.workers.dev` until set | CF15 |
 

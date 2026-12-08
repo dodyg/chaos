@@ -1315,3 +1315,8 @@ plan provides one, and each blocking package stays unticked until the owner conf
 
 - **The owner confirmed the NetWasm Community License 1.0 is fine for this organization.** The license is free only for organizations under 250 employees and under USD 10M revenue, excluding governments, and the owner has confirmed it applies. The NetWasm compiler (`NetWasm.Sdk` 0.16.0) can therefore be used for the Cloudflare Worker in phase C. If the organization's size or revenue changes, this needs a new check.
 - **What is still open before CF3:** the S10 stability failure on deployed Workers (`CLOUDFLARE.md` section 7 and `docs/cloudflare-spikes.md`), not the license.
+## 2026-12-08 (D-CF5 Workers plan)
+
+- **The Cloudflare account used for the spikes is on the Workers Free plan.** The plan assumed Paid. Free has a 10 ms CPU limit per request, a 3 MB compressed Worker size, 50 subrequests per request and daily request caps, so the native Worker cannot be judged on this account.
+- **S8 and S10 results are therefore not a verdict on NetWasm.** The intermittent 503 / error 1102 (`exceededCpu`, 19 ms of CPU in `wrangler tail`) fits the Free CPU limit. The corrupted-state errors (`typeId`, "nest more than 32 levels", Durable Object 404, 21 s stalls) may be a consequence of requests being killed mid-call, but this was not proven. S10 must be repeated on a Paid account before the go/no-go is decided.
+- **The owner has to upgrade the account to Workers Paid (or give a Paid account) before S10 can be repeated.** Claude does not change billing.

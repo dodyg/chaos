@@ -381,6 +381,7 @@ Read-only review of `ChaosServiceClient.cs`, the PWA (`mobileData.js`, `usePwa.j
   - Two cold-start second requests took 21.2 s and 21.5 s (the other two took 0.19 to 0.5 s).
   - The failure pattern looks like a wasm instance or handle table left in a bad state, with later requests on that instance failing until it is recycled. The exact trigger is not found. A heavy request (crypto, RSA key generation) seems to start it, and concurrency on the same isolate (the SSE client was connected during one soak) may play a part. It needs a smaller reproduction and a report to SharpFlare before phase C.
 - Verdict against the pass criteria: the bundle passes, warm p95 passes, CPU of the heaviest measured operation (merge) passes, and SSE survives 5 minutes. **Overall FAIL** because the deployed runtime throws intermittent exceptions and stalls, and a Worker that does this is not usable as a backend.
+- **Update 2026-12-08, D-CF5 answered: the account is on the Workers Free plan.** The S10 stability FAIL above is therefore not a verdict on NetWasm. Free allows 10 ms of CPU per request, which fits the `exceededCpu` kills at 19 ms in S8 and the 503 / 1102 in S10 and the repro. The corrupted-state errors may be a side effect of those kills, unproven. S10 must be repeated on a Paid account. The "Overall FAIL" stands as the recorded result on this account, and the section 7 row "Reliable when deployed" is **undecided pending the Paid re-test**.
 - Consequence: the go/no-go row for "SharpFlare Worker is reliable when deployed" fails and is a **blocker** until understood. Next steps before phase C:
   1. Build a minimal reproduction (one sync route plus one heavy async route, deployed) and find the trigger. Test whether the failure needs concurrency, heavy CPU or the async export path.
   2. Report it to the SharpFlare and NetWasm authors with the two error messages and the repro.
@@ -405,7 +406,7 @@ Every spike result is above. This table is the section 7 go/no-go. Phase C start
 | R2 per-part storage | S8 | must | PASS locally | Multipart and ranges need JS helpers. Phase C stores one R2 object per encrypted 1 MiB chunk. |
 | Outbound fetch | S9 | must | PASS | `CfFetch` only. `HttpClient` breaks module load. |
 | Bundle under 10 MB, CPU within limits | S10 | must | PASS | 4.6 MiB, 1.4 MiB gzipped. |
-| **Reliable when deployed** (added by S10) | S10 | must | **FAIL** | Intermittent 500/503, `typeId` and "nest more than 32 levels" exceptions, Durable Object 404s and 21 s stalls on deployed Workers. Not seen locally. |
+| **Reliable when deployed** (added by S10) | S10 | must | **UNDECIDED: failed on a Free account, repeat on Paid** | Intermittent 500/503, `typeId` and "nest more than 32 levels" exceptions, Durable Object 404s and 21 s stalls on deployed Workers. Not seen locally. |
 
 **Recommendation to the owner:** do not start phase C yet. The blocker is the S10 stability failure, not a missing feature. Before deciding:
 
