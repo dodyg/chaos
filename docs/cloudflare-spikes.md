@@ -253,6 +253,30 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - The final encrypted blob (up to 100 MB, more than the Worker's memory) cannot be buffered. Either keep one R2 object per encrypted 1 MiB chunk (`blobs/{account}/{sha}/{guid}/{chunk:D5}`, a manifest in D1, reads by chunk, nothing to join), or use multipart with 5 MiB groups of chunks through the JS helper. Recommend the per-chunk layout: simpler, no multipart helper, and it matches the S4.4 range streaming.
   - Multipart and ranges need the same build patch as S4 (user JS module and `patch-shim.mjs`) until SharpFlare registers extra modules itself.
 
+
+### S8 follow-up: against a real R2 bucket (2026-12-08)
+
+R2 was enabled on the account after S8 ran locally. The bucket `chaos-spike-blobs` was created (`wrangler r2 bucket create`) and the unchanged S8 Worker was deployed as `chaos-spike-s8` (793 KiB, 251 KiB gzipped, R2 binding `BLOBS`, no local simulation).
+
+- **Functional results match the local run, first call each:**
+  - Typed API: put, head (size 1048576), get (SHA-256 equal), delete, and null for a missing key: pass.
+  - Ranges through the raw binding: the four ranges (start, middle MiB, last 123 bytes, one byte) returned exact bytes, and `head` gave size 3145851: pass.
+  - Multipart through the JS helpers: 5 MiB + 5 MiB + 1000 bytes completed with size 10486760 and a matching hash. The upload id is longer than locally (343 characters) and the part etag is a 32-character hex string, so any code that stores them must not assume the local shapes.
+  - Minimum part size: three 1 MiB parts failed at `complete` with the same error as locally (`Your proposed upload is smaller than the minimum allowed object size. (10011)`), and a single 10-byte part completed. The 5 MiB minimum is enforced by the real service.
+- **Timers inside the Worker read 0 ms** (as in S10), so in-Worker timings are useless; the table below uses client-side times.
+- **Repeat runs mostly failed with `503`** (Cloudflare error code 1102, `exceededCpu`):
+
+  | Route (repeated) | Result | Client p50 / p95 |
+  | --- | --- | --- |
+  | `/s8/basic` x30 | 0 `200`, 30 `503` | 84 / 102 ms |
+  | `/s8/range` x30 | 3 `200`, 27 `503` | 87 / 1312 ms |
+  | `/s8/multipart/5/3/1000` x6 | 1 `200`, 5 `503` | 134 / 2760 ms |
+  | `/s8/many` (20 puts of 1 MiB) x4 | all `503` (the first call and later ones) | |
+
+  `wrangler tail` for `/s8/many` showed `outcome: exceededCpu` with **19 ms** of CPU and 46 ms of wall time. The first calls of each route (the functional results above) succeeded, so the same code passes when it is not killed.
+- **Reading of the numbers:** a CPU limit that kills a request at about 19 ms of CPU is consistent with the **Workers Free limit of 10 ms**, not the Paid limit (30 s by default). It also fits S10, where warm routes of 1 to 15 ms CPU were fine and anything heavier was killed intermittently. The earlier S10 and repro runs showed some requests of 230 to 780 ms of CPU succeeding, which does not fit a hard 10 ms limit, so this is **not proven**; the plan of this account was not checked (wrangler does not show it).
+- **Owner decision needed (D-CF5):** confirm the account is on the Workers Paid plan. The plan assumes Paid (10 MB bundle, 30 s CPU, Durable Objects). If this account is Free, the S10 stability failures need re-testing on Paid before concluding anything about NetWasm, because the intermittent 503 / 1102 and possibly the corrupted-state errors may come from the CPU limit.
+- Remote resources left in place (to delete in S12 or when the owner says): Worker `chaos-spike-s8` and R2 bucket `chaos-spike-blobs`. The bucket is empty (the Worker deletes its test objects).
 ## S9 Outbound HTTP and email (feeds dropped) — PASS for CfFetch, HttpClient unusable (2026-12-08)
 
 - Versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, local `wrangler dev`. The Worker made real outbound requests to `https://httpbin.org/anything`; nothing else was contacted.

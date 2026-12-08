@@ -388,7 +388,7 @@ decision, and record answers in `docs/decisions.md`.
 | D-CF2 | Which email API sends sign-in codes and invites from the Worker? | Cloudflare Email Service if available on the account, otherwise ask. | CF6 |
 | D-CF3 | Malware scanning of uploads on Cloudflare: (a) none, blobs marked unscanned; (b) ClamAV in a Cloudflare Container reached over HTTP; (c) external scanning API. | (b) | CF12 |
 | D-CF4 | Only if S4 fails: SSE cannot be produced. Accept a changed realtime contract (WebSockets or long polling, changing desktop and PWA), or stop the native Worker approach and fall back to Chaos.Server in Cloudflare Containers? | Stop and ask. No default. | After S4 |
-| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. | Paid | S10 |
+| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. **Urgent: S8 and S10 on the real account looked like the Free 10 ms CPU limit.** | Paid | S10 |
 | D-CF6 | Only if ECDSA fails in S3: drop Sign in with Apple on Cloudflare, or sign through WebCrypto interop (S3b)? | WebCrypto interop if S3b passes, otherwise drop Apple. | CF6 |
 | D-CF7 | Public hostname for the Worker, for example `chaos-cf.example.com`. `Sharing:PublicBaseUrl` needs it for invite links. | `*.workers.dev` until set | CF15 |
 
@@ -831,6 +831,7 @@ SSE client.
 **Progress note 2026-12-08 (S8).** Result PASS locally; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s8-r2-parts-multipart-ranges--pass-locally-2026-12-08).
 - Typed `PutAsync`/`GetAsync`/`HeadAsync`/`DeleteAsync` round-trip 1 MiB. Ranges and multipart need the raw binding through JS helpers. Multipart parts under 5 MiB (except the last) fail at `complete`, even locally.
 - Phase C layout: one R2 object per encrypted 1 MiB chunk with a D1 manifest, instead of joining into one object.
+- Follow-up against real R2 (2026-12-08): functional results identical to local (typed API, ranges, multipart with 5 MiB parts, the 5 MiB minimum enforced). Repeat runs mostly returned 503 / error 1102 (`exceededCpu` at 19 ms CPU), which looks like the Workers Free 10 ms limit. Needs the owner to confirm the plan (D-CF5) before judging S10. Remote resources `chaos-spike-s8` (Worker) and `chaos-spike-blobs` (R2) are still deployed.
 - Not done: no remote bucket created; remote latency is left to S10. Smallest next action: S9, outbound HTTP and email.
 
 ### S9. Outbound HTTP and email (feeds dropped)
