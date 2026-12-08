@@ -1414,7 +1414,7 @@ export function App({
           onClick={() => openQuery({ view: item.view })}
         >
           {viewIcons[item.view]}
-          <span className="truncate">{item.view === "Today" ? "Today · Due or planned" : item.title}</span>
+          <span className="truncate">{item.title}</span>
           {(viewCounts.get(item.view) ?? 0) > 0 && (
             <span className="ml-auto text-xs text-muted-foreground tabular-nums">{viewCounts.get(item.view)}</span>
           )}
@@ -2402,7 +2402,7 @@ export function App({
                 <p className="px-2 py-1 text-muted-foreground">No lists yet. Create one below.</p>
               )}
             </SidebarSection>
-            <section aria-label="Shared spaces" className="grid gap-px">
+            <section aria-label="Shared spaces" className="grid min-w-0 grid-cols-1 gap-px">
               {spaces
                 .filter((space) => space.kind === "Shared")
                 .map((space) => (
