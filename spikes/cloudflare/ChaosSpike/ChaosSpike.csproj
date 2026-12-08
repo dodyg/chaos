@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../shared/S1Cases/*.cs" />
+    <Compile Include="../../../src/Chaos.Server/Blobs/BlobCrypto.cs" />
     <ProjectReference Include="../../../src/Chaos.Sync/Chaos.Sync.csproj" />
     <ProjectReference Include="../../../src/Chaos.Domain/Chaos.Domain.csproj" />
   </ItemGroup>

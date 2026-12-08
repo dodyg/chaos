@@ -112,3 +112,29 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
 - Verdict against the pass criteria: **FAIL.** Not all IDs are found.
 - Consequence for phase C: the owner chose an own zone type (CLOUDFLARE.md section 1.4). Without it the Worker would support only `UTC` zone ids. Every feature that converts between an account's zone and UTC is affected: recurrence, quick add,
   reminders and quiet hours, My Day and week boundaries, meeting free time, summaries. Options are listed in the progress note in CLOUDFLARE.md; the owner chooses.
+
+## S3 Cryptography — PASS (2026-12-08)
+
+- SharpFlare / NetWasm / wrangler / .NET SDK versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, .NET SDK 11.0.100.
+- What was built (paths): `spikes/cloudflare/shared/S1Cases/S3Cases.cs` (`GET /s3/crypto`, `GET /s3/blob`), `S3Fixture.g.cs` (generated), `spikes/cloudflare/S3Fixtures/`
+  (net11.0 console; compiles the real `src/Chaos.Server/Blobs/BlobCrypto.cs` unchanged; `gen` writes fixtures, `decrypt` checks a Worker blob). `BlobCrypto.cs` is also compiled into the Worker.
+  The fixture file holds throwaway TEST keys that protect nothing.
+- Commands run (exact): `dotnet run -c Release -- gen ../shared/S1Cases/S3Fixture.g.cs`; `dotnet build -c Release -m:1`; `npx --yes wrangler dev --port 8794`;
+  `curl http://localhost:8794/s3/crypto`; `curl -o blob.bin .../s3/blob`; `dotnet run -c Release -- decrypt blob.bin <keyHex> 1048583`.
+- Observations (local `wrangler dev`, so timings are indicative only; S10 measures the deployed Worker):
+  | Check | Result | ms (first run / second run) |
+  | --- | --- | --- |
+  | 1 `SHA256.HashData`, 1 MiB, digest equals net11.0 | pass | 47 / 20 |
+  | 2 `HMACSHA256`, RFC 4231 case 2 | pass | 3 / 0 |
+  | 3 `RandomNumberGenerator.GetBytes(32)` twice differ, not all zero; `GetInt32(1000)` 48 and 47 distinct in 50 draws | pass | 7 / 2 |
+  | 4a `AesGcm` 1 MiB encrypt then decrypt | pass | encrypt 31 / 18, decrypt 21 / 17 |
+  | 4b decrypt ciphertext made by the net11.0 `BlobCrypto` (3000 bytes) | pass | 10 / 2 |
+  | 4c tampered tag throws `CryptographicException` | pass | 2 / 1 |
+  | 4d `BlobCrypto` 2.5 MiB (three chunks) encrypt, then a range decrypt from byte 1000, stored size equals `EncryptedSize` | pass | 124 / 118 |
+  | 4e reverse direction: the Worker's `BlobCrypto` blob (1,048,583 bytes plain, 1,048,639 stored) decrypted by the net11.0 `BlobCrypto`; SHA-256 equal (`931f74f2…a5ee`) | pass | n/a |
+  | 5 `ECDsa` P-256: `ImportFromPem` PKCS#8, verify a net11.0 ES256 signature, sign and verify (64-byte signature), reject another message, generate a key | pass | 154 / 32 |
+  | 6 `RSA` 2048: `ImportFromPem`, verify a net11.0 RS256 signature, sign and verify | pass | 75 / 20 |
+  | 7 `HKDF.DeriveKey` | **does not compile**: `CS0103: The name 'HKDF' does not exist in the current context`. Chaos does not use HKDF (`FileKeyWrapper` wraps data keys with AES-256-GCM), so nothing is lost. | n/a |
+  - Wasm with the crypto code and `BlobCrypto` linked: 3832.4 KB; `wrangler deploy --dry-run` upload 4001.67 KiB / gzip 1316.43 KiB.
+- Verdict against the pass criteria: **PASS.** Items 1–5 pass in managed code and no interop is needed, so S3b was not run. Item 4's 1 MiB timing (encrypt 18–31 ms, decrypt 17–21 ms locally) is under 50 ms; the deployed number comes from S10.
+- Consequence for phase C: no change. `ISecretKeys`/blob crypto can reuse `BlobCrypto` unchanged. Sign in with Apple (ES256) and local RS256 ID-token verification are possible, so D-CF6 is not needed. Remember the 1 MiB chunk size is 2 chunks of memory (about 2 MiB plus nonce and tag buffers) per request against the 128 MB isolate limit.

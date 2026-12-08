@@ -617,7 +617,7 @@ main benefit.
 
 ### S3. Cryptography
 
-- [ ] Add `GET /s3/crypto` that runs, and returns pass or fail plus timing for each:
+- [x] Add `GET /s3/crypto` that runs, and returns pass or fail plus timing for each:
   1. `SHA256.HashData` on 1 MiB, compared with a known digest.
   2. `HMACSHA256` with a fixed key, compared with RFC 4231 test case 2.
   3. `RandomNumberGenerator.GetBytes(32)` twice: different results, not all zero. Also `RandomNumberGenerator.GetInt32`.
@@ -637,6 +637,13 @@ main benefit.
   different approach for AES-GCM. AES-GCM failing with no interop is a **stop** for phase S, because blobs cannot
   be served.
 
+
+**Progress note 2026-12-08 (S3).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s3-cryptography--pass-2026-12-08).
+- SHA-256, HMAC-SHA256 (RFC 4231 case 2), CSPRNG, AES-GCM, ECDSA P-256 (PKCS#8 PEM import, ES256), RSA-2048 (RS256) all work in managed code. No interop needed, so S3b was skipped.
+- The real `BlobCrypto.cs`, compiled unchanged into the Worker, decrypts a net11.0 ciphertext, and a blob it encrypts (1,048,583 bytes plain) decrypts on net11.0 with an identical SHA-256. Tampered tag throws.
+- Local timings: 1 MiB AES-GCM encrypt 18–31 ms, decrypt 17–21 ms (under 50 ms; deployed number comes in S10). Upload with crypto: 4001.67 KiB / 1316.43 KiB gzip.
+- `HKDF` does not exist on NetWasm; Chaos does not use it.
+- Not done: deployed timing (S10). Smallest next action: S4, streaming and SSE (critical).
 **Pass:** items 1–5 pass in managed code, or through S3b interop, with the timings recorded. Item 4's 1 MiB timing
 must be under 50 ms on the deployed Worker (measured in S10).
 
