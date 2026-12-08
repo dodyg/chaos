@@ -47,6 +47,7 @@ try {
     # The suite signs in from one address many times; the production limits (20 form posts per IP per hour) would refuse it.
     $env:SignIn__MaxAttemptsPerIpPerHour = "100000"
     $env:SignIn__MaxCodesPerEmailPerHour = "1000"
+    $env:Sharing__InviteAcceptsPerIpPerHour = "100000"
 
     $project = Join-Path $root "src/Chaos.Server/Chaos.Server.csproj"
     dotnet build $project -c Release | Out-Null

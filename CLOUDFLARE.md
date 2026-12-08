@@ -1082,6 +1082,10 @@ Add progress notes under each heading.
   - REST 403s: an editor cannot list or revoke invites or change roles; a viewer cannot create an invite or move tasks in; a non-member cannot list invites or move; an editor cannot add an agent (`forbidden`); presence works for a member and is `403` after leaving. Blob start with a `stream` the caller is not in is 404.
   - Roles are owner 1, editor 2, viewer 3; an invite role must be 2 or 3.
   - Not covered: wrong-role cases through the web (needs a seeded shared space on the web), saved views with content, attachments and delegations on the web, presence delivered to a second member, and contract checks for shared-space tasks.
+- **Update 2026-12-08 (shared-space web cases).** Added `WebSharedTests` (6). **Against Chaos.Server: 136 total, 136 passed, 0 failed, 0 skipped.** The runner now also sets `Sharing__InviteAcceptsPerIpPerHour=100000`: every test accepts invites from one address and the default of 20 per IP per hour returned 429 `rate-limited`. The Worker needs the same per-IP invite limit, and the runner for it a way to raise it.
+  - Shared tasks are created for the test by a sync push (a `container` list and a `task` with groups `create`, `title`, `notes`, `place`, `status`, `position`, `priority`, `estimate`, `category`, `planned`, `due`, `deleted`; same values as `WebTaskWrites.CaptureAsync`).
+  - Covered: an editor sees the shared list and its tasks (`/lists`, `/lists/{id}/tasks`, `/tasks/{id}` with `spaceId`, contracts `WebLists`, `WebTask`); search finds a shared task for a member and not for a stranger (task detail 404 for the stranger); an editor can edit and complete; a viewer can read and **reply** (200: a diary entry is not an edit) but edit and complete are 403; a non-member's writes are 404; a removed member gets 404 on the shared task.
+  - Not covered: saved views with content (the view definition is a JSON document the web does not document; port with CF7), attachments, real delegation responses, presence to a second member.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
