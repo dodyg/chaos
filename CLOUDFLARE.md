@@ -1077,6 +1077,11 @@ Add progress notes under each heading.
   - Enabling agents in a space is a sync change: `space` entity, group `settings`, `{AgentsAllowed: 1}`, pushed by an owner. A list is a `container` with `Kind = 1`, `IsInbox = 0` and the shared `SpaceId`. The agent is added with `allowedContainerIds`.
   - The paused-agent, forbidden-list and hand-back assertions are deliberately loose (error flag or message text) because the tool result wording is not part of the contract; tighten them when CF13 fixes it.
   - Still to port: the remaining 403 cases and contract checks, saved views, attachments and delegations on the web, presence delivery to a second member.
+- **Update 2026-12-08 (roles and wrong-role cases).** Added `RoleTests` (9). **Against Chaos.Server: 130 total, 130 passed, 0 failed, 0 skipped.**
+  - Sync rejections (push answers 200 with `rejected[].reason`): a viewer pushing a list is `forbidden`, an editor may; an editor `purge` is `forbidden`, the owner's is accepted; a shared `space` cannot be deleted through a `deleted` group, even by the owner.
+  - REST 403s: an editor cannot list or revoke invites or change roles; a viewer cannot create an invite or move tasks in; a non-member cannot list invites or move; an editor cannot add an agent (`forbidden`); presence works for a member and is `403` after leaving. Blob start with a `stream` the caller is not in is 404.
+  - Roles are owner 1, editor 2, viewer 3; an invite role must be 2 or 3.
+  - Not covered: wrong-role cases through the web (needs a seeded shared space on the web), saved views with content, attachments and delegations on the web, presence delivered to a second member, and contract checks for shared-space tasks.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
