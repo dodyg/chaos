@@ -970,6 +970,12 @@ Add progress notes under each heading.
   - `npm run build:cloudflare` produces `src/Chaos.Cloudflare/public/app/index.html` and `sw.js`.
   - `npm test` and `npm run lint` in `src/Chaos.Web` pass. Record the counts.
 
+**Progress note 2026-12-08 (CF1).** Done, with phase S's go/no-go gate still open for CF3 onward (see below).
+- `vite.config.js` reads the output folder from `CHAOS_WEB_OUT_DIR`, defaulting to `src/Chaos.Server/wwwroot/app`. `npm run build:cloudflare` (`scripts/build-cloudflare.mjs`, Vite `build()` API) writes to `src/Chaos.Cloudflare/public/app`, which is gitignored like the server output. No PWA runtime code changed.
+- Verified: `npm run build` and `dotnet build src/Chaos.Server -c Release` give a `wwwroot/app` byte-identical to before (34 files, SHA-256 compared, including `sw.js`). The Cloudflare output is byte-identical to the server output (same hash for `sw.js`, since the cache name covers file contents, not the folder).
+- `npm test`: 38 tests, 38 pass. `npm run lint` clean. Prettier check clean for the changed files.
+- Not done: the Worker project `src/Chaos.Cloudflare` does not exist yet (CF3 onward), so `public/app` is only a build output for now.
+
 ### CF2. Black-box conformance suite
 
 - **Dependencies:** CF1. Can run in parallel with CF3.
