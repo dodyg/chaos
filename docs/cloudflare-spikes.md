@@ -138,3 +138,32 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - Wasm with the crypto code and `BlobCrypto` linked: 3832.4 KB; `wrangler deploy --dry-run` upload 4001.67 KiB / gzip 1316.43 KiB.
 - Verdict against the pass criteria: **PASS.** Items 1–5 pass in managed code and no interop is needed, so S3b was not run. Item 4's 1 MiB timing (encrypt 18–31 ms, decrypt 17–21 ms locally) is under 50 ms; the deployed number comes from S10.
 - Consequence for phase C: no change. `ISecretKeys`/blob crypto can reuse `BlobCrypto` unchanged. Sign in with Apple (ES256) and local RS256 ID-token verification are possible, so D-CF6 is not needed. Remember the 1 MiB chunk size is 2 chunks of memory (about 2 MiB plus nonce and tag buffers) per request against the 128 MB isolate limit.
+
+## S4 Streaming responses and Server-Sent Events — PASS locally, with a build patch (2026-12-08)
+
+- SharpFlare / NetWasm / wrangler / .NET SDK versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, .NET SDK 11.0.100, Node v26.8.2.
+- What was built (paths): `spikes/cloudflare/S4Spike/` (`Worker.cs`, `stream.mjs`, `patch-shim.mjs`, `wrangler.jsonc`), `spikes/cloudflare/S4Client/` (`sse.mjs`, `ws.mjs` test clients).
+- Technique: `stream.mjs` is a small JS module. `open()` creates a `ReadableStream` and keeps its controller under an integer id; `response(id, type)` wraps it in a `Response`; `write`, `writeBytes`,
+  `close` enqueue and close; `r2Size` and `r2Range` read R2 ranges as bytes. C# declares them with `[JSImport("name", "chaos.stream")]`, returns `new CfResponse(JSObject)`, and keeps writing from
+  a `Task` registered with `ctx.ExecutionContext.WaitUntil`. `JSObject` itself has property get and set only (no method calls), so a JS helper module is required.
+- **The one catch: the module needs a post-build patch.** `NetWasmJavaScriptModule Include="stream.mjs" Module="chaos.stream"` builds, but SharpFlare 0.1.0 neither copies the file nor registers it in the
+  generated `shim.mjs` (`consumerModules` only holds `sharpflare.host`). Unpatched, every request fails with `NetWasmHostError: missing host module chaos.stream`.
+  `patch-shim.mjs` (about 15 lines, run by the wrangler `build.command` after `dotnet build`) copies `stream.mjs` and edits the `consumerModules` line. It throws if that line is not found, so a SharpFlare change cannot
+  silently break it. `build.command` is `dotnet build S4Spike.csproj -c Release && node patch-shim.mjs`.
+- Commands run (exact): `npx --yes wrangler r2 object put chaos-spike-blobs/big50.bin --file big50.bin --local`; `npx --yes wrangler dev --port 8796`;
+  `node S4Client/sse.mjs <url> <label> <seconds>`, `node S4Client/ws.mjs <wsUrl> <label> <seconds>`, `curl -X POST -d '{"n":1}' .../s4/hub/room1/emit`, `curl -o dl50.bin .../s4/r2/big50.bin`.
+- Observations (local `wrangler dev`):
+  - **S4.1 same request: pass.** `GET /s4/sse`: headers at 201 ms, then `data: 1` at 1223 ms through `data: 10` at 10395 ms, one about every 1.0 s, stream closed at 10405 ms. `Task.Delay` works.
+  - **S4.2 through a Durable Object: pass.** `GET /s4/hub/room1/events` is forwarded to `HubDO`, which returns the streaming `Response` (the Worker passes it through unchanged). Two SSE clients opened first; three `POST .../emit`
+    calls each answered `sse=2 ws=1`. Client A received `{"n":1}` at 3146 ms, `{"n":2}` at 4220 ms, `{"n":3}` at 5279 ms; client B at 3028, 4102, 5162 ms. Both got all three, in order, each as it was emitted. The initial `: connected` comment arrived at 185 ms and 103 ms.
+  - **S4.3 hibernatable WebSockets: pass.** The same `HubDO` upgrades `/ws` with `CfWebSocketPair` and `State.AcceptWebSocket(pair.Server, "hub")`, echoes through `WebSocketMessageAsync`, and fans out with `State.GetWebSockets("hub")`. A Node client received the echo at 116 ms and the three emits at 2886, 3960, 5020 ms.
+    This needs no patch (it is documented SharpFlare API), so it is the realtime fallback that works on an unpatched build. Real hibernation (idle eviction) was not exercised locally.
+  - **S4.4 large streaming download: pass.** A 50 MiB R2 object (`big50.bin`) streamed through `r2Range` in 1 MiB ranges into the response stream: 52,428,800 bytes, HTTP 200, 0.41 s, SHA-256 identical to the source
+    (`54c61f63…da17`). `GC.GetTotalMemory` peaked at 1,052,576 bytes, so the isolate's 128 MB limit is not close. C# can decrypt each 1 MiB chunk (S3 `BlobCrypto`) between `r2Range` and `writeBytes`.
+  - **S4.5 deployed, 5-minute hold: not done** (belongs to S10, needs deploying).
+- Verdict against the pass criteria: **PASS locally for S4.1, S4.2, S4.4** (S4.3 also passes). The criteria also require the same when deployed (S4.5, S10), and S4.1/S4.2/S4.4 depend on `patch-shim.mjs`.
+- Consequence for phase C:
+  - D-CF4 is not triggered: SSE can be produced. CLOUDFLARE.md section 3.5 stays as written, with `HubDO` writing to open streams.
+  - The Worker build must keep a post-build step that registers the `chaos.stream` module (CF5, `eng/verify-cloudflare.ps1`). The step fails loudly if SharpFlare's shim changes. Record the SharpFlare version it was proven against (0.1.0).
+  - Blob download (CF12) can stream ranges: `r2Range` plus per-chunk decrypt plus `writeBytes`, with peak memory near one chunk. A raw `JSObject` bucket comes from `env.GetRawBinding`.
+  - The same patch technique could also mount NetWasm's time zone sidecar (S2, F2a). The owner chose an own zone type instead, so that stays as decided.

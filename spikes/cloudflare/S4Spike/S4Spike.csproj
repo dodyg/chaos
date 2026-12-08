@@ -1,0 +1,10 @@
+<Project Sdk="SharpFlare.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-netwasm</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <NetWasmJavaScriptModule Include="stream.mjs" Module="chaos.stream" />
+  </ItemGroup>
+</Project>

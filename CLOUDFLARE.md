@@ -652,28 +652,34 @@ must be under 50 ms on the deployed Worker (measured in S10).
 **Goal.** Return a `text/event-stream` response that stays open and receives events written later. The data
 comes either from the same request or from a Durable Object.
 
-- [ ] **S4.1 Same request.**
+- [x] **S4.1 Same request.**
   - Try to build a streaming body: create a JS `TransformStream` (or `ReadableStream` with a controller) through
     interop. Return `new CfResponse(handleOfJsResponse)`, where the JS `Response` wraps the readable side. Write
     `data: n\n\n` every second for 10 seconds from C# with `await Task.Delay(1000)` and the writable side. Use
     `ctx.ExecutionContext.WaitUntil` if needed.
   - Find out whether `Task.Delay` works at all under NetWasm.
   - Test with `curl.exe -N http://localhost:8787/s4/sse`. Events must arrive one per second, not all at the end.
-- [ ] **S4.2 Through a Durable Object.**
+- [x] **S4.2 Through a Durable Object.**
   - `GET /s4/hub/:name/events` is forwarded to `HubDO`, which holds the writable side of the stream.
   - `POST /s4/hub/:name/emit` is forwarded to the same DO, which writes `data: {…}\n\n` to every open stream.
   - Open two curl streams, emit three times, and confirm both receive all three.
-- [ ] **S4.3 Durable Object hibernatable WebSockets** (documented: `State.AcceptWebSocket`,
+- [x] **S4.3 Durable Object hibernatable WebSockets** (documented: `State.AcceptWebSocket`,
   `WebSocketMessageAsync`). Implement the same hub over WebSockets with a Node test client (`node` with the
   built-in `WebSocket` in Node 22+, or the `ws` package). This is the fallback realtime transport if D-CF4
   happens. Record it either way.
-- [ ] **S4.4 Large streaming download.** Using the S4.1 technique, stream a 50 MiB R2 object in 1 MiB chunks.
+- [x] **S4.4 Large streaming download.** Using the S4.1 technique, stream a 50 MiB R2 object in 1 MiB chunks.
   Read the object as R2 ranges if the raw binding allows `get(key, { range })`. Measure peak memory if visible
   (`wrangler dev` logs), or at least confirm that 50 MiB passes without the 128 MB isolate limit killing it. This
   decides how blob downloads (`BlobEndpoints.Download`, up to 100 MiB) work.
 - [ ] **S4.5 Same check on the deployed Worker** (in S10). Hold one SSE connection open for 5 minutes with a
   keep-alive comment every 15 s, and record whether Cloudflare closes it.
 
+
+**Progress note 2026-12-08 (S4).** Result PASS locally (S4.1–S4.4), with one build patch; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s4-streaming-responses-and-server-sent-events--pass-locally-with-a-build-patch-2026-12-08).
+- Streaming works through a small JS module (`stream.mjs`) that owns a `ReadableStream`; C# writes to it by id. SSE from the same request: events arrive about once per second (first at 1223 ms, last at 10395 ms). Through a Durable Object: two SSE clients each received all 3 emits in order. Hibernatable WebSockets work through documented API, with no patch.
+- 50 MiB R2 object streamed in 1 MiB ranges: 52,428,800 bytes, SHA-256 equal, 0.41 s, peak GC heap 1,052,576 bytes.
+- The catch: SharpFlare 0.1.0 does not register user JS modules in its generated shim (`missing host module chaos.stream` without the patch). `patch-shim.mjs` runs after `dotnet build` in `wrangler.jsonc` and fails loudly if the shim changes.
+- Not done: S4.5 (deployed, 5 minutes), and everything deployed (S10). D-CF4 is not triggered. Smallest next action: S5, D1 (needs `wrangler d1 create chaos-spike-db`, a remote resource; local `--local` runs first).
 **Pass:** S4.1 and S4.2 deliver events incrementally locally and when deployed, and S4.4 streams 50 MiB.
 
 **Fail:** record exactly what was tried. **Stop phase C planning and take D-CF4 to the owner.**

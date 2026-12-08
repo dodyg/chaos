@@ -1,0 +1,12 @@
+{
+  "name": "chaos-spike-s4",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": true,
+  "build": {
+    "command": "dotnet build S4Spike.csproj -c Release && node patch-shim.mjs"
+  },
+  "durable_objects": { "bindings": [ { "name": "HUB", "class_name": "HubDO" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["HubDO"] } ],
+  "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-spike-blobs" } ]
+}
