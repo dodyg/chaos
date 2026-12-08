@@ -1,11 +1,11 @@
-using Chaos.Server.Ports;
 using System.Globalization;
 using System.Text.Json;
+using Chaos.Server.Api;
 using Chaos.Server.Auth;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
+using Chaos.Server.Web;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Sync;
 
@@ -18,12 +18,12 @@ public sealed record ClaimOperation(string? Error, int? RetryAfterSeconds, Claim
 /// through <see cref="SyncService.PushAsAgentAsync"/>, checked like any other change.
 /// </summary>
 public sealed class AgentService(
-    ChaosDbContext db,
+    IAgentStore store,
     TimeProvider clock,
     ServerChangeWriter changes,
     SpaceMembershipCache memberships,
-    SyncBroadcaster broadcaster,
-    IOptions<SharingOptions> options) : ISpaceAgents
+    IStreamNotifier notifier,
+    SharingOptions options) : ISpaceAgents
 {
     private static readonly Dictionary<string, string> Refusals = new(StringComparer.Ordinal)
     {
@@ -47,15 +47,15 @@ public sealed class AgentService(
             return SpaceOperation<AgentDto>.Refuse("invalid-agent", $"The agent needs a name of 1 to {AgentLimits.MaxNameLength} characters.");
         }
 
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var account = await LockedAccountAsync(accountId, ct);
+            var account = await db.LockAccountAsync(accountId, ct);
             if (account is null)
             {
                 return SpaceOperation<AgentDto>.Refuse("account-unavailable", "This account was deleted.");
             }
 
-            var owned = await db.Agents.CountAsync(a => a.OwnerAccountId == accountId && a.RemovedAt == null, ct);
+            var owned = await db.CountOwnedAgentsAsync(accountId, ct);
             if (owned >= AgentLimits.MaxAgentsPerPerson)
             {
                 return SpaceOperation<AgentDto>.Refuse("agent-limit", "This account has reached its agent limit.");
@@ -63,21 +63,20 @@ public sealed class AgentService(
 
             var now = clock.GetUtcNow();
             var agent = new AgentRow { Id = Guid.NewGuid(), OwnerAccountId = accountId, Name = name, CreatedAt = now };
-            db.Agents.Add(agent);
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentCreated, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            db.AddAgent(agent);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentCreated, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
             return SpaceOperation<AgentDto>.Success(new(agent.Id, agent.Name, agent.CreatedAt, null, []));
         });
     }
 
     public async Task<SpaceOperation<IReadOnlyList<AgentDto>>> ListAsync(Guid accountId, CancellationToken ct)
     {
-        var agents = await db.Agents.AsNoTracking().Where(a => a.OwnerAccountId == accountId && a.RemovedAt == null)
-            .OrderBy(a => a.Name).ThenBy(a => a.Id).ToListAsync(ct);
+        var read = store.Ambient;
+        var agents = await read.OwnedAgentsAsync(accountId, ct);
         var ids = agents.Select(a => a.Id).ToArray();
-        var rows = ids.Length == 0 ? []
-            : await db.SpaceMembers.AsNoTracking().Where(m => m.MemberKind == SpaceMember.AgentKind && m.RemovedAt == null && ids.Contains(m.MemberId)).ToListAsync(ct);
+        var rows = ids.Length == 0 ? [] : await read.LiveAgentMembershipsAsync(ids, ct);
         return SpaceOperation<IReadOnlyList<AgentDto>>.Success([.. agents.Select(agent => ToDto(agent, rows.Where(m => m.MemberId == agent.Id)))]);
     }
 
@@ -94,28 +93,27 @@ public sealed class AgentService(
             return await SetPausedAsync(accountId, deviceId, agentId, paused, spaceId: null, ct);
         }
 
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var agent = await db.Agents.SingleOrDefaultAsync(a => a.Id == agentId && a.RemovedAt == null, ct);
+            var agent = await db.FindLiveAgentAsync(agentId, ct);
             if (agent is null || agent.OwnerAccountId != accountId)
             {
                 return SpaceOperation<AgentDto>.Refuse("agent-not-found", "That agent does not exist.");
             }
 
             agent.Name = name!;
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return SpaceOperation<AgentDto>.Success(await DtoAsync(agent, ct));
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            return SpaceOperation<AgentDto>.Success(await DtoAsync(db, agent, ct));
         });
     }
 
     public async Task<SpaceOperation<bool>> RemoveAsync(Guid accountId, Guid deviceId, Guid agentId, CancellationToken ct)
     {
         var affected = new List<Guid>();
-        var result = await strategy(async tx =>
+        var result = await strategy(async db =>
         {
-            var agent = await db.Agents.FromSqlInterpolated($"""SELECT * FROM "Agents" WHERE "Id" = {agentId} FOR UPDATE""")
-                .SingleOrDefaultAsync(ct);
+            var agent = await db.LockAgentAsync(agentId, ct);
             if (agent is null || agent.RemovedAt is not null || agent.OwnerAccountId != accountId)
             {
                 affected = [];
@@ -124,15 +122,15 @@ public sealed class AgentService(
 
             var now = clock.GetUtcNow();
             agent.RemovedAt = now;
-            affected = await LeaveSpacesAsync(agent, now, ct);
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentRemoved, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            affected = await LeaveSpacesAsync(db, agent, now, ct);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentRemoved, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
             return SpaceOperation<bool>.Success(true);
         });
         foreach (var stream in affected.Distinct())
         {
-            await StreamNotifications.NotifyAsync(db, broadcaster, stream, CancellationToken.None);
+            await notifier.NotifyAsync(stream, CancellationToken.None);
         }
 
         return result;
@@ -141,31 +139,28 @@ public sealed class AgentService(
     /// <summary>Account deletion, inside its transaction: the account's agents go with it, out of every space.</summary>
     internal async Task RemoveOwnedAsync(Guid accountId, DateTimeOffset now, CancellationToken ct)
     {
-        foreach (var agent in await db.Agents.Where(a => a.OwnerAccountId == accountId && a.RemovedAt == null).ToListAsync(ct))
+        var read = store.Ambient;
+        foreach (var agent in await read.OwnedAgentsTrackedAsync(accountId, ct))
         {
             agent.RemovedAt = now;
-            await LeaveSpacesAsync(agent, now, ct);
+            await LeaveSpacesAsync(read, agent, now, ct);
         }
     }
 
     public async Task<SpaceOperation<IReadOnlyList<SpaceAgentDto>>> SpaceAgentsAsync(Guid accountId, Guid spaceId, CancellationToken ct)
     {
-        if (!await db.SpaceMembers.AsNoTracking().AnyAsync(m => m.SpaceId == spaceId && m.AccountId == accountId
-                && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct))
+        var read = store.Ambient;
+        if (await read.FindLivePersonAsync(accountId, spaceId, ct) is null)
         {
             return SpaceOperation<IReadOnlyList<SpaceAgentDto>>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
         }
 
-        var people = await db.SpaceMembers.AsNoTracking()
-            .Where(m => m.SpaceId == spaceId && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null && m.AccountId != null)
-            .Select(m => new { m.DisplayName, m.AccountId }).ToListAsync(ct);
-        var ownerAccounts = people.Select(p => p.AccountId!.Value).Distinct().ToArray();
-        var agents = await db.Agents.AsNoTracking().Where(a => a.RemovedAt == null && ownerAccounts.Contains(a.OwnerAccountId))
-            .OrderBy(a => a.Name).ThenBy(a => a.Id).ToListAsync(ct);
+        var people = await read.SpacePeopleAsync(spaceId, ct);
+        var ownerAccounts = people.Select(p => p.AccountId).Distinct().ToArray();
+        var agents = await read.AgentsOfAccountsAsync(ownerAccounts, ct);
         var ids = agents.Select(a => a.Id).ToArray();
-        var rows = ids.Length == 0 ? []
-            : await db.SpaceMembers.AsNoTracking().Where(m => m.SpaceId == spaceId && m.MemberKind == SpaceMember.AgentKind && ids.Contains(m.MemberId)).ToListAsync(ct);
-        var names = people.GroupBy(p => p.AccountId!.Value).ToDictionary(group => group.Key, group => group.First().DisplayName);
+        var rows = ids.Length == 0 ? [] : await read.AgentMemberRowsAsync(spaceId, ids, ct);
+        var names = people.GroupBy(p => p.AccountId).ToDictionary(group => group.Key, group => group.First().DisplayName);
         return SpaceOperation<IReadOnlyList<SpaceAgentDto>>.Success([.. agents.Select(agent =>
             new SpaceAgentDto(ToDto(agent, rows.Where(m => m.MemberId == agent.Id && m.RemovedAt == null)),
                 names.GetValueOrDefault(agent.OwnerAccountId, "A member"), rows.Any(m => m.MemberId == agent.Id && m.RemovedAt == null)))]);
@@ -182,19 +177,16 @@ public sealed class AgentService(
             return SpaceOperation<MemberDto>.Refuse("agent-not-found", "That agent does not exist.");
         }
 
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            if (!await db.SyncStreams.AsNoTracking().AnyAsync(s => s.Id == spaceId && s.Kind == SyncStream.SpaceKind && s.DeletedAt == null, ct))
+            if (!await db.IsLiveSpaceAsync(spaceId, ct))
             {
                 return SpaceOperation<MemberDto>.Refuse("space-unavailable", "That space is not available.");
             }
 
-            await db.SyncStreams.FromSqlInterpolated($"""SELECT * FROM "SyncStreams" WHERE "Id" = {spaceId} FOR UPDATE""").ToListAsync(ct);
-            await db.SpaceMembers.FromSqlInterpolated($"""
-                SELECT * FROM "SpaceMembers" WHERE "SpaceId" = {spaceId} ORDER BY "MemberId" FOR UPDATE
-                """).ToListAsync(ct);
-            var owner = await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId && m.AccountId == accountId
-                && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+            await db.LockStreamAsync(spaceId, ct);
+            await db.LockMembersAsync(spaceId, ct);
+            var owner = await db.FindLivePersonAsync(accountId, spaceId, ct);
             if (owner is null)
             {
                 return SpaceOperation<MemberDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -206,26 +198,26 @@ public sealed class AgentService(
             }
 
             // A removed agent keeps its row (the key is space and member), so adding it again revives that row.
-            var previous = await db.SpaceMembers.SingleOrDefaultAsync(m => m.SpaceId == spaceId && m.MemberId == request.AgentId, ct);
+            var previous = await db.FindMemberRowAsync(spaceId, request.AgentId, ct);
             if (previous is { RemovedAt: null })
             {
                 return SpaceOperation<MemberDto>.Refuse("agent-already-member", "That agent is already in this space.");
             }
 
-            var agent = await db.Agents.AsNoTracking().SingleOrDefaultAsync(a => a.Id == request.AgentId && a.RemovedAt == null, ct);
-            var agentOwner = agent is null ? null : await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(m => m.SpaceId == spaceId
-                && m.MemberKind == SpaceMember.PersonKind && m.AccountId == agent.OwnerAccountId && m.RemovedAt == null, ct);
+            var agent = await db.ReadAgentAsync(request.AgentId, ct);
+            agent = agent is { RemovedAt: null } ? agent : null;
+            var agentOwner = agent is null ? null : await db.FindLivePersonAsync(agent.OwnerAccountId, spaceId, ct);
             if (agent is null || agentOwner is null)
             {
                 return SpaceOperation<MemberDto>.Refuse("agent-not-found", "Choose one of your agents, or one whose owner is a member of this space.");
             }
 
-            if (!await SpaceAllowsAgentsAsync(spaceId, ct))
+            if (!await SpaceAllowsAgentsAsync(db, spaceId, ct))
             {
                 return SpaceOperation<MemberDto>.Refuse("agents-disabled", "This space does not allow agents. An owner can turn them on in the space settings.");
             }
 
-            if (await db.SpaceMembers.CountAsync(m => m.SpaceId == spaceId && m.MemberKind == SpaceMember.AgentKind && m.RemovedAt == null, ct) >= options.Value.MaxAgentsPerSpace)
+            if (await db.CountLiveAgentMembersAsync(spaceId, ct) >= options.MaxAgentsPerSpace)
             {
                 return SpaceOperation<MemberDto>.Refuse("agent-limit", "This space has reached its agent limit.");
             }
@@ -234,8 +226,7 @@ public sealed class AgentService(
             if (request.AllowedContainerIds is { Count: > 0 } lists)
             {
                 var distinct = lists.Distinct().Select(id => id.ToString("D")).Order(StringComparer.Ordinal).ToArray();
-                if (await db.SyncEntities.AsNoTracking().CountAsync(e => e.AccountId == spaceId && e.Kind == "container"
-                        && e.PurgedAt == null && e.MovedTo == null && distinct.Contains(e.EntityKey), ct) != distinct.Length)
+                if (await db.CountLiveContainersAsync(spaceId, distinct, ct) != distinct.Length)
                 {
                     return SpaceOperation<MemberDto>.Refuse("container-not-found", "Choose lists of this space.");
                 }
@@ -255,9 +246,9 @@ public sealed class AgentService(
             member.RemovedAt = null;
             if (previous is null)
             {
-                db.SpaceMembers.Add(member);
+                db.AddMember(member);
             }
-            await db.SaveChangesAsync(ct);
+            await db.SaveAsync(ct);
             var key = MemberKey(spaceId, agent.Id);
             var hlc = await changes.NextHlcAsync(spaceId, "space_member", key, ct);
             await changes.AppendAsync(spaceId, owner.MemberId, SyncChange.Upsert(Guid.NewGuid().ToString("D"), "space_member", key,
@@ -272,10 +263,10 @@ public sealed class AgentService(
                     ["role"] = new(hlc, new SyncGroupValues(new Dictionary<string, object?> { ["Role"] = (long)SpaceMember.AgentRole })),
                     ["state"] = new(hlc, new SyncGroupValues(new Dictionary<string, object?> { ["RemovedAtUtc"] = null })),
                 }), ct);
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.MemberAdded, At = now });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await StreamNotifications.NotifyAsync(db, broadcaster, spaceId, CancellationToken.None);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.MemberAdded, At = now });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await notifier.NotifyAsync(spaceId, CancellationToken.None);
             return SpaceOperation<MemberDto>.Success(new MemberDto(member.MemberId, member.DisplayName, member.Role, member.MemberKind, member.JoinedAt, null));
         });
     }
@@ -289,12 +280,13 @@ public sealed class AgentService(
         }
 
         target.RemovedAt = now;
-        var agent = await db.Agents.AsNoTracking().SingleOrDefaultAsync(a => a.Id == target.MemberId, ct);
+        var db = store.Ambient;
+        var agent = await db.ReadAgentAsync(target.MemberId, ct);
         if (agent is not null)
         {
-            foreach (var taskId in await ClaimedTasksAsync(target.SpaceId, new ActorId(ActorKind.Agent, agent.Id).ToString(), ct))
+            foreach (var taskId in await db.ClaimedTasksAsync(target.SpaceId, new ActorId(ActorKind.Agent, agent.Id).ToString(), ct))
             {
-                await ExpireAsync(target.SpaceId, taskId, now, "the agent was removed from the space", onlyExpired: false, ct);
+                await ExpireAsync(db, target.SpaceId, taskId, now, "the agent was removed from the space", onlyExpired: false, ct);
             }
         }
 
@@ -315,10 +307,9 @@ public sealed class AgentService(
     public async Task<SpaceOperation<AgentDto>> SetPausedAsync(Guid accountId, Guid deviceId, Guid agentId, bool paused, Guid? spaceId, CancellationToken ct)
     {
         var affected = new List<Guid>();
-        var result = await strategy(async tx =>
+        var result = await strategy(async db =>
         {
-            var agent = await db.Agents.FromSqlInterpolated($"""SELECT * FROM "Agents" WHERE "Id" = {agentId} FOR UPDATE""")
-                .SingleOrDefaultAsync(ct);
+            var agent = await db.LockAgentAsync(agentId, ct);
             if (agent is null || agent.RemovedAt is not null)
             {
                 affected = [];
@@ -327,8 +318,7 @@ public sealed class AgentService(
 
             if (spaceId is { } space)
             {
-                var owner = agent.OwnerAccountId == accountId ? null : await db.SpaceMembers.AsNoTracking()
-                    .SingleOrDefaultAsync(m => m.SpaceId == space && m.AccountId == accountId && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+                var owner = agent.OwnerAccountId == accountId ? null : await db.FindLivePersonAsync(accountId, space, ct);
                 if (agent.OwnerAccountId != accountId && (owner is null || owner.Role != SpaceMember.OwnerRole))
                 {
                     affected = [];
@@ -336,7 +326,7 @@ public sealed class AgentService(
                         "Only the agent's owner or an owner of the space can pause or resume it.");
                 }
 
-                if (!await db.SpaceMembers.AsNoTracking().AnyAsync(m => m.SpaceId == space && m.MemberId == agentId && m.RemovedAt == null, ct))
+                if (!await db.IsLiveMemberAsync(space, agentId, ct))
                 {
                     affected = [];
                     return SpaceOperation<AgentDto>.Refuse("agent-not-found", "That agent is not in this space.");
@@ -359,8 +349,8 @@ public sealed class AgentService(
             if (paused && agent.PausedAt is null)
             {
                 agent.PausedAt = now;
-                affected = await ReleaseClaimsAsync(agent, "the agent was paused", now, ct);
-                db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentPaused, At = now });
+                affected = await ReleaseClaimsAsync(db, agent, "the agent was paused", now, ct);
+                db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentPaused, At = now });
             }
             else
             {
@@ -371,9 +361,9 @@ public sealed class AgentService(
                 }
             }
 
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return SpaceOperation<AgentDto>.Success(await DtoAsync(agent, ct));
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            return SpaceOperation<AgentDto>.Success(await DtoAsync(db, agent, ct));
         });
         return await NotifyAfterAsync(result, affected);
     }
@@ -384,7 +374,7 @@ public sealed class AgentService(
         {
             foreach (var stream in affected.Distinct())
             {
-                await StreamNotifications.NotifyAsync(db, broadcaster, stream, CancellationToken.None);
+                await notifier.NotifyAsync(stream, CancellationToken.None);
             }
         }
 
@@ -404,29 +394,28 @@ public sealed class AgentService(
             return SpaceOperation<ClaimDto>.Refuse("task-not-found", "That task was not found.");
         }
 
-        var readable = (await memberships.GetAsync(db, accountId, ct)).Roles.Keys.Append(accountId).ToArray();
-        var located = await transaction(async tx =>
+        var readable = (await memberships.GetAsync(store.Ambient, accountId, ct)).Roles.Keys.Append(accountId).ToArray();
+        var located = await transaction(async db =>
         {
-            var account = await LockedAccountAsync(accountId, ct);
+            var account = await db.LockAccountAsync(accountId, ct);
             if (account?.ProfileId is not { } profile)
             {
                 return new ClaimOperation("account-unavailable", null, null);
             }
 
-            var streams = await TaskStreamsAsync(readable, taskId, ct);
+            var streams = await db.TaskStreamsAsync(readable, taskId, ct);
             if (streams.Count != 1)
             {
                 // The 8.4 matrix distinguishes a task the caller cannot reach (not a member) from one that is not there.
-                var elsewhere = await db.SyncEntities.AsNoTracking().AnyAsync(e => e.Kind == "task" && e.EntityKey == taskId
-                    && e.PurgedAt == null && e.MovedTo == null && db.SyncStreams.Any(s => s.Id == e.AccountId && s.Kind == SyncStream.SpaceKind), ct);
+                var elsewhere = await db.TaskInAnySpaceAsync(taskId, ct);
                 return new ClaimOperation(elsewhere ? SyncRejection.NotMember : "task-not-found", null, null);
             }
 
-            var outcome = await ApplyClaimAsync(streams[0], taskId, new ActorId(ActorKind.Person, profile), action, account.Id, ct);
+            var outcome = await ApplyClaimAsync(db, streams[0], taskId, new ActorId(ActorKind.Person, profile), action, account.Id, ct);
             if (outcome.Error is null)
             {
-                await db.SaveChangesAsync(ct);
-                await tx.CommitAsync(ct);
+                await db.SaveAsync(ct);
+                await db.CommitAsync(ct);
             }
 
             return outcome;
@@ -436,7 +425,7 @@ public sealed class AgentService(
             return SpaceOperation<ClaimDto>.Refuse(error, Refusals.GetValueOrDefault(error, "The claim was refused."));
         }
 
-        await StreamNotifications.NotifyAsync(db, broadcaster, located.Claim!.StreamId, CancellationToken.None);
+        await notifier.NotifyAsync(located.Claim!.StreamId, CancellationToken.None);
         return SpaceOperation<ClaimDto>.Success(located.Claim);
     }
 
@@ -448,32 +437,31 @@ public sealed class AgentService(
             return new(AgentToolStatus.NotFound, null, null);
         }
 
-        var spaces = await db.SpaceMembers.AsNoTracking()
-            .Where(m => m.MemberId == agentId && m.MemberKind == SpaceMember.AgentKind && m.RemovedAt == null)
-            .Select(m => m.SpaceId).ToListAsync(ct);
-        var streams = await TaskStreamsAsync(spaces, taskId, ct);
+        var read = store.Ambient;
+        var spaces = await read.LiveAgentSpacesAsync(agentId, ct);
+        var streams = await read.TaskStreamsAsync(spaces, taskId, ct);
         if (streams.Count != 1)
         {
             return new(AgentToolStatus.NotFound, null, null);
         }
 
-        var outcome = await transaction(async tx =>
+        var outcome = await transaction(async db =>
         {
             // The agent row first, as pause and push take it: a pause then waits for this claim (and releases it), the
             // hourly counters are not lost to a concurrent claim in another space, and the lock order stays agent, then space.
-            await db.Agents.FromSqlInterpolated($"""SELECT * FROM "Agents" WHERE "Id" = {agentId} FOR UPDATE""").SingleOrDefaultAsync(ct);
-            var result = await ApplyClaimAsync(streams[0], taskId, new ActorId(ActorKind.Agent, agentId), action, null, ct);
+            await db.LockAgentAsync(agentId, ct);
+            var result = await ApplyClaimAsync(db, streams[0], taskId, new ActorId(ActorKind.Agent, agentId), action, null, ct);
             if (result.Error is null)
             {
-                await db.SaveChangesAsync(ct);
-                await tx.CommitAsync(ct);
+                await db.SaveAsync(ct);
+                await db.CommitAsync(ct);
             }
 
             return result;
         });
         if (outcome.Claim is { } claim)
         {
-            await StreamNotifications.NotifyAsync(db, broadcaster, claim.StreamId, CancellationToken.None);
+            await notifier.NotifyAsync(claim.StreamId, CancellationToken.None);
         }
 
         return outcome;
@@ -484,11 +472,10 @@ public sealed class AgentService(
     /// refused; the claimant's heartbeat extends the expiry; the claimant releases it, and an owner or editor may take
     /// a task over. Runs inside the caller's transaction.
     /// </summary>
-    private async Task<ClaimOperation> ApplyClaimAsync(Guid streamId, string taskId, ActorId claimant, ClaimAction action, Guid? accountStream, CancellationToken ct)
+    private async Task<ClaimOperation> ApplyClaimAsync(IAgentSession db, Guid streamId, string taskId, ActorId claimant, ClaimAction action, Guid? accountStream, CancellationToken ct)
     {
-        var stream = await db.SyncStreams.FromSqlInterpolated($"""SELECT * FROM "SyncStreams" WHERE "Id" = {streamId} AND "DeletedAt" IS NULL FOR UPDATE""")
-            .SingleOrDefaultAsync(ct);
-        var entity = stream is null ? null : await db.SyncEntities.FindAsync([streamId, "task", taskId], ct);
+        var stream = await db.LockLiveStreamAsync(streamId, ct);
+        var entity = stream is null ? null : await db.FindEntityAsync(streamId, "task", taskId, ct);
         if (entity is null || entity.PurgedAt is not null || entity.MovedTo is not null)
         {
             return new(AgentToolStatus.NotFound, null, null);
@@ -508,7 +495,7 @@ public sealed class AgentService(
         var claimedBy = claim?.GetValueOrDefault("ClaimedById") as string;
         var live = claimedBy is not null && Instant(claim?.GetValueOrDefault("ClaimExpiresAtUtc") as string) > now;
         var same = string.Equals(claimedBy, me, StringComparison.OrdinalIgnoreCase);
-        var settings = await SettingsAsync(streamId, ct);
+        var settings = await SettingsAsync(db, streamId, ct);
         var minutes = settings?.GetValueOrDefault("ClaimMinutes") is long configured
             ? Math.Clamp((int)configured, AgentLimits.MinClaimMinutes, AgentLimits.MaxClaimMinutes)
             : AgentLimits.DefaultClaimMinutes;
@@ -516,7 +503,7 @@ public sealed class AgentService(
         short role = 0;
         if (claimant.Kind == ActorKind.Agent)
         {
-            var agent = await db.Agents.SingleOrDefaultAsync(a => a.Id == claimant.Id, ct);
+            var agent = await db.FindAgentAsync(claimant.Id, ct);
             if (agent is null || agent.RemovedAt is not null)
             {
                 return new(SyncRejection.NotMember, null, null);
@@ -527,8 +514,7 @@ public sealed class AgentService(
                 return new(AgentToolStatus.Paused, null, null);
             }
 
-            var member = await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(m => m.SpaceId == streamId && m.MemberId == claimant.Id
-                && m.MemberKind == SpaceMember.AgentKind && m.RemovedAt == null, ct);
+            var member = await db.FindLiveMemberOfKindAsync(streamId, claimant.Id, SpaceMember.AgentKind, ct);
             if (member is null)
             {
                 return new(SyncRejection.NotMember, null, null);
@@ -564,8 +550,7 @@ public sealed class AgentService(
                 return new(AgentToolStatus.Forbidden, null, null); // Personal tasks are claimed on the device
             }
 
-            var member = await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(m => m.SpaceId == streamId && m.MemberId == claimant.Id
-                && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+            var member = await db.FindLiveMemberOfKindAsync(streamId, claimant.Id, SpaceMember.PersonKind, ct);
             if (member is null)
             {
                 return new(SyncRejection.NotMember, null, null);
@@ -588,7 +573,7 @@ public sealed class AgentService(
                 writes["claim"] = ClaimValues(me, Instant(now), Instant(now.AddMinutes(minutes)));
                 if (current == TaskStatuses.NotStarted)
                 {
-                    writes["status"] = await StatusValuesAsync(streamId, TaskStatuses.InProgress, stored, ct);
+                    writes["status"] = await StatusValuesAsync(db, streamId, TaskStatuses.InProgress, stored, ct);
                 }
 
                 kind = "task.claimed";
@@ -618,7 +603,7 @@ public sealed class AgentService(
                 writes["claim"] = ClaimValues(null, null, null);
                 if (current == TaskStatuses.InProgress)
                 {
-                    writes["status"] = await StatusValuesAsync(streamId, TaskStatuses.NotStarted, stored, ct);
+                    writes["status"] = await StatusValuesAsync(db, streamId, TaskStatuses.NotStarted, stored, ct);
                 }
 
                 kind = "task.unclaimed";
@@ -641,10 +626,10 @@ public sealed class AgentService(
         if (claimant.Kind == ActorKind.Agent && action == ClaimAction.Claim)
         {
             // Accept is automatic when the agent claims a task delegated to it (12.8).
-            await ApplyDelegationMoveAsync(streamId, taskId, claimant.Id, DelegationState.Accepted, null, now, ct);
+            await ApplyDelegationMoveAsync(db, streamId, taskId, claimant.Id, DelegationState.Accepted, null, now, ct);
         }
 
-        var merged = SyncJson.ReadGroups((await db.SyncEntities.FindAsync([streamId, "task", taskId], ct))!.Groups);
+        var merged = SyncJson.ReadGroups((await db.FindEntityAsync(streamId, "task", taskId, ct))!.Groups);
         var after = (merged.GetValueOrDefault("status")?.Values.Values.GetValueOrDefault("Status") as long?) ?? 0L;
         return new(null, null, Dto(streamId, taskId, merged, after));
     }
@@ -668,9 +653,9 @@ public sealed class AgentService(
     /// that follow <see cref="DelegationTransitions"/> (an agent never writes a delegation itself). Claiming accepts, asking
     /// for help is a question, handing back reports done. Inside the caller's transaction, under the stream lock.
     /// </summary>
-    private async Task<bool> ApplyDelegationMoveAsync(Guid streamId, string taskId, Guid agentId, DelegationState target, string? response, DateTimeOffset now, CancellationToken ct)
+    private async Task<bool> ApplyDelegationMoveAsync(IAgentSession db, Guid streamId, string taskId, Guid agentId, DelegationState target, string? response, DateTimeOffset now, CancellationToken ct)
     {
-        var rows = await db.SyncEntities.Where(e => e.AccountId == streamId && e.Kind == "task_delegation" && e.PurgedAt == null && e.MovedTo == null).ToListAsync(ct);
+        var rows = await db.LiveRowsAsync(streamId, "task_delegation", null, ct);
         foreach (var row in rows)
         {
             var groups = SyncJson.ReadGroups(row.Groups);
@@ -699,7 +684,7 @@ public sealed class AgentService(
                             ["State"] = (long)step, ["StateChangedAtUtc"] = Instant(now), ["Response"] = step == DelegationState.Question ? response : null,
                         })),
                     }), ct);
-                await db.SaveChangesAsync(ct);
+                await db.SaveAsync(ct);
             }
 
             return steps.Length > 0;
@@ -711,20 +696,20 @@ public sealed class AgentService(
     /// <summary>The same move from a tool call: its own transaction and a wake-up for the members' devices.</summary>
     internal async Task MoveDelegationAsync(Guid agentId, Guid streamId, string taskId, DelegationState target, string? response, CancellationToken ct)
     {
-        var moved = await transaction(async tx =>
+        var moved = await transaction(async db =>
         {
-            await db.SyncStreams.FromSqlInterpolated($"""SELECT * FROM "SyncStreams" WHERE "Id" = {streamId} AND "DeletedAt" IS NULL FOR UPDATE""").SingleOrDefaultAsync(ct);
-            var done = await ApplyDelegationMoveAsync(streamId, taskId, agentId, target, response, clock.GetUtcNow(), ct);
+            await db.LockLiveStreamAsync(streamId, ct);
+            var done = await ApplyDelegationMoveAsync(db, streamId, taskId, agentId, target, response, clock.GetUtcNow(), ct);
             if (done)
             {
-                await tx.CommitAsync(ct);
+                await db.CommitAsync(ct);
             }
 
             return done;
         });
         if (moved)
         {
-            await StreamNotifications.NotifyAsync(db, broadcaster, streamId, CancellationToken.None);
+            await notifier.NotifyAsync(streamId, CancellationToken.None);
         }
     }
 
@@ -735,14 +720,11 @@ public sealed class AgentService(
     /// </summary>
     internal async Task QueueGitHubCommentAsync(Guid agentId, Guid streamId, string taskId, string diaryKey, CancellationToken ct)
     {
-        var queued = await transaction(async tx =>
+        var queued = await transaction(async db =>
         {
-            await db.SyncStreams.FromSqlInterpolated($"""SELECT * FROM "SyncStreams" WHERE "Id" = {streamId} AND "DeletedAt" IS NULL FOR UPDATE""").SingleOrDefaultAsync(ct);
-            var link = await db.SyncEntities.FromSqlInterpolated($"""
-                SELECT * FROM "SyncEntities" WHERE "StreamId" = {streamId} AND "Kind" = 'github_issue_link' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-                  AND "Groups" -> 'state' -> 'values' ->> 'TaskId' = {taskId} AND "Groups" -> 'state' -> 'values' ->> 'State' = '0'
-                """).AsNoTracking().FirstOrDefaultAsync(ct);
-            var name = await db.Agents.AsNoTracking().Where(a => a.Id == agentId).Select(a => a.Name).FirstOrDefaultAsync(ct);
+            await db.LockLiveStreamAsync(streamId, ct);
+            var link = await db.ActiveIssueLinkAsync(streamId, taskId, ct);
+            var name = await db.AgentNameAsync(agentId, ct);
             if (link is null || name is null)
             {
                 return false;
@@ -761,20 +743,20 @@ public sealed class AgentService(
                         ["State"] = 1L, ["BaseBody"] = null, ["BaseRemoteUpdatedUtc"] = null, ["Attribution"] = "— " + name + " (agent, via Chaos)",
                     })),
                 }), ct);
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
             return true;
         });
         if (queued)
         {
-            await StreamNotifications.NotifyAsync(db, broadcaster, streamId, CancellationToken.None);
+            await notifier.NotifyAsync(streamId, CancellationToken.None);
         }
     }
 
     /// <summary>Whether the live delegation of this task to the agent asks for a review; null when there is none.</summary>
     internal async Task<bool?> DelegationReviewRequiredAsync(Guid agentId, Guid streamId, string taskId, CancellationToken ct)
     {
-        var rows = await db.SyncEntities.AsNoTracking().Where(e => e.AccountId == streamId && e.Kind == "task_delegation" && e.PurgedAt == null && e.MovedTo == null).ToListAsync(ct);
+        var rows = await store.Ambient.LiveRowsAsync(streamId, "task_delegation", null, ct);
         foreach (var row in rows)
         {
             var groups = SyncJson.ReadGroups(row.Groups);
@@ -805,13 +787,10 @@ public sealed class AgentService(
     };
 
     /// <summary>The status group as a claim sets it: the base status, with a custom state only while it is based on that status.</summary>
-    private async Task<Dictionary<string, object?>> StatusValuesAsync(Guid streamId, long status, Dictionary<string, SyncGroupState> stored, CancellationToken ct)
+    private async Task<Dictionary<string, object?>> StatusValuesAsync(IAgentSession db, Guid streamId, long status, Dictionary<string, SyncGroupState> stored, CancellationToken ct)
     {
         var custom = stored.GetValueOrDefault("status")?.Values.Values.GetValueOrDefault("CustomStateId")?.ToString();
-        if (custom is { Length: > 0 } && !await db.SyncEntities.FromSqlInterpolated($"""
-                SELECT * FROM "SyncEntities" WHERE "StreamId" = {streamId} AND "Kind" = 'space_state' AND "EntityKey" = {custom} AND "PurgedAt" IS NULL
-                  AND "Groups" -> 'base' -> 'values' ->> 'BaseStatus' = {status.ToString()}
-                """).AnyAsync(ct))
+        if (custom is { Length: > 0 } && !await db.StateBasedOnAsync(streamId, custom, status, ct))
         {
             custom = null;
         }
@@ -846,11 +825,10 @@ public sealed class AgentService(
     }
 
     /// <summary>The claim on a task has ended: the claim goes, the task is Ready for agent and Not started again unless its status moved on, and the diary says whose claim ended.</summary>
-    private async Task<bool> ExpireAsync(Guid streamId, string taskId, DateTimeOffset now, string? note, bool onlyExpired, CancellationToken ct)
+    private async Task<bool> ExpireAsync(IAgentSession db, Guid streamId, string taskId, DateTimeOffset now, string? note, bool onlyExpired, CancellationToken ct)
     {
-        var stream = await db.SyncStreams.FromSqlInterpolated($"""SELECT * FROM "SyncStreams" WHERE "Id" = {streamId} AND "DeletedAt" IS NULL FOR UPDATE""")
-            .SingleOrDefaultAsync(ct);
-        var entity = stream is null ? null : await db.SyncEntities.FindAsync([streamId, "task", taskId], ct);
+        var stream = await db.LockLiveStreamAsync(streamId, ct);
+        var entity = stream is null ? null : await db.FindEntityAsync(streamId, "task", taskId, ct);
         if (entity is null || entity.PurgedAt is not null || entity.MovedTo is not null)
         {
             return false;
@@ -869,7 +847,7 @@ public sealed class AgentService(
         var writes = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal) { ["claim"] = ClaimValues(null, null, null) };
         if (current == TaskStatuses.InProgress)
         {
-            writes["status"] = await StatusValuesAsync(streamId, TaskStatuses.NotStarted, stored, ct);
+            writes["status"] = await StatusValuesAsync(db, streamId, TaskStatuses.NotStarted, stored, ct);
         }
 
         // A claim on a task already done or cancelled just goes: no note, the task is not put back in the queue.
@@ -887,7 +865,7 @@ public sealed class AgentService(
         {
             var entryKey = Guid.NewGuid().ToString("D");
             var hlc = await changes.NextHlcAsync(streamId, "diary_entry", entryKey, ct);
-            var name = await ClaimantNameAsync(streamId, claimantId, ct);
+            var name = await ClaimantNameAsync(db, streamId, claimantId, ct);
             var text = note is null ? $"Claim by {name} expired" : $"Claim by {name} ended: {note}";
             await changes.AppendAsync(streamId, claimantId, SyncChange.Upsert(Guid.NewGuid().ToString("D"), "diary_entry", entryKey,
                 new Dictionary<string, SyncGroupState>
@@ -904,20 +882,19 @@ public sealed class AgentService(
     }
 
     /// <summary>Ends the claims an agent holds in every space, inside the caller's transaction; returns the streams it wrote to.</summary>
-    private async Task<List<Guid>> ReleaseClaimsAsync(AgentRow agent, string note, DateTimeOffset now, CancellationToken ct)
+    private async Task<List<Guid>> ReleaseClaimsAsync(IAgentSession db, AgentRow agent, string note, DateTimeOffset now, CancellationToken ct)
     {
         var affected = new List<Guid>();
-        foreach (var streamId in await db.SpaceMembers.AsNoTracking().Where(m => m.MemberId == agent.Id && m.MemberKind == SpaceMember.AgentKind)
-                     .Select(m => m.SpaceId).Distinct().ToListAsync(ct))
+        foreach (var streamId in await db.AgentSpacesEverAsync(agent.Id, ct))
         {
-            if (!await db.SyncStreams.AsNoTracking().AnyAsync(s => s.Id == streamId && s.DeletedAt == null, ct))
+            if (!await db.IsLiveStreamAsync(streamId, ct))
             {
                 continue;
             }
 
-            foreach (var taskId in await ClaimedTasksAsync(streamId, new ActorId(ActorKind.Agent, agent.Id).ToString(), ct))
+            foreach (var taskId in await db.ClaimedTasksAsync(streamId, new ActorId(ActorKind.Agent, agent.Id).ToString(), ct))
             {
-                if (await ExpireAsync(streamId, taskId, now, note, onlyExpired: false, ct))
+                if (await ExpireAsync(db, streamId, taskId, now, note, onlyExpired: false, ct))
                 {
                     affected.Add(streamId);
                 }
@@ -927,34 +904,22 @@ public sealed class AgentService(
         return affected;
     }
 
-    /// <summary>Task keys of a stream whose claim names <paramref name="actor"/>, as stored (<c>person:…</c> or <c>agent:…</c>).</summary>
-    private Task<List<string>> ClaimedTasksAsync(Guid streamId, string actor, CancellationToken ct) =>
-        db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities" WHERE "StreamId" = {streamId} AND "Kind" = 'task' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND "Groups" -> 'claim' -> 'values' ->> 'ClaimedById' = {actor}
-            """).AsNoTracking().Select(e => e.EntityKey).ToListAsync(ct);
-
     /// <summary>The claim expiry sweep (<c>ClaimExpiryService</c>, every minute): every space task whose claim time ran out goes back to the queue with a note.</summary>
     public async Task<int> ExpireDueAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var candidates = await db.Database.SqlQuery<ExpiredClaim>($"""
-            SELECT e."StreamId" AS "StreamId", e."EntityKey" AS "EntityKey", e."Groups" -> 'claim' -> 'values' ->> 'ClaimExpiresAtUtc' AS "Until"
-            FROM "SyncEntities" e WHERE e."Kind" = 'task' AND e."PurgedAt" IS NULL AND e."MovedTo" IS NULL
-              AND e."Groups" -> 'claim' -> 'values' ->> 'ClaimedById' IS NOT NULL
-              AND EXISTS (SELECT 1 FROM "SyncStreams" s WHERE s."Id" = e."StreamId" AND s."Kind" = 2 AND s."DeletedAt" IS NULL)
-            """).ToListAsync(ct);
+        var candidates = await store.Ambient.ClaimedTaskCandidatesAsync(ct);
         var affected = new List<Guid>();
         var count = 0;
         foreach (var row in candidates.Where(row => Instant(row.Until) is { } until && until <= now))
         {
-            var ended = await transaction(async tx =>
+            var ended = await transaction(async db =>
             {
-                var done = await ExpireAsync(row.StreamId, row.EntityKey, now, note: null, onlyExpired: true, ct);
+                var done = await ExpireAsync(db, row.StreamId, row.EntityKey, now, note: null, onlyExpired: true, ct);
                 if (done)
                 {
-                    await db.SaveChangesAsync(ct);
-                    await tx.CommitAsync(ct);
+                    await db.SaveAsync(ct);
+                    await db.CommitAsync(ct);
                 }
 
                 return done;
@@ -968,23 +933,14 @@ public sealed class AgentService(
 
         foreach (var stream in affected.Distinct())
         {
-            await StreamNotifications.NotifyAsync(db, broadcaster, stream, CancellationToken.None);
+            await notifier.NotifyAsync(stream, CancellationToken.None);
         }
 
         return count;
     }
 
-    private async Task<string> ClaimantNameAsync(Guid streamId, Guid claimant, CancellationToken ct)
-    {
-        var member = await db.SpaceMembers.AsNoTracking().Where(m => m.SpaceId == streamId && m.MemberId == claimant)
-            .Select(m => m.DisplayName).FirstOrDefaultAsync(ct);
-        if (member is not null)
-        {
-            return member;
-        }
-
-        return await db.Agents.AsNoTracking().Where(a => a.Id == claimant).Select(a => a.Name).FirstOrDefaultAsync(ct) ?? "someone";
-    }
+    private static async Task<string> ClaimantNameAsync(IAgentSession db, Guid streamId, Guid claimant, CancellationToken ct) =>
+        await db.MemberNameAsync(streamId, claimant, ct) ?? await db.AgentNameAsync(claimant, ct) ?? "someone";
 
     // ---- Revert (12.7) ------------------------------------------------------------------
 
@@ -997,11 +953,10 @@ public sealed class AgentService(
     public async Task<SpaceOperation<RevertAgentDto>> RevertAsync(Guid accountId, Guid deviceId, Guid agentId, RevertAgentRequest request, CancellationToken ct)
     {
         var hours = Math.Clamp(request.Hours, 1, 24 * 7);
-        return await strategy(async tx =>
+        return await strategy(async db =>
         {
-            var stream = await db.SyncStreams.FromSqlInterpolated($"""SELECT * FROM "SyncStreams" WHERE "Id" = {request.SpaceId} AND "DeletedAt" IS NULL FOR UPDATE""")
-                .SingleOrDefaultAsync(ct);
-            var agent = stream is null ? null : await db.Agents.AsNoTracking().SingleOrDefaultAsync(a => a.Id == agentId, ct);
+            var stream = await db.LockLiveStreamAsync(request.SpaceId, ct);
+            var agent = stream is null ? null : await db.ReadAgentAsync(agentId, ct);
             if (stream is null || agent is null)
             {
                 return SpaceOperation<RevertAgentDto>.Refuse("agent-not-found", "That agent or space does not exist.");
@@ -1011,8 +966,7 @@ public sealed class AgentService(
             if (agent.OwnerAccountId == accountId)
             {
                 // The agent's owner reverts only while they can still write in the space: a person who left it cannot.
-                var self = await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(m => m.SpaceId == request.SpaceId && m.AccountId == accountId
-                    && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+                var self = await db.FindLivePersonAsync(accountId, request.SpaceId, ct);
                 if (self is null)
                 {
                     return SpaceOperation<RevertAgentDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -1023,12 +977,11 @@ public sealed class AgentService(
                     return SpaceOperation<RevertAgentDto>.Refuse(SyncRejection.Forbidden, "Only an owner or an editor of the space can undo an agent's changes there.");
                 }
 
-                actor = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId).Select(a => a.ProfileId!.Value).FirstAsync(ct);
+                actor = await db.ProfileIdAsync(accountId, ct);
             }
             else
             {
-                var owner = await db.SpaceMembers.AsNoTracking().SingleOrDefaultAsync(m => m.SpaceId == request.SpaceId && m.AccountId == accountId
-                    && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null, ct);
+                var owner = await db.FindLivePersonAsync(accountId, request.SpaceId, ct);
                 if (owner is null)
                 {
                     return SpaceOperation<RevertAgentDto>.Refuse(SyncRejection.NotMember, "You are not a member of this space.");
@@ -1043,9 +996,7 @@ public sealed class AgentService(
             }
 
             var since = clock.GetUtcNow().AddHours(-hours);
-            var log = await db.SyncChanges.AsNoTracking()
-                .Where(c => c.AccountId == request.SpaceId && c.ActorId == agentId && c.CreatedAt >= since && c.Op == "upsert")
-                .OrderBy(c => c.Seq).ToListAsync(ct);
+            var log = await db.AgentChangesAsync(request.SpaceId, agentId, since, ct);
             var skipped = new List<string>();
             var restored = 0;
             var trashed = 0;
@@ -1053,7 +1004,7 @@ public sealed class AgentService(
             foreach (var entityRows in log.GroupBy(row => (row.Kind, row.EntityKey)))
             {
                 var (kind, key) = entityRows.Key;
-                var entity = await db.SyncEntities.FindAsync([request.SpaceId, kind, key], ct);
+                var entity = await db.FindEntityAsync(request.SpaceId, kind, key, ct);
                 if (entity is null || entity.PurgedAt is not null || entity.MovedTo is not null)
                 {
                     continue; // gone: nothing to restore
@@ -1063,10 +1014,8 @@ public sealed class AgentService(
                 var replaced = entityRows.ToDictionary(row => row, row => ReplacedGroups(row.PreviousGroups));
                 var earliest = entityRows.First();
                 var latest = entityRows.Last();
-                var created = earliest.PreviousGroups is null && !await db.SyncChanges.AsNoTracking().AnyAsync(c => c.AccountId == request.SpaceId
-                    && c.Kind == kind && c.EntityKey == key && c.Seq < earliest.Seq, ct);
-                var touchedSince = await db.SyncChanges.AsNoTracking().AnyAsync(c => c.AccountId == request.SpaceId && c.Kind == kind
-                    && c.EntityKey == key && c.Seq > latest.Seq, ct);
+                var created = earliest.PreviousGroups is null && !await db.ChangeBeforeExistsAsync(request.SpaceId, kind, key, earliest.Seq, ct);
+                var touchedSince = await db.ChangeAfterExistsAsync(request.SpaceId, kind, key, latest.Seq, ct);
                 if (created && !touchedSince)
                 {
                     if (SyncKinds.Find(kind)?.Group("deleted") is not null && current.GetValueOrDefault("deleted")?.Values.Values.GetValueOrDefault("DeletedAtUtc") is null)
@@ -1116,10 +1065,10 @@ public sealed class AgentService(
                 await RecordAsync(request.SpaceId, task, new ActorId(ActorKind.Person, actor).ToString(), "task.agent-reverted", ["AgentChanges"], clock.GetUtcNow(), ct);
             }
 
-            db.AuditEvents.Add(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentReverted, At = clock.GetUtcNow() });
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            await StreamNotifications.NotifyAsync(db, broadcaster, request.SpaceId, CancellationToken.None);
+            db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.AgentReverted, At = clock.GetUtcNow() });
+            await db.SaveAsync(ct);
+            await db.CommitAsync(ct);
+            await notifier.NotifyAsync(request.SpaceId, CancellationToken.None);
             return SpaceOperation<RevertAgentDto>.Success(new(restored, trashed, skipped.Distinct().Order(StringComparer.Ordinal).ToList()));
         });
     }
@@ -1168,46 +1117,29 @@ public sealed class AgentService(
     internal static int RetryAfter(AgentRow agent, DateTimeOffset now) =>
         (int)Math.Max(1, ((agent.RateWindowStart ?? now) + AgentLimits.Window - now).TotalSeconds);
 
-    /// <summary>The streams among <paramref name="candidates"/> that hold the task; one, in practice.</summary>
-    private async Task<List<Guid>> TaskStreamsAsync(IReadOnlyList<Guid> candidates, string taskId, CancellationToken ct)
+    private static async Task<IReadOnlyDictionary<string, object?>?> SettingsAsync(IAgentSession db, Guid spaceId, CancellationToken ct)
     {
-        if (candidates.Count == 0)
-        {
-            return [];
-        }
-
-        return await db.SyncEntities.AsNoTracking()
-            .Where(e => candidates.Contains(e.AccountId) && e.Kind == "task" && e.EntityKey == taskId && e.PurgedAt == null && e.MovedTo == null)
-            .Select(e => e.AccountId).Distinct().ToListAsync(ct);
-    }
-
-    private async Task<IReadOnlyDictionary<string, object?>?> SettingsAsync(Guid spaceId, CancellationToken ct)
-    {
-        var json = await db.SyncEntities.AsNoTracking().Where(e => e.AccountId == spaceId && e.Kind == "space" && e.PurgedAt == null)
-            .Select(e => (string?)e.Groups).FirstOrDefaultAsync(ct);
+        var json = await db.SpaceGroupsAsync(spaceId, ct);
         return json is null ? null : SyncJson.ReadGroups(json).GetValueOrDefault("settings")?.Values.Values;
     }
 
-    private async Task<bool> SpaceAllowsAgentsAsync(Guid spaceId, CancellationToken ct) =>
-        (await SettingsAsync(spaceId, ct))?.GetValueOrDefault("AgentsAllowed") is 1L;
+    private static async Task<bool> SpaceAllowsAgentsAsync(IAgentSession db, Guid spaceId, CancellationToken ct) =>
+        (await SettingsAsync(db, spaceId, ct))?.GetValueOrDefault("AgentsAllowed") is 1L;
 
-    /// <summary>One row of the expiry sweep's candidate query.</summary>
-    public sealed record ExpiredClaim(Guid StreamId, string EntityKey, string? Until);
-
-    private async Task<AgentDto> DtoAsync(AgentRow agent, CancellationToken ct) =>
-        ToDto(agent, await db.SpaceMembers.AsNoTracking().Where(m => m.MemberKind == SpaceMember.AgentKind && m.MemberId == agent.Id && m.RemovedAt == null).ToListAsync(ct));
+    private static async Task<AgentDto> DtoAsync(IAgentSession db, AgentRow agent, CancellationToken ct) =>
+        ToDto(agent, await db.LiveAgentMembershipsAsync([agent.Id], ct));
 
     private static AgentDto ToDto(AgentRow agent, IEnumerable<SpaceMember> memberships) => new(agent.Id, agent.Name, agent.CreatedAt, agent.PausedAt,
         [.. memberships.Select(m => new AgentMembershipDto(m.SpaceId, m.JoinedAt, m.AllowedContainers is { } json ? JsonSerializer.Deserialize<Guid[]>(json) : null))]);
 
     /// <summary>Removes the agent from every space it is a member of, inside the caller's transaction; the claims go first.</summary>
-    private async Task<List<Guid>> LeaveSpacesAsync(AgentRow agent, DateTimeOffset now, CancellationToken ct)
+    private async Task<List<Guid>> LeaveSpacesAsync(IAgentSession db, AgentRow agent, DateTimeOffset now, CancellationToken ct)
     {
-        var affected = await ReleaseClaimsAsync(agent, "the agent was removed", now, ct);
-        foreach (var member in await db.SpaceMembers.Where(m => m.MemberId == agent.Id && m.MemberKind == SpaceMember.AgentKind && m.RemovedAt == null).ToListAsync(ct))
+        var affected = await ReleaseClaimsAsync(db, agent, "the agent was removed", now, ct);
+        foreach (var member in await db.LiveAgentMembershipsTrackedAsync(agent.Id, ct))
         {
             member.RemovedAt = now;
-            if (!await db.SyncStreams.AsNoTracking().AnyAsync(s => s.Id == member.SpaceId && s.DeletedAt == null, ct))
+            if (!await db.IsLiveStreamAsync(member.SpaceId, ct))
             {
                 continue;
             }
@@ -1225,23 +1157,9 @@ public sealed class AgentService(
         return affected;
     }
 
-    /// <summary>One transaction on a fresh change tracker, retried by the execution strategy when PostgreSQL asks for it.</summary>
-    private async Task<T> transaction<T>(Func<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction, Task<T>> body)
-    {
-        var execution = db.Database.CreateExecutionStrategy();
-        return await execution.ExecuteAsync(async () =>
-        {
-            db.ChangeTracker.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync();
-            return await body(tx);
-        });
-    }
+    private Task<T> transaction<T>(Func<IAgentSession, Task<T>> body) => store.RunAsync(body, default);
 
-    private async Task<SpaceOperation<T>> strategy<T>(Func<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction, Task<SpaceOperation<T>>> body) =>
-        await transaction(body);
-
-    private async Task<Account?> LockedAccountAsync(Guid accountId, CancellationToken ct) =>
-        await db.Accounts.FromSqlInterpolated($"""SELECT * FROM "Accounts" WHERE "Id" = {accountId} FOR UPDATE""").SingleOrDefaultAsync(ct);
+    private Task<SpaceOperation<T>> strategy<T>(Func<IAgentSession, Task<SpaceOperation<T>>> body) => transaction(body);
 
     private static string? ValidName(string? name)
     {

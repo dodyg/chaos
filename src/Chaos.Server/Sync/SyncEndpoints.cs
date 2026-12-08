@@ -52,7 +52,11 @@ public static class SyncEndpoints
             provider.GetRequiredService<IOptions<SharingOptions>>().Value, provider.GetRequiredService<IChaosLog>(),
             provider.GetRequiredService<ISpaceAgents>()));
         services.AddHostedService<SpacePurgeService>();
-        services.AddScoped<AgentService>();
+        services.AddScoped<IAgentStore, EfAgentStore>();
+        services.AddScoped(provider => new AgentService(provider.GetRequiredService<IAgentStore>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ServerChangeWriter>(),
+            provider.GetRequiredService<SpaceMembershipCache>(), provider.GetRequiredService<IStreamNotifier>(),
+            provider.GetRequiredService<IOptions<SharingOptions>>().Value));
         services.AddScoped<AgentTools>();
         services.AddHostedService<ClaimExpiryService>();
         return services;
