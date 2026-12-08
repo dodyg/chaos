@@ -1,4 +1,4 @@
-const B="http://localhost:8797";
+const B=process.env.B||"http://localhost:8797";
 const ev=[]; const ac=new AbortController();
 fetch(B+"/s7/hub/acct/events",{signal:ac.signal}).then(async r=>{const rd=r.body.getReader();const d=new TextDecoder();for(;;){const {value,done}=await rd.read();if(done)break;ev.push(d.decode(value));}}).catch(()=>{});
 await new Promise(r=>setTimeout(r,1000));

@@ -8,5 +8,6 @@
     { "name": "STREAM", "class_name": "StreamDO" },
     { "name": "HUB", "class_name": "AccountHubDO" }
   ] },
-  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] } ]
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] } ],
+  "d1_databases": [ { "binding": "DB", "database_name": "chaos-spike-db-s7", "database_id": "3dbaf321-5999-40c8-98dc-49396f92651f", "migrations_dir": "migrations" } ]
 }

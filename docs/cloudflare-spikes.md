@@ -388,6 +388,31 @@ Read-only review of `ChaosServiceClient.cs`, the PWA (`mobileData.js`, `usePwa.j
   3. Re-check on a newer NetWasm (0.16.1 failed to build with NWSDK108 earlier, so this may need an upstream fix).
   4. Keep cold start and size numbers: size is fine, cold start about 0.4 to 0.6 s for the 4.6 MiB bundle.
 
+### S10 re-test on the upgraded account (2026-12-08)
+
+The owner upgraded the Cloudflare account ("pro plan"). The plan name was not read from the account; **the behaviour below matches the Workers Paid limits**, which is what S10 needs. Same code and routes as the Free run, redeployed (`chaos-spike`, `chaos-spike-s7` with a new remote D1 `chaos-spike-db-s7`, `chaos-spike-repro`, `chaos-spike-s8`), measured from the same client in Egypt.
+
+| Check | Free account | Upgraded account |
+| --- | --- | --- |
+| Repro `/delay` (Task.Delay 20 ms) x100 | 3 `200`, 97 `503` | **100 `200`** (p50 2.5 s wall) |
+| Repro `/cpu/3000` x40 | 23 `200`, 17 `503` | **40 `200`** (p50 151 ms) |
+| Repro `/sync` 20 in parallel x400 | 400 `200` | 400 `200` |
+| `chaos-spike` `/s1/quickadd`, `/s1/merge`, `/s1/recurrence` x100 each | `200` | **300 of 300 `200`** |
+| `chaos-spike` `/s3/crypto` x100 (the route that started the 500 storm) | 14 `200`, 74 `500`, 12 `503` | **100 `200`** in 5 of 6 fresh versions; **92 `200`** in the first run (8 failures in the first 50 calls, cause not found); `/hello/x` and `/s3/blob` 100 of 100 afterwards |
+| `chaos-spike-s7` hub emit x400 (two hubs) | 17 of 200 `404` | **400 `200`** (p50 73-75 ms, p95 100-139 ms) |
+| `chaos-spike-s7` stream push with the in-DO lock, 100 pushes | not measurable (no D1) | **100 accepted, seq 1..50 and 1..25 twice, no gaps**, 100 SSE wake-ups; without the lock only 2 of 50 concurrent pushes succeed (the stale guard rejects the rest, as in S7) |
+| SSE through the hub, 5 minutes | 332 s, 11 of 11 | **302 s, 10 of 10 events**, still open |
+| `chaos-spike-s8` basic x30 / range x30 / multipart x6 / many (20 puts of 1 MiB) x20 | 0 / 3 / 1 / 0 `200` | **30 / 30 / 6 / 20 `200`** on a fresh deploy (one earlier run, on the version deployed before the upgrade, still failed; the redeploy fixed it) |
+| Bundle | 4637 KiB, 1443 KiB gzipped | same (the 3 MB Free limit no longer applies) |
+
+- **The corrupted-state errors did not come back.** No `typeId`, "nest more than 32 levels", Durable Object 404 or 21 s stall appeared in about 2,300 requests across the four Workers. They are most likely a consequence of the Free CPU kills, as suspected, but this is inferred from not seeing them again, not proven.
+- **A Worker deployed before the upgrade kept failing until it was redeployed** (`chaos-spike-s8`: 2 of 8 `503` right after the plan change, 0 failures after a redeploy). After any plan change, redeploy before measuring.
+- **Remaining costs worth designing around:**
+  - `Task.Delay` still costs about 2.4 s wall time whatever the delay (CPU is no longer the limit). Use Durable Object alarms for time, as already decided.
+  - R2 from this client: range read of 3 MiB p50 about 1.1 s, 20 sequential 1 MiB puts p50 about 6.8 s (about 340 ms per put), so a chunk upload must run its puts in parallel and a download must read chunks in parallel. Measured from Egypt to a bucket in an unknown location, so treat as an upper bound.
+- **Not done in this re-test:** no single combined Worker, no 200-change merge (the merge case is still the small S1 one), cold start after 15 minutes idle was not sampled, D1 was only exercised through the S7 push path, and the remote S4.4 50 MiB download was not run.
+- **Verdict:** the S10 row passes (bundle, warm latency, CPU, SSE 5 minutes) and "reliable when deployed" **passes on the upgraded account** with the caveats above. The earlier FAIL is explained by the Free plan.
+
 ## S12 Review and go/no-go (2026-12-08)
 
 Every spike result is above. This table is the section 7 go/no-go. Phase C starts only when every **must** row is PASS and D-CF1 (NetWasm license) is answered.
@@ -406,7 +431,7 @@ Every spike result is above. This table is the section 7 go/no-go. Phase C start
 | R2 per-part storage | S8 | must | PASS locally | Multipart and ranges need JS helpers. Phase C stores one R2 object per encrypted 1 MiB chunk. |
 | Outbound fetch | S9 | must | PASS | `CfFetch` only. `HttpClient` breaks module load. |
 | Bundle under 10 MB, CPU within limits | S10 | must | PASS | 4.6 MiB, 1.4 MiB gzipped. |
-| **Reliable when deployed** (added by S10) | S10 | must | **UNDECIDED: failed on a Free account, repeat on Paid** | Intermittent 500/503, `typeId` and "nest more than 32 levels" exceptions, Durable Object 404s and 21 s stalls on deployed Workers. Not seen locally. |
+| **Reliable when deployed** (added by S10) | S10 | must | **PASS on the upgraded account (2026-12-08)** | The Free-plan failures (500/503, `typeId`, "nest more than 32 levels", Durable Object 404s, 21 s stalls) did not recur in about 2,300 requests after the upgrade. See "S10 re-test on the upgraded account". Caveats: no 200-change merge, no idle cold start sample, one early 8-in-100 failure burst on `/s3/crypto` unexplained. |
 
 **Recommendation to the owner:** do not start phase C yet. The blocker is the S10 stability failure, not a missing feature. Before deciding:
 

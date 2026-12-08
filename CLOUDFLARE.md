@@ -388,7 +388,7 @@ decision, and record answers in `docs/decisions.md`.
 | D-CF2 | Which email API sends sign-in codes and invites from the Worker? | Cloudflare Email Service if available on the account, otherwise ask. | CF6 |
 | D-CF3 | Malware scanning of uploads on Cloudflare: (a) none, blobs marked unscanned; (b) ClamAV in a Cloudflare Container reached over HTTP; (c) external scanning API. | (b) | CF12 |
 | D-CF4 | Only if S4 fails: SSE cannot be produced. Accept a changed realtime contract (WebSockets or long polling, changing desktop and PWA), or stop the native Worker approach and fall back to Chaos.Server in Cloudflare Containers? | Stop and ask. No default. | After S4 |
-| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. **ANSWERED 2026-12-08: the account is on Free, not Paid** (recorded in `docs/decisions.md`). Upgrade needed, then repeat S10. | Paid | S10 |
+| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. **ANSWERED 2026-12-08: first Free, then the owner upgraded** ("pro plan"; the behaviour matches Workers Paid). S10 was repeated and passes (`docs/decisions.md`). | Paid | S10 |
 | D-CF6 | Only if ECDSA fails in S3: drop Sign in with Apple on Cloudflare, or sign through WebCrypto interop (S3b)? | WebCrypto interop if S3b passes, otherwise drop Apple. | CF6 |
 | D-CF7 | Public hostname for the Worker, for example `chaos-cf.example.com`. `Sharing:PublicBaseUrl` needs it for invite links. | `*.workers.dev` until set | CF15 |
 
@@ -1423,3 +1423,10 @@ pwsh -File eng/conformance-worker.ps1
 - Workers limits: https://developers.cloudflare.com/workers/platform/limits/
 - In this repo: `AGENTS.md`, `PLAN3.md` §0 and §7, `docs/mobile-web.md`, `docs/decisions.md`, `spikes/phase3-*`
   (spike conventions).
+
+**Progress note 2026-12-08 (S10 re-test on the upgraded account).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s10-re-test-on-the-upgraded-account-2026-12-08).
+- After the upgrade the same routes that failed on Free pass: `/s3/crypto` 100 of 100 (one early burst of 8 failures in the first of six fresh versions), S1 routes 300 of 300, hub emit 400 of 400, the locked stream push 100 of 100 with contiguous sequence numbers, SSE open 302 s with 10 of 10 events, and the S8 R2 table all `200` on a redeployed Worker. The corrupted-state errors (`typeId`, nest 32, Durable Object 404, 21 s stalls) did not appear in about 2,300 requests.
+- Redeploy after a plan change before measuring: the S8 Worker deployed before the upgrade kept returning `503` until redeployed.
+- Costs to design around: `Task.Delay` is about 2.4 s wall whatever the delay (use alarms); R2 puts of 1 MiB took about 340 ms each from this client, so chunk puts and gets must run in parallel.
+- Not done: combined Worker, 200-change merge, idle cold start, remote 50 MiB download. Remote resources still deployed: Workers `chaos-spike`, `chaos-spike-s7`, `chaos-spike-repro`, `chaos-spike-s8`, D1 `chaos-spike-db-s7`, R2 `chaos-spike-blobs`. Delete on the owner's word.
+- **Go/no-go:** every must row is now PASS or resolved by an owner decision (S1 partial and S2 resolved by dropping features and by `ChaosZone`). Recommendation: **GO for CF3**, with the caveats above.

@@ -1,0 +1,12 @@
+connected 200
+31s emit -> sse=1 events so far 0
+61s emit -> sse=1 events so far 2
+91s emit -> sse=1 events so far 2
+121s emit -> sse=1 events so far 4
+151s emit -> sse=1 events so far 4
+181s emit -> sse=1 events so far 6
+212s emit -> sse=1 events so far 6
+242s emit -> sse=1 events so far 8
+272s emit -> sse=1 events so far 9
+302s emit -> sse=1 events so far 10
+RESULT still open events 10 sent 10 elapsed s 302
