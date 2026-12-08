@@ -875,7 +875,8 @@ Paid limits, and SSE survives 5 minutes.
 **Progress note 2026-12-08 (S10).** Result FAIL on stability, other numbers pass; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s10-deployed-measurements--fail-on-stability-other-numbers-pass-2026-12-08).
 - Two Workers were deployed instead of one combined Worker (`chaos-spike`, `chaos-spike-s7`). Bundle 4.6 MiB / 1.4 MiB gzipped, warm p95 about 90 to 147 ms, cold about 0.4 to 0.6 s, SSE stayed open 332 s with 11 of 11 events.
 - The deployed runtime failed intermittently: 500/503 and `typeId` / "nest more than 32 levels" exceptions after heavy requests, 404s from a Durable Object, two 21 s stalls. Not seen locally. Blocker until a minimal repro is found and reported upstream.
-- Remote resources to delete in S12: Workers `chaos-spike`, `chaos-spike-s7`, D1 `chaos-spike-db`.
+- Remote resources to delete in S12: Workers `chaos-spike`, `chaos-spike-s7`, `chaos-spike-repro`, D1 `chaos-spike-db`.
+- Follow-up repro (`ReproSpike`, Worker `chaos-spike-repro`): `Task.Delay` costs about 780 ms CPU and 2.4 s wall whatever the duration, and CPU near 500 ms gets 503 / error 1102. The corrupted-state errors did not reproduce in isolation.
 - Not done: no combined Worker, no D1 or R2 on the remote side, no 200-change merge, only 4 cold samples. Smallest next action: S12 review, then a repro of the stability bug.
 
 ### S11. Client compatibility checks (no Cloudflare needed; can run in parallel with S1–S9)

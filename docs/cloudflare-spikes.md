@@ -266,6 +266,37 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
 - Verdict against the pass criteria: **PASS** (outbound GET/POST works through `CfFetch`).
 - Consequence for phase C: ports for email (and anything outbound) are implemented on `CfFetch`, and `HttpClient` is banned from Worker-reachable projects (an analyzer or a project-reference check in CF3/CF5). Any NuGet library that uses `HttpClient` internally (for example a provider SDK) cannot be used; build requests by hand. Email request bodies are written with `Utf8JsonWriter` or a source-generated context.
 
+
+### S10 follow-up: minimal repro of the deployed instability (2026-12-08)
+
+- What was built: `spikes/cloudflare/ReproSpike/` (`Worker.cs` with seven tiny routes, `run.mjs` test driver), deployed as the Worker `chaos-spike-repro` (1762.75 KiB, 650.81 KiB gzipped, no bindings, `minify` off). One more remote resource to delete in S12.
+- Routes: `/sync` (returns text), `/cpu/:n` (n rounds of SHA-256), `/async` (`await Task.Yield()`), `/delay` and `/delay/:ms` (`await Task.Delay`), `/rsa` (`RSA.Create(2048)`), `/alloc/:mb`, `/throw`.
+- Each experiment ran against a freshly deployed version (`wrangler deploy --var E:<name>` forces a new version and so a new instance). Results (status codes, from a client in Egypt):
+
+  | Experiment | Result |
+  | --- | --- |
+  | `/sync` x300 | 300 of 300 `200` |
+  | `/async` x200 (`Task.Yield`) | 200 of 200 `200` |
+  | `/rsa` x40, then `/sync` x30 | all `200` |
+  | `/rsa` 5 in parallel x30, then `/sync` x30 | all `200` |
+  | `/alloc/50` x20, `/alloc/100` x10, then `/sync` x30 | all `200` |
+  | `/throw` x20 (500 as expected), then `/sync` x30 | `/sync` all `200` |
+  | `/sync` 20 in parallel x400 | 400 of 400 `200` |
+  | `/cpu/3000` x40 | 23 `200`, 17 `503` (later sync calls all `200`) |
+  | **`/delay` (Task.Delay 20 ms) x100** | **3 `200`, 97 `503`** |
+  | **`/delay` 20 in parallel x200** | **23 `200`, 177 `503`**, 26 requests took over 5 s (max 12.6 s) |
+  | `/delay/100` 6 in parallel x60, with 200 `/sync` in parallel | delay: 11 `200`, 49 `503`; **all 200 `/sync` stayed `200`** (twice) |
+
+- **Finding 1, deterministic: `Task.Delay` is extremely expensive.** `wrangler tail` for `/delay/:ms`: `Task.Delay(0)` costs 19 to 35 ms CPU. Any real delay (1, 5, 20, 100, 500 ms alike) costs **about 780 ms CPU and 2.4 s wall time**, independent of the requested duration (so the timer wakes late and costs a fixed amount, probably a fixed-granularity wait in the NetWasm runtime). Some of these calls end as `outcome: exceededCpu` with the message `Worker exceeded CPU time limit.` at 490 to 525 ms of CPU, and the client sees `503` with Cloudflare `error code: 1102`.
+  - So the CPU limit that applies here is somewhere near 500 ms, and a delay alone can hit it. The plan type of the account was not checked; Paid limits would be 30 s CPU by default, so this limit is lower than that, and it is not the Free limit of 10 ms either (many calls used 780 ms and succeeded).
+- **Finding 2: a synchronous CPU load of about 500 ms also gets `503` / 1102** (`/cpu/3000`: 17 of 40). This is the same limit and matches the 12 `503` seen on `/s3/crypto` in S10 (230 to 390 ms CPU on a good call, so close to the limit).
+- **Finding 3: a request killed for CPU does not poison other requests in this repro.** Light `/sync` requests stayed `200` before, during and after killed `/delay` requests, even in parallel. So the `500` storm (`typeId` is undefined, "export calls cannot nest more than 32 levels deep") seen on `chaos-spike` after the crypto route **was not reproduced** by delay, CPU, RSA, allocation, a thrown exception or parallel load. It still needs its own cause: `S3Cases.Run` mixes several awaited checks (and ran on the 4.6 MiB combined bundle), and the Durable Object 404s and 21 s stalls from `chaos-spike-s7` / `chaos-spike` were not reproduced here either.
+- Pass or fail: the repro found one clear cause (timers and CPU-bound calls exceed a CPU limit of about 500 ms), and it did not find the cause of the corrupted-state errors. **S10 stays FAIL.**
+- Consequences for phase C:
+  - Avoid `Task.Delay`, `Task.Delay`-based timeouts, `CancellationTokenSource.CancelAfter` and anything that waits on the runtime timer inside a request. Use Durable Object alarms (S7.3) for time, and `await` only on I/O promises. A 20 ms delay costs 780 ms CPU.
+  - Keep each request well under about 300 ms of CPU. RSA key generation, large SHA loops and the S3 crypto self-test are too close to the limit. Pre-generate keys and keep hashing in small chunks.
+  - Report to SharpFlare and NetWasm: the fixed cost of `Task.Delay` (with the table above) and the `typeId` / nest-32 errors with the S10 steps, saying that the latter did not reproduce in isolation.
+- Next smallest step to find the corrupted-state cause: bisect `S3Cases.Run` on the deployed `chaos-spike` by route (one check per route) and call each 50 times, then call `/hello/x` 30 times after each, to find which check leaves the instance broken.
 ## S11 Client compatibility checks — DONE (2026-12-08, read-only)
 
 Read-only review of `ChaosServiceClient.cs`, the PWA (`mobileData.js`, `usePwa.js`, `worker.js`) and the MCP endpoint (`McpAuth.cs`, `McpEndpoint.cs`). No code ran and nothing was changed.
@@ -360,4 +391,4 @@ Every spike result is above. This table is the section 7 go/no-go. Phase C start
 
 Other open owner decisions: D-CF1 (NetWasm license) blocks CF3. D-CF2 (email provider), D-CF3, D-CF5 and D-CF7 apply later.
 
-**Cleanup state:** the remote spike resources still exist and are listed here so nothing is lost: Workers `chaos-spike` and `chaos-spike-s7`, and D1 `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`). They are kept until the owner confirms deletion (deleting is irreversible), and they are useful for the stability repro. The local R2 bucket was never created remotely.
+**Cleanup state:** the remote spike resources still exist and are listed here so nothing is lost: Workers `chaos-spike`, `chaos-spike-s7` and `chaos-spike-repro`, and D1 `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`). They are kept until the owner confirms deletion (deleting is irreversible), and they are useful for the stability repro. The local R2 bucket was never created remotely.
