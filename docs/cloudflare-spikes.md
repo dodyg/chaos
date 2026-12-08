@@ -88,6 +88,5 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
 - Consequence for phase C:
   - CF3: `Chaos.Server.Core` can target `net11.0` and be referenced by a `net11.0-netwasm` Worker directly. Drop the multi-targeting idea in section 3.1.
   - CF3: the three Microsoft.Extensions.AI agent-tool files stay out of anything the Worker references, so they move out of `Chaos.Application` (or into a desktop-only project).
-  - CF14 / section 2.2: feed parsing cannot use `Rocket.Syndication` in the Worker. Options for the owner: a small hand-written RSS/Atom reader without `System.Xml`,
-    parsing feeds somewhere else, or waiting for a NetWasm/SharpFlare fix. Raise it before CF14. A custom reader must be checked against the same feed fixtures.
+  - Feeds are dropped (owner decision 2026-12-08, section 1.4): the four `/v1/web/feeds*` endpoints answer 501 on the Worker; `Chaos.FeedSources` is not referenced.
   - Time zones (S2) decide whether `QuickAddParser`, `RecurrenceCalculator` and `MeetingTime` run with IANA ids other than UTC.

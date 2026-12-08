@@ -56,6 +56,16 @@ The plan has two phases:
    gate only when the owner asks. Record actual test counts. A run that discovers zero tests is a failure.
 10. **Ask the owner** only about the decisions in section 4, or when this plan contradicts the code. Everything
     else has a stated default. Use it.
+11. **Drop what NetWasm cannot support (owner decision 2026-12-08).** When a spike proves that a capability does not
+    work on NetWasm 0.16.0 / SharpFlare 0.1.0, do not build a workaround for it. Drop the feature from the Cloudflare
+    backend and do this:
+    - Add it to the "Dropped features" list in section 1.4, with the spike section that proves it.
+    - Mark its endpoints in section 9 as `dropped`. The Worker answers them with `501` and a problem-details body that
+      names the feature. This follows rule 6: it never pretends to work.
+    - The conformance suite (CF2) skips dropped endpoints on the Worker and keeps testing them on Chaos.Server.
+    - Dropping needs a recorded failure (command, error, version), never an assumption. If a drop would remove an
+      endpoint the desktop or PWA needs to start or sign in (sync, sign-in, session), still stop and ask. Realtime
+      events (S4) are in that group, because D-CF4 changes the client contract.
 
 ---
 
@@ -87,7 +97,7 @@ base URL. A package is done only when its conformance tests pass against **both*
 - Blobs: upload sessions, parts, complete, encrypted download.
 - Agents and MCP.
 - Sign-in: email code, external providers, and the OAuth authorization server for desktop and MCP clients.
-- Feeds and the calendar cache.
+- The calendar cache.
 
 ### 1.4 Out of scope (unless the owner adds them)
 
@@ -95,6 +105,13 @@ base URL. A package is done only when its conformance tests pass against **both*
 - Running both backends against one shared database.
 - Multi-region replication beyond what D1 and Durable Objects give by default.
 - Changes to desktop or PWA behaviour, other than making the PWA build output configurable (CF1).
+
+**Dropped features** (rule 11 in section 0):
+
+| Feature | Why | Proof | Endpoints |
+| --- | --- | --- | --- |
+| Feeds (RSS and Atom reading) | Any use of `System.Xml` stops the module from loading on NetWasm 0.16.0 (`wasi:filesystem` import). `Rocket.Syndication` needs it. | [S1](docs/cloudflare-spikes.md) | GET `/v1/web/feeds`, GET `/v1/web/feeds/{id}/articles`, POST `/v1/web/feeds/follow`, POST `/v1/web/feeds/{id}/unfollow` answer `501` |
+| Time zones other than UTC | Pending S2. Dropped only if S2 fails. | S1 shows `Africa/Cairo` failing | decided in S2 |
 
 ---
 
@@ -548,7 +565,7 @@ and stop phase S. Everything else depends on S0.
 - FeedSources: compiles, but any use of `System.Xml` makes the whole module fail to load (`wasi:filesystem` import). `/s1/feed` is not runnable.
 - `/s1/quickadd?zone=Africa/Cairo` returns 500 (time zone data), which S2 covers.
 - S1.4 and S1.5 are left unticked: Application and FeedSources do not meet the criteria, and the non-UTC QuickAdd case fails.
-- Smallest next action: S2, time zones. Owner decision needed before CF14: how to parse feeds without `System.Xml`.
+- Owner decision 2026-12-08: feeds are dropped (section 1.4), so no feed parser is needed. Smallest next action: S2, time zones.
 
 **Pass:** all four libraries compile into the Worker by one documented method, every S1.5 output equals the
 `net11.0` output, and the gzipped size is under 10 MB.
@@ -765,13 +782,13 @@ SSE client.
 
 **Pass:** per-part storage works with byte arrays, and range or part reads work.
 
-### S9. Outbound HTTP, email, feeds
+### S9. Outbound HTTP and email (feeds dropped)
 
 - [ ] **S9.1 Outbound fetch.** `CfFetch.FetchAsync` GET and POST with JSON body and headers against
   `https://httpbin.org/anything`. Also check whether `System.Net.Http.HttpClient` compiles and works. Record both.
   If `HttpClient` fails, the `IFeedFetcher` and email ports in Core must use an abstraction implemented on
   `CfFetch`.
-- [ ] **S9.2 Feeds.** Fetch a public RSS feed and an Atom feed, and parse them with the `Chaos.FeedSources` parser
+- [-] **S9.2 Feeds.** Dropped (section 1.4): feed parsing needs `System.Xml`, which NetWasm cannot load. Original text: fetch a public RSS feed and an Atom feed, and parse them with the `Chaos.FeedSources` parser
   (if S1.4 compiled it).
 - [ ] **S9.3 Email dry run.** Do **not** send real email in phase S. Build the request for the D-CF2 default
   provider and stop before sending, or send only if the owner has answered D-CF2 and given a test recipient.
@@ -1080,7 +1097,7 @@ Add progress notes under each heading.
 
 - **Dependencies:** CF6.
 - **Steps:**
-  - Implement every GET in `Web/WebReadEndpoints.cs` and `Web/WebFeeds.cs` (the reads) over Core's
+  - Implement every GET in `Web/WebReadEndpoints.cs` over Core's
     `WebReadModel`, with D1 adapters from `D1Queries.g.cs`.
   - `/v1/web/attachments/{id}` depends on CF12. Return the same 404 as Chaos.Server for unknown IDs until then.
 - **Exit:** the read conformance tests pass on both. The PWA, built for Cloudflare and served by `wrangler dev`,
@@ -1118,7 +1135,7 @@ Add progress notes under each heading.
 ### CF10. PWA writes
 
 - **Dependencies:** CF8, CF9.
-- **Steps:** every POST in `Web/WebTaskWrites.cs`, plus feed follow and unfollow. Each goes through Core into the
+- **Steps:** every POST in `Web/WebTaskWrites.cs` (feed follow and unfollow are dropped). Each goes through Core into the
   stream's DO, the same as Chaos.Server's "a web change is a sync change" rule (`docs/mobile-web.md`).
 - **Exit:** the write conformance tests pass on both, and the PWA capture, complete, reopen, My Day membership and
   edit flows work against the Worker.
@@ -1161,12 +1178,11 @@ Add progress notes under each heading.
 - **Exit:** the agent conformance tests pass on both. An MCP probe (reuse `spikes/phase3-mcp-http/probe.py` against
   the Worker URL) passes initialize, tools/list and one tools/call.
 
-### CF14. Feeds and calendar cache
+### CF14. Calendar cache (feeds dropped)
 
-- **Dependencies:** CF8, and S9.
-- **Steps:** the feed endpoints left over from CF7 and CF10, `IFeedFetcher` on `CfFetch`, and the calendar-cache
-  upload and expiry.
-- **Exit:** the feed conformance tests (`WebFeedTests.cs` scenarios) pass on both.
+- **Dependencies:** CF8, and S9.1.
+- **Steps:** the calendar-cache upload and expiry. The four feed endpoints answer `501` (section 1.4).
+- **Exit:** the calendar-cache conformance tests pass on both, and the four feed endpoints return `501` with a problem-details body that names the feature.
 
 ### CF15. Environments, deployment, operations
 
@@ -1208,7 +1224,7 @@ The source files are under `src/Chaos.Server/`. Tick each route when its conform
 | Well-known | GET `/.well-known/oauth-protected-resource`, GET `/.well-known/oauth-protected-resource/mcp` (+ AS metadata) | `Auth/McpAuth.cs` | CF13 |
 | Web session (`/v1/web`) | GET `/session`, GET `/events`, POST `/signout` | `Web/WebSession.cs`, `Web/WebEvents.cs` | CF6, CF9 |
 | Web reads (`/v1/web`) | GET `/appearance`, `/assigned`, `/attachments/{id}`, `/calendar`, `/lists`, `/lists/{id}/tasks`, `/pad`, `/pad/{id}`, `/pages`, `/pages/{id}`, `/search`, `/standard-views/{name}`, `/tasks/{id}`, `/today`, `/views`, `/views/{id}`, `/week` | `Web/WebReadEndpoints.cs` | CF7 (attachments CF12) |
-| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | CF7, CF14 |
+| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | **dropped** (501 on the Worker, section 1.4) |
 | Web writes (`/v1/web`) | POST `/pad`, `/pages/daily/append`, `/tasks`, `/tasks/{id}/delegations/{delegation}/respond`, `/tasks/{id}/edit`, `/tasks/{id}/reply`, `/today/carry`, `/today/move` | `Web/WebTaskWrites.cs` | CF10 |
 | Account (`/v1`) | POST `/devices`, GET `/account`, POST `/account/bind`, DELETE `/account`, DELETE `/devices/{id}` | `Api/ServiceEndpoints.cs`, `Api/AccountDeletion.cs` | CF8, CF11 |
 | Sync v1 (`/v1/sync`) | POST `/push`, POST `/calendar-cache`, GET `/pull`, GET `/snapshot`, GET `/events` | `Sync/SyncEndpoints.cs`, `Sync/SyncEvents.cs` | CF8, CF9, CF14 |
