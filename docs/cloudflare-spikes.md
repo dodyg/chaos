@@ -252,3 +252,16 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - Upload parts stay one R2 object each, the same layout as today, using the typed API.
   - The final encrypted blob (up to 100 MB, more than the Worker's memory) cannot be buffered. Either keep one R2 object per encrypted 1 MiB chunk (`blobs/{account}/{sha}/{guid}/{chunk:D5}`, a manifest in D1, reads by chunk, nothing to join), or use multipart with 5 MiB groups of chunks through the JS helper. Recommend the per-chunk layout: simpler, no multipart helper, and it matches the S4.4 range streaming.
   - Multipart and ranges need the same build patch as S4 (user JS module and `patch-shim.mjs`) until SharpFlare registers extra modules itself.
+
+## S9 Outbound HTTP and email (feeds dropped) — PASS for CfFetch, HttpClient unusable (2026-12-08)
+
+- Versions: `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, wrangler 4.171.1, local `wrangler dev`. The Worker made real outbound requests to `https://httpbin.org/anything`; nothing else was contacted.
+- What was built: `spikes/cloudflare/S9Spike/` (`Worker.cs`, `wrangler.jsonc`).
+- Observations:
+  - **S9.1 `CfFetch.FetchAsync`: pass.** GET with a custom header (`x-chaos`) came back 200 and httpbin echoed the header. POST with `new CfFetchInit { Method = "POST", TextBody = "...", Headers = ... }` sent the JSON body, `Content-Type`, `Authorization` and `Content-Length`, and httpbin parsed the JSON. `CfFetchInit` has `Method`, `Headers`, `TextBody`, `BytesBody` and `RawJsonBody`.
+  - **`System.Net.Http.HttpClient`: compiles, breaks module load.** The build succeeds (wasm grows from 443 KB to 1450 KB), but every route of the Worker then fails with `TypeError: raw logical provider 'wasi:http/types@0.3.2' is unavailable` (same class of failure as `System.Xml` in S1). Removing the one `HttpClient` route made all other routes work again. HttpClient must not be referenced anywhere in code compiled into the Worker.
+  - Reflection JSON is disabled: `JsonSerializer.Serialize(Dictionary<string, object>)` fails with `Reflection-based serialization has been disabled for this application`. Use source-generated contexts or `Utf8JsonWriter`.
+  - **S9.2 feeds:** dropped (section 1.4).
+  - **S9.3 email dry run: pass (nothing sent).** The Worker built a provider-style request body (`from`, `to[]`, `subject`, `text`) with `Utf8JsonWriter` and stopped. The spike Worker had no email binding (`GetBindingNames()` empty), so Cloudflare Email Service access was not tested; D-CF2 is still open.
+- Verdict against the pass criteria: **PASS** (outbound GET/POST works through `CfFetch`).
+- Consequence for phase C: ports for email (and anything outbound) are implemented on `CfFetch`, and `HttpClient` is banned from Worker-reachable projects (an analyzer or a project-reference check in CF3/CF5). Any NuGet library that uses `HttpClient` internally (for example a provider SDK) cannot be used; build requests by hand. Email request bodies are written with `Utf8JsonWriter` or a source-generated context.

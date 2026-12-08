@@ -835,14 +835,19 @@ SSE client.
 
 ### S9. Outbound HTTP and email (feeds dropped)
 
-- [ ] **S9.1 Outbound fetch.** `CfFetch.FetchAsync` GET and POST with JSON body and headers against
+- [x] **S9.1 Outbound fetch.** `CfFetch.FetchAsync` GET and POST with JSON body and headers against
   `https://httpbin.org/anything`. Also check whether `System.Net.Http.HttpClient` compiles and works. Record both.
   If `HttpClient` fails, the `IFeedFetcher` and email ports in Core must use an abstraction implemented on
   `CfFetch`.
 - [-] **S9.2 Feeds.** Dropped (section 1.4): feed parsing needs `System.Xml`, which NetWasm cannot load. Original text: fetch a public RSS feed and an Atom feed, and parse them with the `Chaos.FeedSources` parser
   (if S1.4 compiled it).
-- [ ] **S9.3 Email dry run.** Do **not** send real email in phase S. Build the request for the D-CF2 default
+- [x] **S9.3 Email dry run.** Do **not** send real email in phase S. Build the request for the D-CF2 default
   provider and stop before sending, or send only if the owner has answered D-CF2 and given a test recipient.
+
+**Progress note 2026-12-08 (S9).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s9-outbound-http-and-email-feeds-dropped--pass-for-cffetch-httpclient-unusable-2026-12-08).
+- `CfFetch.FetchAsync` does GET and POST with headers and a text body. `HttpClient` compiles but any reference to it breaks module load for the whole Worker (`wasi:http/types` unavailable).
+- Email dry run built the request and sent nothing. Cloudflare Email Service binding not tested (D-CF2 open).
+- Not done: S9.2 (dropped). Smallest next action: S10, deployed measurements (needs a remote deploy; ask first).
 
 ### S10. Deployed measurements: size, cold start, CPU
 
