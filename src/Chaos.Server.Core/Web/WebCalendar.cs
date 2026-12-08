@@ -1,8 +1,6 @@
 using Chaos.Domain.Time;
 using System.Globalization;
 using Chaos.Domain.Planning;
-using Microsoft.EntityFrameworkCore;
-using static Chaos.Server.Web.WebTaskWrites;
 
 namespace Chaos.Server.Web;
 
@@ -43,14 +41,8 @@ internal sealed partial class WebReadModel
         var streams = space is { } id ? new[] { scope.StreamOf(id) } : scope.StreamIds;
         var first = DateText(start);
         var last = DateText(end);
-        var tasks = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups" - 'notes' AS "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities" WHERE "StreamId" = ANY({streams}) AND "Kind" = 'task'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND ("Groups" -> 'planned' -> 'values' ->> 'PlannedDate' BETWEEN {first} AND {last}
-                OR "Groups" -> 'due' -> 'values' ->> 'DueDate' BETWEEN {first} AND {last})
-            """).AsNoTracking().ToListAsync(ct);
-        var openLists = (await Rows(streams, "container").ToListAsync(ct)).Select(row => ReadList(row, scope))
+        var tasks = await store.TasksBetweenAsync(streams, first!, last!, null, ct);
+        var openLists = (await store.EntitiesAsync(streams, "container", false, ct)).Select(row => ReadList(row, scope))
             .OfType<WebList>().Where(list => !list.IsArchived).Select(list => (list.SpaceId, list.Id)).ToHashSet();
         var entries = new List<(DateOnly Date, WebCalendarEntry Entry)>();
         foreach (var row in tasks)

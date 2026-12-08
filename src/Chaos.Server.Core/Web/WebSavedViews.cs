@@ -3,28 +3,32 @@ using Chaos.Domain.Tasks;
 using Chaos.Domain.Validation;
 using Chaos.Domain.Views;
 using Chaos.Server.Data;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
 
+/// <summary>The outcome of running a saved view: the page, a missing view, or a definition this server cannot read (neither flag set).</summary>
+internal sealed record SavedViewRun(WebSavedViewPage? Page, bool NotFound = false);
+
 internal sealed partial class WebReadModel
 {
+    internal static string? DateText(DateOnly? date) => date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
     private const int ViewPageSize = 100;
 
     public async Task<IReadOnlyList<WebSavedView>> SavedViewsAsync(ReadScope scope, CancellationToken ct) =>
-        [.. (await Rows(scope.StreamIds, "saved_view").ToListAsync(ct))
+        [.. (await store.EntitiesAsync(scope.StreamIds, "saved_view", false, ct))
             .Select(row => (View: SavedView(scope, row), Position: new WebEntity(row).Number("position", "Position") ?? 0))
             .Where(item => item.View is not null)
             .OrderBy(item => item.View!.SpaceId != scope.Account.PersonalSpaceId)
             .ThenBy(item => scope.Space(item.View!.SpaceId)?.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.Position).ThenBy(item => item.View!.Id).Select(item => item.View!)];
 
-    public async Task<IResult> RunSavedViewAsync(ReadScope scope, Guid id, int offset, CancellationToken ct)
+    public async Task<SavedViewRun> RunSavedViewAsync(ReadScope scope, Guid id, int offset, CancellationToken ct)
     {
         var key = id.ToString("D");
-        var row = await Rows(scope.StreamIds, "saved_view").FirstOrDefaultAsync(row => row.EntityKey == key, ct);
-        if (row is null || SavedView(scope, row) is not { } view) return Results.NotFound();
+        var row = await store.EntityAsync(scope.StreamIds, "saved_view", key, false, ct);
+        if (row is null || SavedView(scope, row) is not { } view) return new SavedViewRun(null, NotFound: true);
 
         var stored = new WebEntity(row);
         ViewDefinition definition;
@@ -36,8 +40,7 @@ internal sealed partial class WebReadModel
         }
         catch (DomainValidationException)
         {
-            return Results.Problem("This view needs to be updated on desktop.", statusCode: StatusCodes.Status422UnprocessableEntity,
-                type: "urn:chaos:web:saved-view-definition");
+            return new SavedViewRun(null);
         }
 
         var streams = row.AccountId == scope.AccountId ? scope.StreamIds : new[] { row.AccountId };
@@ -46,15 +49,15 @@ internal sealed partial class WebReadModel
         var overdue = conditions.Any(condition => condition.Date?.Relative == ViewRelative.Overdue);
         var (today, zone) = await LocalDayAsync(scope.Account, clock.GetUtcNow(), ct);
         var profile = scope.Account.ProfileId?.ToString("D");
-        var first = profile is not null && await Rows(scope.AccountId, "profile").FirstOrDefaultAsync(row => row.EntityKey == profile, ct) is { } profileRow
+        var first = profile is not null && await store.EntityAsync([scope.AccountId], "profile", profile, true, ct) is { } profileRow
             ? new WebEntity(profileRow).Number("dates", "FirstWeekday") ?? 1L : 1L;
-        var evaluator = await SavedViewMatch.LoadAsync(db, scope, streams, fields, overdue, today, zone, (DayOfWeek)first, clock.GetUtcNow(), ct);
+        var evaluator = await SavedViewMatch.LoadAsync(store, scope, streams, fields, overdue, today, zone, (DayOfWeek)first, clock.GetUtcNow(), ct);
         var candidates = (await ViewCandidatesAsync(scope, streams, ct)).Where(candidate => evaluator.Matches(candidate, definition.Root)).ToArray();
         var keys = ViewSortOrder.Keys(layout.SortField, layout.SortDescending);
         var sorted = candidates.OrderBy(candidate => candidate,
             Comparer<ViewCandidate>.Create((left, right) => CompareSaved(left, right, keys)));
         offset = Math.Max(0, offset);
-        return Results.Ok(new WebSavedViewPage(view, await ViewPageAsync(scope, sorted, offset, ViewPageSize, ct), offset, candidates.Length));
+        return new SavedViewRun(new WebSavedViewPage(view, await ViewPageAsync(scope, sorted, offset, ViewPageSize, ct), offset, candidates.Length));
     }
 
     private async Task<IReadOnlyList<ViewCandidate>> ViewCandidatesAsync(ReadScope scope, Guid[] streams, CancellationToken ct)
@@ -62,7 +65,7 @@ internal sealed partial class WebReadModel
         var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists)
             .Where(list => !list.IsArchived).ToDictionary(list => list.Id);
         var candidates = new List<ViewCandidate>();
-        foreach (var taskRow in await Rows(streams, "task").ToListAsync(ct))
+        foreach (var taskRow in await store.EntitiesAsync(streams, "task", false, ct))
         {
             var entity = new WebEntity(taskRow);
             var task = ReadTask(taskRow.AccountId, taskRow.EntityKey, entity, scope, includeNotes: false);

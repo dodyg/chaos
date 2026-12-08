@@ -28,7 +28,7 @@ internal static class WebReadEndpoints
                 ? Results.Ok(await model.SavedViewsAsync(scope, ct)) : Results.Unauthorized());
         web.MapGet("/views/{id:guid}", async (Guid id, int? offset, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
             await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
-                ? await model.RunSavedViewAsync(scope, id, offset ?? 0, ct) : Results.Unauthorized());
+                ? SavedViewResult(await model.RunSavedViewAsync(scope, id, offset ?? 0, ct)) : Results.Unauthorized());
         web.MapGet("/pad", Pad);
         web.MapGet("/pad/{id:guid}", async (Guid id, ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
             await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
@@ -70,6 +70,12 @@ internal static class WebReadEndpoints
         await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope
             ? Results.Ok(await model.ListsAsync(scope, ct))
             : Results.Unauthorized();
+
+    private static IResult SavedViewResult(SavedViewRun run) =>
+        run.Page is { } page ? Results.Ok(page)
+        : run.NotFound ? Results.NotFound()
+        : Results.Problem("This view needs to be updated on desktop.", statusCode: StatusCodes.Status422UnprocessableEntity,
+            type: "urn:chaos:web:saved-view-definition");
 
     private static async Task<IResult> Pad(ClaimsPrincipal user, WebReadModel model, CancellationToken ct) =>
         await model.ScopeAsync(WebCaller.From(user).AccountId, ct) is { } scope

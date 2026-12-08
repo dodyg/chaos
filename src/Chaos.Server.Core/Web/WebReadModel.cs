@@ -4,7 +4,7 @@ using System.Text.Json;
 using Chaos.Server.Data;
 using Chaos.Server.Sync;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
+using Chaos.Server.Ports;
 
 namespace Chaos.Server.Web;
 
@@ -62,7 +62,7 @@ internal sealed record ReadScope(Account Account, IReadOnlyList<SpaceAccess> Spa
 }
 
 /// <summary>Projects the sync groups of the caller's readable streams into the mobile web views.</summary>
-internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCache memberships, TimeProvider clock)
+internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipCache memberships, TimeProvider clock)
 {
     internal const int NotStarted = 0;
     internal const int Done = WebStatus.Done;
@@ -72,7 +72,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     internal const long AssignModeEach = 1;
 
     public Task<Account?> AccountAsync(Guid accountId, CancellationToken ct) =>
-        db.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == accountId && a.DeletedAt == null, ct);
+        store.FindLiveAccountAsync(accountId, ct);
 
     /// <summary>The account with its live shared spaces, each with its name and look, ordered by name.</summary>
     public async Task<ReadScope?> ScopeAsync(Guid accountId, CancellationToken ct)
@@ -82,9 +82,9 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
             return null;
         }
 
-        var membership = await memberships.GetAsync(db, account.Id, ct);
+        var membership = await memberships.GetAsync(store, account.Id, ct);
         var ids = membership.Roles.Keys.ToArray();
-        var rows = await Rows([.. ids, account.Id], "space").ToListAsync(ct);
+        var rows = await store.EntitiesAsync([.. ids, account.Id], "space", false, ct);
         var spaces = ids.Select(id =>
         {
             var entity = rows.Where(row => row.AccountId == id && row.EntityKey == id.ToString("D")).Select(row => new WebEntity(row))
@@ -98,16 +98,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     public async Task<WebSearchResult> SearchAsync(ReadScope scope, string query, CancellationToken ct)
     {
         var streams = scope.StreamIds;
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities"
-            WHERE "StreamId" = ANY({streams}) AND "Kind" IN ('task', 'pad', 'page') AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND "Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NULL
-              AND (strpos(lower(coalesce("Groups" -> 'title' -> 'values' ->> 'Title', '')), lower({query})) > 0
-                OR strpos(lower(coalesce("Groups" -> 'notes' -> 'values' ->> 'Notes', '')), lower({query})) > 0
-                OR strpos(lower(coalesce("Groups" -> 'text' -> 'values' ->> 'RawMarkdown', '')), lower({query})) > 0)
-            ORDER BY "StreamId", "Kind", "EntityKey"
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.SearchAsync(streams, query, ct);
         var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists).ToDictionary(list => list.Id);
         var results = new List<WebSearchItem>();
         foreach (var row in rows)
@@ -158,7 +149,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     {
         if (account.ProfileId is not { } profile) return new(null, null);
         var key = profile.ToString("D");
-        var row = await Rows(account.Id, "profile").SingleOrDefaultAsync(e => e.EntityKey == key, ct);
+        var row = await store.EntityAsync([account.Id], "profile", key, true, ct);
         if (row is null) return new(null, null);
         var entity = new WebEntity(row);
         return new(entity.Text("appearance", "AppearanceTheme"), entity.Text("day_background", "DayBackground"));
@@ -198,12 +189,12 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
 
     private async Task<IReadOnlyList<MeetingCache>> MeetingCachesAsync(Account account, CancellationToken ct)
     {
-        var sources = (await Rows(account.Id, "calendar_source").ToListAsync(ct))
+        var sources = (await store.EntitiesAsync([account.Id], "calendar_source", true, ct))
             .Select(row => (row.EntityKey, Entity: new WebEntity(row)))
             .Where(source => !source.Entity.IsDeleted && source.Entity.Number("enabled", "Enabled") == 1)
             .ToArray();
         if (sources.Length == 0) return [];
-        var caches = (await Rows(account.Id, "calendar_cache").ToListAsync(ct)).ToDictionary(row => row.EntityKey);
+        var caches = (await store.EntitiesAsync([account.Id], "calendar_cache", true, ct)).ToDictionary(row => row.EntityKey);
         return [.. sources.Select(source => new MeetingCache(source.EntityKey, source.Entity.Text("look", "Color"),
             source.Entity.Number("busy", "CountsAsBusy") == 1,
             caches.TryGetValue(source.EntityKey, out var row) ? JsonSerializer.Deserialize<CalendarCacheSnapshot>(row.Groups) : null))];
@@ -234,13 +225,13 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     private async Task<WebNextOccurrence?> NextOccurrenceAsync(ReadScope scope, Guid stream, WebEntity task, CancellationToken ct)
     {
         var key = task.Text("create", "RecurrenceOccurrenceKey");
-        var row = await Rows([stream], "recurrence_occurrence").SingleOrDefaultAsync(row => row.EntityKey == key, ct);
+        var row = key is null ? null : await store.EntityAsync([stream], "recurrence_occurrence", key, false, ct);
         if (row is null) return null;
         var current = new WebEntity(row);
         if (current.Text("create", "SeriesId") is not { } seriesId || current.Text("create", "NominalKey") is not { } nominal)
             return null;
 
-        var next = (await SyncService.RecurrenceRowsAsync(db, stream, seriesId, ct))
+        var next = (await store.OccurrencesInSeriesAsync(stream, seriesId, ct))
             .Select(item => new WebEntity(item)).Where(item => !item.IsDeleted && item.Id("task", "TaskId") is not null
                 && string.CompareOrdinal(item.Text("create", "NominalKey"), nominal) > 0)
             .OrderBy(item => item.Text("create", "NominalKey"), StringComparer.Ordinal).FirstOrDefault();
@@ -258,19 +249,14 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     private async Task<IEnumerable<WebTask>> TasksByKeyAsync(ReadScope scope, string[] keys, CancellationToken ct)
     {
         var streams = scope.StreamIds;
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups" - 'notes' AS "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities"
-            WHERE "StreamId" = ANY({streams}) AND "Kind" = 'task' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND "EntityKey" = ANY({keys})
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.TasksByKeysAsync(streams, keys, ct);
         return rows.Select(row => ReadTask(row.AccountId, row.EntityKey, new WebEntity(row), scope, includeNotes: false)).OfType<WebTask>();
     }
 
     /// <summary>Every list the caller can read, grouped by space: Personal first, then each shared space by name.</summary>
     public async Task<WebLists> ListsAsync(ReadScope scope, CancellationToken ct)
     {
-        var rows = await Rows(scope.StreamIds, "container").ToListAsync(ct);
+        var rows = await store.EntitiesAsync(scope.StreamIds, "container", false, ct);
         var lists = new Dictionary<Guid, List<WebList>>();
         foreach (var row in rows)
         {
@@ -295,7 +281,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     private async Task<string> PersonalSpaceName(Account account, Guid personal, CancellationToken ct)
     {
         var key = personal.ToString("D");
-        var row = await Rows(account.Id, "space").FirstOrDefaultAsync(e => e.EntityKey == key, ct);
+        var row = await store.EntityAsync([account.Id], "space", key, true, ct);
         var name = row is null ? null : new WebEntity(row).Text("name", "Name");
         return name is { Length: > 0 } ? name : "Personal";
     }
@@ -304,8 +290,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     {
         var key = listId.ToString("D");
         var streams = scope.StreamIds;
-        var row = await db.SyncEntities.AsNoTracking()
-            .FirstOrDefaultAsync(e => streams.Contains(e.AccountId) && e.Kind == "container" && e.EntityKey == key && e.PurgedAt == null && e.MovedTo == null, ct);
+        var row = await store.EntityAsync(streams, "container", key, false, ct);
         return row is null ? null : ReadList(row, scope);
     }
 
@@ -313,13 +298,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     {
         var key = listId.ToString("D");
         var streams = scope.StreamIds;
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups" - 'notes' AS "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities"
-            WHERE "StreamId" = ANY({streams}) AND "Kind" = 'task' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND "Groups" -> 'deleted' -> 'values' ->> 'DeletedAtUtc' IS NULL
-              AND "Groups" -> 'place' -> 'values' ->> 'ContainerId' = {key}
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.TasksInContainerAsync(streams, key, ct);
         var tasks = rows.Select(row => ReadTask(row.AccountId, row.EntityKey, new WebEntity(row), scope, includeNotes: false))
             .OfType<WebTask>().OrderBy(task => task.Position).ThenBy(task => task.Id).ToList();
         return [.. TasksWithAssignees(scope, tasks, await AssigneesAsync(scope, tasks, ct))];
@@ -330,8 +309,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     {
         var key = taskId.ToString("D");
         var streams = scope.StreamIds;
-        var row = await db.SyncEntities.AsNoTracking()
-            .FirstOrDefaultAsync(e => streams.Contains(e.AccountId) && e.Kind == "task" && e.EntityKey == key && e.PurgedAt == null && e.MovedTo == null, ct);
+        var row = await store.EntityAsync(streams, "task", key, false, ct);
         if (row is null)
         {
             return null;
@@ -345,12 +323,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     internal async Task<List<SyncEntityRow>> TaskAssigneeRowsAsync(Guid spaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken ct)
     {
         var keys = taskIds.Select(id => id.ToString("D")).ToArray();
-        return await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities"
-            WHERE "StreamId" = {spaceId} AND "Kind" = 'task_assignee' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND split_part("EntityKey", '|', 1) = ANY({keys})
-            """).AsNoTracking().ToListAsync(ct);
+        return await store.AssigneeRowsAsync(spaceId, keys, ct);
     }
 
     /// <summary>
@@ -366,7 +339,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
             return new Dictionary<Guid, IReadOnlyList<WebPerson>>();
         }
 
-        var members = (await db.SpaceMembers.AsNoTracking().Where(m => m.SpaceId == spaceId).ToListAsync(ct))
+        var members = (await store.MembersAsync([spaceId], ct))
             .ToDictionary(member => member.MemberId);
         var byTask = rows.Select(row => (Parts: row.EntityKey.Split('|'), Entity: new WebEntity(row)))
             .Select(item => (TaskId: Guid.TryParse(item.Parts.ElementAtOrDefault(0), out var taskId) ? taskId : (Guid?)null,
@@ -412,19 +385,14 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     private async Task<IReadOnlyList<WebUpdate>> UpdatesAsync(ReadScope scope, Guid streamId, Guid taskId, CancellationToken ct)
     {
         var key = taskId.ToString("D");
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities"
-            WHERE "StreamId" = {streamId} AND "Kind" = 'diary_entry' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'TaskId' = {key}
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.DiaryRowsAsync(streamId, key, ct);
         if (rows.Count == 0)
         {
             return [];
         }
 
         var members = streamId == scope.AccountId ? new Dictionary<Guid, SpaceMember>()
-            : (await db.SpaceMembers.AsNoTracking().Where(m => m.SpaceId == streamId).ToListAsync(ct)).ToDictionary(member => member.MemberId);
+            : (await store.MembersAsync([streamId], ct)).ToDictionary(member => member.MemberId);
         var updates = new List<WebUpdate>();
         foreach (var row in rows)
         {
@@ -445,7 +413,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
     public async Task<(DateOnly Date, ChaosZone Zone)> LocalDayAsync(Account account, DateTimeOffset now, CancellationToken ct)
     {
         var key = account.ProfileId?.ToString("D");
-        var profile = await Rows(account.Id, "profile").SingleOrDefaultAsync(e => e.EntityKey == key, ct);
+        var profile = key is null ? null : await store.EntityAsync([account.Id], "profile", key, true, ct);
         var entity = profile is null ? null : new WebEntity(profile);
         var zone = entity is { IsDeleted: false } ? FindZone(entity.Text("zone", "ZoneId")) : null;
         zone ??= ChaosZone.Utc;
@@ -463,25 +431,14 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
 
         var profile = profileId.ToString("D");
         var day = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var plan = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities"
-            WHERE "StreamId" = {account.Id} AND "Kind" = 'day_plan' AND "PurgedAt" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'ProfileId' = {profile}
-              AND "Groups" -> 'create' -> 'values' ->> 'LocalDate' = {day}
-            ORDER BY "EntityKey" LIMIT 1
-            """).AsNoTracking().FirstOrDefaultAsync(ct);
+        var plan = await store.DayPlanAsync(account.Id, profile, day, ct);
 
         if (plan is null)
         {
             return await WeekSeedAsync(scope, profile, date, day, ct);
         }
 
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities"
-            WHERE "StreamId" = {account.Id} AND "Kind" = 'day_plan_item' AND "PurgedAt" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'DayPlanId' = {plan.EntityKey}
-            ORDER BY "EntityKey"
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.DayPlanItemsAsync(account.Id, plan.EntityKey, ct);
 
         var members = new List<WebDayMember>();
         foreach (var row in rows)
@@ -507,13 +464,7 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
             return new WebDayPlan(planKey, false, null, null, []);
         }
 
-        var assignments = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities"
-            WHERE "StreamId" = {account.Id} AND "Kind" = 'week_assignment' AND "PurgedAt" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'WeekPlanId' = {week.EntityKey}
-              AND "Groups" -> 'placement' -> 'values' ->> 'LocalDate' = {day}
-            ORDER BY "EntityKey"
-            """).AsNoTracking().ToListAsync(ct);
+        var assignments = await store.WeekAssignmentsAsync(account.Id, week.EntityKey, day, ct);
         var taskKeys = assignments.Select(row => new WebEntity(row)).OrderBy(item => item.Number("placement", "Position") ?? 0)
             .Select(item => item.Id("create", "TaskId")?.ToString("D")).OfType<string>().Distinct().ToArray();
         var open = (await TasksByKeyAsync(scope, taskKeys, ct))
@@ -522,12 +473,6 @@ internal sealed partial class WebReadModel(ChaosDbContext db, SpaceMembershipCac
             new WebDayMember(NameBasedId.Create(NameBasedId.Names.DayPlanItem(planKey, key)).ToString("D"), key, index * 1024L, null));
         return new WebDayPlan(planKey, false, week.EntityKey, revision, [.. members]);
     }
-
-    private IQueryable<SyncEntityRow> Rows(Guid accountId, string kind) =>
-        db.SyncEntities.AsNoTracking().Where(e => e.AccountId == accountId && e.Kind == kind && e.PurgedAt == null);
-
-    private IQueryable<SyncEntityRow> Rows(Guid[] streams, string kind) =>
-        db.SyncEntities.AsNoTracking().Where(e => streams.Contains(e.AccountId) && e.Kind == kind && e.PurgedAt == null && e.MovedTo == null);
 
     private static WebList? ReadList(SyncEntityRow row, ReadScope scope)
     {

@@ -1,5 +1,4 @@
 using Chaos.Server.Data;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Web;
 
@@ -7,8 +6,8 @@ internal sealed partial class WebReadModel
 {
     public async Task<IReadOnlyList<WebNote>> PadAsync(ReadScope scope, CancellationToken ct)
     {
-        var rows = await Rows(scope.StreamIds, "pad").ToListAsync(ct);
-        var drawings = (await Rows(scope.StreamIds, "pad_drawing").ToListAsync(ct))
+        var rows = await store.EntitiesAsync(scope.StreamIds, "pad", false, ct);
+        var drawings = (await store.EntitiesAsync(scope.StreamIds, "pad_drawing", false, ct))
             .ToDictionary(row => (row.AccountId, row.EntityKey), row => new WebEntity(row));
         return rows.Select(row => ReadNote(scope, row, drawings.GetValueOrDefault((row.AccountId, row.EntityKey)))).OfType<WebNote>()
             .OrderBy(note => note.IsArchived).ThenBy(note => note.Position).ThenBy(note => note.Id).ToArray();
@@ -25,7 +24,7 @@ internal sealed partial class WebReadModel
 
     public async Task<IReadOnlyList<WebPage>> PagesAsync(ReadScope scope, CancellationToken ct)
     {
-        var rows = await Rows(scope.StreamIds, "page").ToListAsync(ct);
+        var rows = await store.EntitiesAsync(scope.StreamIds, "page", false, ct);
         return rows.Select(row => ReadPage(scope, row)).OfType<WebPage>().OrderBy(page => page.Position).ThenBy(page => page.Id).ToArray();
     }
 
@@ -39,10 +38,7 @@ internal sealed partial class WebReadModel
     private async Task<IReadOnlyList<WebReferenceFile>> ReferenceFilesAsync(Guid stream, string kind, Guid ownerId, CancellationToken ct)
     {
         var owner = ownerId.ToString("D");
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities" WHERE "StreamId" = {stream} AND "Kind" = 'attachment'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND "Groups" -> 'create' -> 'values' ->> 'OwnerId' = {owner}
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.AttachmentsOwnedByAsync(stream, owner, ct);
         return [.. rows.Select(row => (Row: row, File: new WebEntity(row)))
             .Where(item => !item.File.IsDeleted && OwnerKind(item.File) == kind && Guid.TryParse(item.Row.EntityKey, out _))
             .Select(item => new WebReferenceFile(Guid.Parse(item.Row.EntityKey), item.File.Text("name", "FileName") ?? "Attachment"))
@@ -106,7 +102,7 @@ internal sealed partial class WebReadModel
     private Task<SyncEntityRow?> ReferenceRowAsync(Guid[] streams, string kind, Guid id, CancellationToken ct)
     {
         var key = id.ToString("D");
-        return Rows(streams, kind).OrderBy(row => row.AccountId).FirstOrDefaultAsync(row => row.EntityKey == key, ct);
+        return store.EntityAsync(streams, kind, key, false, ct);
     }
 
     private static WebNote? ReadNote(ReadScope scope, SyncEntityRow row, WebEntity? drawing)

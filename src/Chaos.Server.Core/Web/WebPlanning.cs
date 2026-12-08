@@ -1,8 +1,6 @@
 using System.Globalization;
 using Chaos.Server.Data;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
-using static Chaos.Server.Web.WebTaskWrites;
 
 namespace Chaos.Server.Web;
 
@@ -19,11 +17,7 @@ internal sealed partial class WebReadModel
         if (confirmed.Number("state", "ConfirmedRevision") is not > 0 || confirmed.Date("create", "WeekStartDate") is not { } start)
             return new(null, []);
 
-        var assignments = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities" WHERE "StreamId" = {scope.AccountId} AND "Kind" = 'week_assignment'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'WeekPlanId' = {week.EntityKey}
-            """).AsNoTracking().ToListAsync(ct);
+        var assignments = await store.WeekAssignmentsAsync(scope.AccountId, week.EntityKey, null, ct);
         var placed = assignments.Select(row => new WebEntity(row))
             .Where(row => row.Id("create", "TaskId") is not null && row.Date("placement", "LocalDate") is not null)
             .GroupBy(row => row.Id("create", "TaskId")!.Value)
@@ -33,14 +27,7 @@ internal sealed partial class WebReadModel
         var streams = scope.StreamIds;
         var first = DateText(start);
         var last = DateText(end);
-        var rows = await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT "StreamId", "Kind", "EntityKey", "Groups" - 'notes' AS "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
-            FROM "SyncEntities" WHERE "StreamId" = ANY({streams}) AND "Kind" = 'task'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND
-              ("EntityKey" = ANY({keys})
-              OR "Groups" -> 'planned' -> 'values' ->> 'PlannedDate' BETWEEN {first} AND {last}
-              OR "Groups" -> 'due' -> 'values' ->> 'DueDate' BETWEEN {first} AND {last})
-            """).AsNoTracking().ToListAsync(ct);
+        var rows = await store.TasksBetweenAsync(streams, first!, last!, keys, ct);
         var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists).Select(list => list.Id).ToHashSet();
         return new(start, [.. rows.Select(row => ReadTask(row.AccountId, row.EntityKey, new WebEntity(row), scope, includeNotes: false))
             .OfType<WebTask>().Where(task => lists.Contains(task.ListId))
@@ -70,22 +57,12 @@ internal sealed partial class WebReadModel
     internal async Task<List<SyncEntityRow>> DelegationRowsAsync(Guid stream, Guid task, CancellationToken ct)
     {
         var key = task.ToString("D");
-        return await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities" WHERE "StreamId" = {stream} AND "Kind" = 'task_delegation'
-              AND "PurgedAt" IS NULL AND "MovedTo" IS NULL AND "Groups" -> 'create' -> 'values' ->> 'TaskId' = {key}
-            """).AsNoTracking().ToListAsync(ct);
+        return await store.DelegationRowsAsync(stream, key, ct);
     }
 
     private async Task<SyncEntityRow?> ConfirmedWeekAsync(Guid accountId, string profile, DateOnly date, string day, CancellationToken ct)
     {
         var earliest = date.AddDays(-Math.Min(6, date.DayNumber)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        return await db.SyncEntities.FromSqlInterpolated($"""
-            SELECT * FROM "SyncEntities"
-            WHERE "StreamId" = {accountId} AND "Kind" = 'week_plan' AND "PurgedAt" IS NULL
-              AND "Groups" -> 'create' -> 'values' ->> 'ProfileId' = {profile}
-              AND "Groups" -> 'state' -> 'values' ->> 'State' = '1'
-              AND "Groups" -> 'create' -> 'values' ->> 'WeekStartDate' BETWEEN {earliest} AND {day}
-            ORDER BY "Groups" -> 'create' -> 'values' ->> 'WeekStartDate' DESC, "EntityKey" LIMIT 1
-            """).AsNoTracking().FirstOrDefaultAsync(ct);
+        return await store.ConfirmedWeekAsync(accountId, profile, earliest, day, ct);
     }
 }

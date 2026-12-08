@@ -4,8 +4,8 @@ using System.Text.Json;
 using Chaos.Domain.Tasks;
 using Chaos.Domain.Views;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 using static Chaos.Server.Web.WebReadModel;
 
 namespace Chaos.Server.Web;
@@ -29,7 +29,7 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, ChaosZone 
         };
     }
 
-    public static async Task<SavedViewMatch> LoadAsync(ChaosDbContext db, ReadScope scope, Guid[] streams, HashSet<string> fields, bool overdue,
+    public static async Task<SavedViewMatch> LoadAsync(IWebReadStore store, ReadScope scope, Guid[] streams, HashSet<string> fields, bool overdue,
         DateOnly today, ChaosZone zone, DayOfWeek first, DateTimeOffset now, CancellationToken ct)
     {
         var kinds = new HashSet<string>(StringComparer.Ordinal);
@@ -46,25 +46,22 @@ internal sealed class SavedViewMatch(ReadScope scope, DateOnly today, ChaosZone 
         if (fields.Any(field => field.StartsWith("github", StringComparison.Ordinal)))
             kinds.UnionWith(["github_issue_link", "github_pull_request_link", "github_label_tag", "github_milestone_project"]);
         var readable = streams.Append(scope.AccountId).Distinct().ToArray();
-        var rows = kinds.Count == 0 ? [] : await db.SyncEntities.AsNoTracking().Where(row => readable.Contains(row.AccountId)
-            && kinds.Contains(row.Kind) && row.PurgedAt == null && row.MovedTo == null).ToListAsync(ct);
-        var people = !fields.Contains("assignee") && !fields.Contains("task_delegation") ? [] : await db.SpaceMembers.AsNoTracking()
-            .Where(member => streams.Contains(member.SpaceId)).ToListAsync(ct);
+        var rows = kinds.Count == 0 ? [] : await store.EntitiesOfKindsAsync(readable, kinds, ct);
+        var people = !fields.Contains("assignee") && !fields.Contains("task_delegation") ? [] : await store.MembersAsync(streams, ct);
         var entities = rows.Select(row => new Related(row.Kind, row.EntityKey, new WebEntity(row)))
             .Where(row => !row.Entity.IsDeleted).ToArray();
         var roots = entities.Where(row => row.Kind == "tag" && row.Entity.Id("create", "OwnerProfileId") is { } owner && owner == scope.Account.ProfileId)
             .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
         var lookup = entities.Where(row => row.Parent is not null).ToLookup(row => (row.Kind, row.Parent!));
-        var zones = overdue ? await OverdueZonesAsync(db, scope, lookup, ct) : [];
+        var zones = overdue ? await OverdueZonesAsync(store, scope, lookup, ct) : [];
         return new(scope, today, zone, first, now, lookup, people.ToLookup(member => member.SpaceId), roots, zones);
     }
 
     // The desktop seeds its overdue cutoffs from the profile's open Personal work.
-    private static async Task<HashSet<string>> OverdueZonesAsync(ChaosDbContext db, ReadScope scope,
+    private static async Task<HashSet<string>> OverdueZonesAsync(IWebReadStore store, ReadScope scope,
         ILookup<(string Kind, string Parent), Related> related, CancellationToken ct)
     {
-        var rows = await db.SyncEntities.AsNoTracking().Where(row => row.AccountId == scope.AccountId && row.Kind == "task"
-            && row.PurgedAt == null && row.MovedTo == null).ToListAsync(ct);
+        var rows = await store.EntitiesAsync([scope.AccountId], "task", false, ct);
         var zones = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in rows)
         {

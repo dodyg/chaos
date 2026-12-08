@@ -11,6 +11,12 @@
     <ProjectReference Include="..\Chaos.Sync\Chaos.Sync.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Chaos.Server" />
+    <InternalsVisibleTo Include="Chaos.Server.Tests" />
+    <InternalsVisibleTo Include="Chaos.Server.Core.Tests" />
+  </ItemGroup>
+
   <!-- Fails the build if Core resolves a server-only package. -->
   <Target Name="ChaosBanServerPackagesInCore" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>

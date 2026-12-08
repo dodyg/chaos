@@ -32,7 +32,7 @@ internal sealed partial class WebReadModel
             WebStandardView.DelegatedByMe => ["task_delegation"],
             _ => [],
         };
-        var related = await SavedViewMatch.LoadAsync(db, scope, streams, fields, view == WebStandardView.Overdue,
+        var related = await SavedViewMatch.LoadAsync(store, scope, streams, fields, view == WebStandardView.Overdue,
             today, zone, DayOfWeek.Monday, now, ct);
         var open = candidates.Where(item => !item.Task.IsTerminal);
         var recentFrom = StandardViewDates.RecentFrom(today, StandardViewDates.RecentDays);
