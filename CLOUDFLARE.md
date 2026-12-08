@@ -1032,6 +1032,11 @@ Add progress notes under each heading.
 - Not done: `/v1/web` reads beyond the three shapes, web writes, account bind and delete, sync v1 and v2, spaces, invites, blobs, agents, MCP and well-known documents (section 9), the Worker runner `eng/conformance-worker.ps1`, and the Worker counts. Smallest next action: port `WebReadTests` and `WebWriteTests` as black-box tests.
 - `eng/conformance-server.ps1` leaves the server process attached to the caller's output pipe when run with `-KeepRunning` from a tool that waits for the pipe to close; start it with output redirected to a file.
 - R2 was enabled on the Cloudflare account on 2026-12-08, after S8 ran locally only. The S8 remote checks (multipart, ranges, latency against a real bucket) can now be run.
+- **Update 2026-12-08 (second slice).** Added `WebReadTests` (8), `WebWriteTests` (10) and the `Seed.cs` helper. **Against Chaos.Server: 38 total, 38 passed, 0 failed, 0 skipped.**
+  - New coverage: today, lists, week, calendar, appearance, assigned, standard views (unknown name is 404), search (finds a captured task, empty query does not fail), 404 for unknown ids, cross-account isolation (reads and writes), capture (trim, retry returns the same task, blank title refused, no antiforgery 400, no session 401), My Day add/complete/reopen/remove, edit, text capture (`/pad` and `/pages/daily/append` answer 204).
+  - **A fresh account cannot write from the web:** capture answers `409 Connect Chaos on your desktop and sync your Inbox before adding tasks here.` until a desktop has registered a device, bound the canonical ids (`POST /v1/account/bind`) and pushed the Inbox container. `SeededAccount` does exactly that over HTTP (schema 4, raw sync changes with the HLC form `<13 digit wall>-<5 digit counter>-<32 hex device>`). The Worker must keep this behaviour and wire format.
+  - Observations the Worker must match: `add-to-my-day` returns the task without setting `plannedDate` (the day plan item carries it), and `/pad` and `/pages/daily/append` return 204.
+  - Still to port: account bind and delete, device rules, sync v1 and v2 (push, pull, snapshot, events, presence), spaces and invites, blobs, agents, MCP and well-known documents, then `eng/conformance-worker.ps1`.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 

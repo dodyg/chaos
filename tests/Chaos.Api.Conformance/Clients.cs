@@ -96,6 +96,13 @@ internal sealed class WebClient : IDisposable
         return new WebClient { Browser = browser, Email = email, Session = session };
     }
 
+    /// <summary>A web session on an account whose desktop already registered, bound and synced its Inbox.</summary>
+    public static async Task<WebClient> SeededAsync()
+    {
+        var account = await SeededAccount.CreateAsync();
+        return await SignInAsync(account.Email);
+    }
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public Task<HttpResponseMessage> GetAsync(string path) => Browser.GetAsync("/v1/web" + path);
