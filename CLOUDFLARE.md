@@ -1056,6 +1056,9 @@ Add progress notes under each heading.
   - **Verified** on the spike Worker (`-Project spikes/cloudflare/ChaosSpike -Port 8791`): reset, migration applied, Worker started and answered 200, process tree stopped. **Not run against the real Worker: it does not exist yet.** With no `src/Chaos.Cloudflare/wrangler.jsonc` the script starts nothing and exits 3 with a message (skipped is not passed).
   - **Worker counts: none yet.** Record them per package once CF3 onward produces a Worker.
   - The Worker must expose `GET /__dev/outbox?to=` (JSON array of `{subject, body}`) only when `CHAOS_DEV_OUTBOX=1` (CF6).
+- **Update 2026-12-08 (remaining web routes).** Added `WebMoreTests` (11). **Against Chaos.Server: 93 total, 93 passed, 0 failed, 0 skipped.**
+  - Covered: task detail (contract `WebTask`), `/lists/{id}/tasks` for the Inbox, `/lists` includes the Inbox, `/pad` after a text capture, daily page after append (listed, readable by id, contract `WebPage`, `dailyDate` set), `/views` empty on a fresh account, reply (accepted; unknown task 404), carry, move (reorders two My Day tasks; unknown task refused), delegation respond for an unknown delegation (4xx), and the antiforgery refusal on the new writes.
+  - Not covered on the web: a saved view with content (needs a `saved_view` sync change), `/attachments/{id}` with a real file, a real delegation response, `/pad/{id}` with content, and `GET /v1/web/events` (SSE).
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 

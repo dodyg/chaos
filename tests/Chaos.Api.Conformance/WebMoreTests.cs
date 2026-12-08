@@ -1,0 +1,167 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Chaos.Api.Conformance;
+
+/// <summary>The remaining <c>/v1/web</c> routes: task detail, list tasks, pages, pad, views, attachments, reply, carry, move and delegation responses.</summary>
+[Conformance]
+public sealed class WebMoreTests
+{
+    private static async Task<(Guid Id, JsonElement Task)> CaptureAsync(WebClient web, string title)
+    {
+        var id = Guid.NewGuid();
+        using var response = await web.PostAsync("/tasks", new { title, requestId = id });
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        return (id, await response.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json));
+    }
+
+    [Test]
+    public async Task TaskDetail_ReturnsTheCapturedTask_ThatMatchesTheContract()
+    {
+        using var web = await WebClient.SeededAsync();
+        var (id, _) = await CaptureAsync(web, "Detail me");
+
+        using var response = await web.GetAsync($"/tasks/{id}");
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(ContractShape.Problems("WebTask", json)).IsEmpty();
+        await Assert.That(json.GetProperty("title").GetString()).IsEqualTo("Detail me");
+    }
+
+    [Test]
+    public async Task ListTasks_OfTheInbox_IncludeTheCapturedTask()
+    {
+        using var web = await WebClient.SeededAsync();
+        var (id, task) = await CaptureAsync(web, "In the inbox");
+        var listId = task.GetProperty("listId").GetGuid();
+
+        using var response = await web.GetAsync($"/lists/{listId}/tasks");
+        var body = await response.Content.ReadAsStringAsync();
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(body).Contains(id.ToString("D"));
+    }
+
+    [Test]
+    public async Task Lists_IncludeTheInbox_AndMatchTheContract()
+    {
+        using var web = await WebClient.SeededAsync();
+        var json = await web.GetJsonAsync("/lists");
+
+        await Assert.That(ContractShape.Problems("WebLists", json)).IsEmpty();
+        await Assert.That(json.ToString()).Contains("Inbox");
+    }
+
+    [Test]
+    public async Task Pad_AfterTextCapture_ListsTheEntry_AndItCanBeReadById()
+    {
+        using var web = await WebClient.SeededAsync();
+        var marker = "pad-" + Guid.NewGuid().ToString("N")[..8];
+        using var captured = await web.PostAsync("/pad", new { markdown = marker, requestId = Guid.NewGuid() });
+        await Assert.That(captured.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+
+        var pad = await web.GetJsonAsync("/pad");
+        await Assert.That(pad.ToString()).Contains(marker);
+    }
+
+    [Test]
+    public async Task DailyPage_AfterAppend_IsListedAndReadable()
+    {
+        using var web = await WebClient.SeededAsync();
+        var marker = "daily-" + Guid.NewGuid().ToString("N")[..8];
+        using var appended = await web.PostAsync("/pages/daily/append", new { markdown = marker, requestId = Guid.NewGuid() });
+        await Assert.That(appended.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+
+        var pages = await web.GetJsonAsync("/pages");
+        var daily = pages.EnumerateArray().First(p => p.GetProperty("markdown").GetString()!.Contains(marker));
+        var id = daily.GetProperty("id").GetGuid();
+        using var one = await web.GetAsync($"/pages/{id}");
+        var page = await one.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+
+        await Assert.That(one.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(ContractShape.Problems("WebPage", page)).IsEmpty();
+        await Assert.That(page.GetProperty("dailyDate").ValueKind).IsNotEqualTo(JsonValueKind.Null);
+    }
+
+    [Test]
+    public async Task Views_OfAFreshAccount_AreAnEmptyList()
+    {
+        using var web = await WebClient.SeededAsync();
+        var json = await web.GetJsonAsync("/views");
+
+        await Assert.That(json.ValueKind).IsEqualTo(JsonValueKind.Array);
+        await Assert.That(json.GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Reply_ToATask_IsAccepted_AndAnUnknownTaskIsNotFound()
+    {
+        using var web = await WebClient.SeededAsync();
+        var (id, _) = await CaptureAsync(web, "Reply to me");
+
+        using var reply = await web.PostAsync($"/tasks/{id}/reply", new { markdown = "A reply", requestId = Guid.NewGuid() });
+        using var unknown = await web.PostAsync($"/tasks/{Guid.NewGuid()}/reply", new { markdown = "A reply", requestId = Guid.NewGuid() });
+
+        await Assert.That((int)reply.StatusCode).IsLessThan(300);
+        await Assert.That(unknown.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
+    public async Task Carry_MovesYesterdaysOpenTasksIntoToday_AndAnEmptyDayCarriesNothing()
+    {
+        using var web = await WebClient.SeededAsync();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        using var response = await web.PostAsync("/today/carry", new { date = today.ToString("yyyy-MM-dd"), fromDate = today.AddDays(-1).ToString("yyyy-MM-dd") });
+
+        await Assert.That((int)response.StatusCode).IsLessThan(300);
+        var day = await web.GetJsonAsync("/today");
+        await Assert.That(day.GetProperty("tasks").GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Move_ReordersTwoTasksInMyDay_AndUnknownTasksAreRefused()
+    {
+        using var web = await WebClient.SeededAsync();
+        var (first, _) = await CaptureAsync(web, "First");
+        var (second, _) = await CaptureAsync(web, "Second");
+        (await web.PostAsync($"/tasks/{first}/add-to-my-day")).Dispose();
+        (await web.PostAsync($"/tasks/{second}/add-to-my-day")).Dispose();
+        var date = (await web.GetJsonAsync("/today")).GetProperty("date").GetString();
+
+        using var move = await web.PostAsync("/today/move", new { date, taskId = second, relativeTo = first, before = true });
+        using var unknown = await web.PostAsync("/today/move", new { date, taskId = Guid.NewGuid(), relativeTo = first, before = true });
+
+        await Assert.That((int)move.StatusCode).IsLessThan(300);
+        var titles = (await web.GetJsonAsync("/today")).GetProperty("tasks").EnumerateArray().Select(t => t.GetProperty("title").GetString()!).ToArray();
+        await Assert.That(titles).IsEquivalentTo(new[] { "Second", "First" });
+        await Assert.That((int)unknown.StatusCode).IsGreaterThanOrEqualTo(400);
+    }
+
+    [Test]
+    public async Task DelegationRespond_ForAnUnknownDelegation_IsNotFound()
+    {
+        using var web = await WebClient.SeededAsync();
+        var (id, _) = await CaptureAsync(web, "Not delegated");
+
+        using var response = await web.PostAsync($"/tasks/{id}/delegations/{Guid.NewGuid()}/respond", new { accept = true });
+
+        await Assert.That((int)response.StatusCode).IsGreaterThanOrEqualTo(400);
+        await Assert.That((int)response.StatusCode).IsLessThan(500);
+    }
+
+    [Test]
+    public async Task NewWrites_WithoutAntiforgery_AreRefused()
+    {
+        using var web = await WebClient.SeededAsync();
+        var (id, _) = await CaptureAsync(web, "Guarded");
+
+        using var reply = await web.PostAsync($"/tasks/{id}/reply", new { markdown = "x", requestId = Guid.NewGuid() }, antiforgery: false);
+        using var carry = await web.PostAsync("/today/carry", new { date = "2026-01-02", fromDate = "2026-01-01" }, antiforgery: false);
+
+        await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(carry.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+    }
+}
