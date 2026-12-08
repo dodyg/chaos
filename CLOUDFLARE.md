@@ -1059,6 +1059,11 @@ Add progress notes under each heading.
 - **Update 2026-12-08 (remaining web routes).** Added `WebMoreTests` (11). **Against Chaos.Server: 93 total, 93 passed, 0 failed, 0 skipped.**
   - Covered: task detail (contract `WebTask`), `/lists/{id}/tasks` for the Inbox, `/lists` includes the Inbox, `/pad` after a text capture, daily page after append (listed, readable by id, contract `WebPage`, `dailyDate` set), `/views` empty on a fresh account, reply (accepted; unknown task 404), carry, move (reorders two My Day tasks; unknown task refused), delegation respond for an unknown delegation (4xx), and the antiforgery refusal on the new writes.
   - Not covered on the web: a saved view with content (needs a `saved_view` sync change), `/attachments/{id}` with a real file, a real delegation response, `/pad/{id}` with content, and `GET /v1/web/events` (SSE).
+- **Update 2026-12-08 (v1 sync and event streams).** Added `SyncV1AndEventsTests` (11) and an `Sse` reader (opens with `ResponseHeadersRead`, collects `data:` lines, 15 s limit). **Against Chaos.Server: 104 total, 104 passed, 0 failed, 0 skipped.**
+  - v1: push answers `accepted` as a list of change id strings (v2 answers objects), pull `{changes, next, more, snapshotRequired}`, snapshot by `kind` (unknown or missing `kind` is 400 `unknown-kind`), the v2 marker on a v1 route is 400, no token 401, calendar cache 401 without token and 4xx for an empty body.
+  - Events: v1 `/v1/sync/events` sends `{"seq":N}` first and a higher one after a push; v2 sends one `{"stream":id,"seq":N}` per readable stream, then `{"membership":N}`, then wakes on push; a foreign `stream` is 403; no token 401 for both; PWA `/v1/web/events?device=<web device id>` sends `0` first then an increasing tick after a change, 401 without a session, 409 for a device that is not the session's. Events are `text/event-stream` and carry no content, only numbers.
+  - Not covered: keep-alive and heartbeat frames (need a wait of `Sync:EventKeepAlive`), a v2 presence event delivered to a second member, and a calendar cache that is accepted.
+  - Still to port: MCP tool calls with an agent token, enabling agents in a space and claim/heartbeat/release/takeover on a real task, `/app/**`, health endpoints, `/connect/revocation`, then the remaining 403 cases and contract checks.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
