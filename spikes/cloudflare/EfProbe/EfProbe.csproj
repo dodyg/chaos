@@ -1,0 +1,14 @@
+<Project Sdk="SharpFlare.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-netwasm</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ChaosAllowEfCore>true</ChaosAllowEfCore>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <Compile Include="../../../src/Chaos.Server/Data/Entities.cs" />
+    <Compile Include="../SchemaProbe/D1Model.cs" />
+    <Compile Include="../SchemaProbe/CompiledModels/*.cs" />
+  </ItemGroup>
+</Project>

@@ -200,3 +200,21 @@ Results of phase S of [CLOUDFLARE.md](../CLOUDFLARE.md). One section per spike.
   - One D1 database is capped at 10 GB for every account together. CF4 and CF15 need a sharding or sizing note: blobs stay in R2, payloads over about 1 MB are a risk (2 MB row limit), and `StorageBytes` should be watched.
   - Bulk inserts are limited to 100 bound parameters per statement: a row with N columns means at most 100/N rows per statement, so the generator (CF4) must chunk multi-row inserts.
   - `long` columns above 2^53 must be TEXT.
+
+## S6 EF Core: runtime in NetWasm (FAIL, expected) and EF Core SQLite as SQL generator for D1 (PASS) (2026-12-08)
+
+- Versions: EF Core Sqlite 10.0.15, `SharpFlare.Sdk` 0.1.0, `NetWasm.Sdk` 0.16.0, .NET SDK 11.0.100.
+- What was built: `spikes/cloudflare/EfProbe/` (S6a Worker, 1563.6 KB wasm), `spikes/cloudflare/SchemaProbe/` (S6b `net11.0` console: `D1Model.cs`, `Program.cs`, `Migrations/`, `CompiledModels/`),
+  and in `ChaosSpike`: `Data/D1Queries.g.cs`, `migrations/0001_schema.sql`, `S6Routes.cs`, shared `shared/S6/Seed.cs`.
+- **S6a runtime: FAIL.** EF Core builds and bundles for NetWasm (no build error), but nothing runs. Creating the `DbContext` throws
+  `Runtime member lookup is unavailable because reflection metadata is not deployed.` This happens both for the plain context and with the generated compiled model (`dotnet ef dbcontext optimize`):
+  context creation fails with the same message, and the model entity count, `ToQueryString()` and `OpenConnection()` steps then fail with `An exception was thrown.`
+  Precompiled queries (`--precompile-queries`, which needs the experimental `--nativeaot`) were not tried, because the compiled model already fails before any query runs.
+  Even a working model would not reach D1 (Microsoft.Data.Sqlite needs a native SQLite).
+- **S6b generated SQL: PASS.** SchemaProbe models `SyncStream`, `SyncChangeRow`, `SpaceMember` with converters (`Guid` as lowercase text, `DateTimeOffset` as unix milliseconds).
+  - `dotnet ef migrations` output, with `__EFMigrationsHistory` removed, applies with `wrangler d1 migrations apply --local`. Remote D1 rejects `BEGIN TRANSACTION` (S5), so the generator must strip it.
+  - `generate-queries` turns LINQ into `?1`, `?2` SQL. EF 10 `ToQueryString()` emits `.param set @name value` lines and `Take(x)` becomes `@p`: the generator filters the `.param` lines and aliases the take parameter.
+    Pull, active members, and count by kind all ran in the Worker against local D1 and returned the same rows as real SQLite. 29 generated inserts worked; the generated UPDATE hit and miss behaved correctly.
+  - No LINQ shape tried was translated in a way D1 rejects.
+- Verdict against the pass criteria: S6a FAIL as expected, S6b **PASS.**
+- Consequence for phase C: CF4 keeps `Chaos.Cloudflare.Schema` as a design-time `net11.0` project (EF never referenced by the Worker); the Worker uses only generated SQL strings and `Prepare().Bind()`.

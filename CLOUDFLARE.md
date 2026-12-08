@@ -730,7 +730,7 @@ comes either from the same request or from a Durable Object.
 
 ### S6. EF Core: (a) runtime in NetWasm, (b) EF Core SQLite as the SQL generator for D1
 
-- [ ] **S6a. EF Core runtime (expected to fail).**
+- [x] **S6a. EF Core runtime (expected to fail).**
   - Create `spikes/cloudflare/EfProbe/` as a second SharpFlare Worker (`dotnet new sharpflare-http -n EfProbe`).
   - Add `Microsoft.EntityFrameworkCore.Sqlite` at the version in `Directory.Packages.props` for EF
     (`10.0.15` today; match it).
@@ -743,7 +743,7 @@ comes either from the same request or from a Durable Object.
 
   If anything runs, record exactly what. Even a working model build does not give D1 access, because
   Microsoft.Data.Sqlite needs a native SQLite and a file, and D1 is a remote async binding.
-- [ ] **S6b. Generated SQL for D1 (expected to pass).**
+- [x] **S6b. Generated SQL for D1 (expected to pass).**
   - Create `spikes/cloudflare/SchemaProbe/`, a `net11.0` console with its own `Directory.Build.props` that sets
     `<ChaosAllowEfCore>true</ChaosAllowEfCore>` (the ban in `Directory.Build.targets` only matters if the root
     targets are imported). It references `Microsoft.EntityFrameworkCore.Sqlite` and
@@ -778,6 +778,11 @@ comes either from the same request or from a Durable Object.
   - Generate `INSERT`/`UPDATE … WHERE` statements from `IEntityType` metadata (`GetTableName()`,
     `GetColumnName()`, keys).
   - Run all of it in `ChaosSpike` against local D1 and compare with expected rows.
+
+**Progress note 2026-12-08 (S6).** S6a FAIL (expected), S6b PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s6-ef-core-runtime-in-netwasm-fail-expected-and-ef-core-sqlite-as-sql-generator-for-d1-pass-2026-12-08).
+- EF Core compiles into the Worker but context creation fails: "Runtime member lookup is unavailable because reflection metadata is not deployed", also with a compiled model. Precompiled queries not tried.
+- EF Core SQLite on `net11.0` generates a migration that applies to local D1 and LINQ-derived `?N` queries that return correct rows in the Worker.
+- Not done: `--precompile-queries`/`--nativeaot` probe. Smallest next action: S7, Durable Objects.
 
 **Pass:** the migration applies with `wrangler d1 migrations apply --local`, and the generated queries return
 correct rows from the Worker. Record any LINQ shape EF Core SQLite translates in a way D1 rejects.

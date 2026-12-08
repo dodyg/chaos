@@ -46,7 +46,9 @@ public sealed class Worker : WorkerEntrypoint
         .Get("/s2/tz", ctx => Run(() => S2Cases.Tz(TimeZoneInfo.FindSystemTimeZoneById)))
         .Get("/s2/custom", ctx => Run(() => S2Custom.Probe(TimeZoneInfo.FindSystemTimeZoneById)))
         .Get("/s3/crypto", ctx => RunAsync(S3Cases.Run))
-        .Get("/s3/blob", async ctx => CfResponse.Bytes(await S3Cases.Blob(1048576 + 7)));
+        .Get("/s3/blob", async ctx => CfResponse.Bytes(await S3Cases.Blob(1048576 + 7)))
+        .Get("/s6/seed", ctx => RunAsync(() => S6Routes.Seed(ctx.Env)))
+        .Get("/s6/queries", async ctx => { try { return CfResponse.Text(await S6Routes.Queries(ctx.Env)); } catch (Exception e) { return CfResponse.Text(e.GetType().FullName + ": " + e.Message, 500); } });
 
     public override Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext ctx)
         => Router.RunAsync(request, env, ctx);
