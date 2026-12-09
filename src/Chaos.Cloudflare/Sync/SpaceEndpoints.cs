@@ -60,12 +60,13 @@ internal static class SpaceEndpoints
         var unit = new D1SpaceUnit(db);
         var notifier = new HubNotifier(env, db);
         var dev = env.TryGetVar("CHAOS_DEV_OUTBOX") == "1";
-        return new SpaceService(new D1SpaceStore(unit), Clock, new ServerChangeWriter(unit, Clock, SyncPushEndpoints.Kinds), WebReadEndpoints.Memberships, notifier, notifier,
-            new DevOutboxEmailSender(db, dev, Clock), new SharingOptions { PublicBaseUrl = env.TryGetVar("CHAOS_PUBLIC_BASE_URL") ?? baseUrl }, new NullLog(), new NoAgents());
+        var changes = new ServerChangeWriter(unit, Clock, SyncPushEndpoints.Kinds);
+        return new SpaceService(new D1SpaceStore(unit), Clock, changes, WebReadEndpoints.Memberships, notifier, notifier,
+            new DevOutboxEmailSender(db, dev, Clock), new SharingOptions { PublicBaseUrl = env.TryGetVar("CHAOS_PUBLIC_BASE_URL") ?? baseUrl }, new NullLog(), AgentEndpoints.Service(env, db, unit, changes, notifier));
     }
 
     /// <summary>Authenticate (401), then the v2 protocol header (400), as the v2 group does in Chaos.Server.</summary>
-    private static Task<CfResponse> V2(CfRouteContext ctx, Func<ApiEndpoints.Caller, CfD1Database, Task<CfResponse>> handler) =>
+    internal static Task<CfResponse> V2(CfRouteContext ctx, Func<ApiEndpoints.Caller, CfD1Database, Task<CfResponse>> handler) =>
         ApiEndpoints.Guard(ctx, (c, caller, db) => int.TryParse(c.Request.Headers[SyncProtocol.ProtocolHeader], out var protocol) && protocol == SyncProtocol.Version2
             ? Guard(handler(caller, db))
             : Task.FromResult(ProblemResults.Problem(400, "This version of Chaos speaks a sync protocol the service does not.", "protocol-unsupported")));
@@ -171,11 +172,4 @@ internal static class SpaceEndpoints
         "email-unavailable" => 503,
         _ => 409,
     };
-
-    /// <summary>Agents come with CF13; until then a space operation that would need one refuses.</summary>
-    private sealed class NoAgents : ISpaceAgents
-    {
-        public Task<SpaceOperation<MemberDto>> RemoveFromSpaceAsync(SpaceMember remover, SpaceMember target, DateTimeOffset now, CancellationToken ct) =>
-            Task.FromResult(SpaceOperation<MemberDto>.Refuse("agents-unavailable", "Agents are not available on this service yet."));
-    }
 }

@@ -108,7 +108,7 @@ internal static class McpAuthEndpoints
 
     /// <summary>
     /// Before authentication on <c>/mcp</c>: no cross-origin use (an assistant is not a web page; any <c>Origin</c> header is refused),
-    /// then a challenge that tells the assistant where to sign in. The tools come later.
+    /// then a challenge that tells the assistant where to sign in, then the JSON-RPC handler.
     /// </summary>
     private static async Task<CfResponse> Front(CfRouteContext ctx)
     {
@@ -123,8 +123,7 @@ internal static class McpAuthEndpoints
             return CfResponse.Text("", 401).WithHeader("www-authenticate", $"Bearer resource_metadata=\"{BaseUrl(ctx)}/.well-known/oauth-protected-resource{Path}\"");
         }
 
-        // The tool endpoint is not built yet.
-        return CfResponse.Text("", 404);
+        return await Mcp.McpEndpoint.HandleAsync(ctx, principal.AgentId.Value);
     }
 
     // ---- The authorize step: pick the agent ---------------------------------------------------------

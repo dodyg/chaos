@@ -98,6 +98,7 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
     private readonly Dictionary<Guid, (SpaceInvite Invite, string Signature, bool Added)> _invites = [];
     private readonly Dictionary<Guid, (Account Account, long Original)> _accounts = [];
     private readonly List<AuditEvent> _audits = [];
+    private readonly Dictionary<Guid, (AgentRow Agent, string Signature, bool Added)> _agents = [];
 
     public void Begin()
     {
@@ -106,6 +107,7 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
         _invites.Clear();
         _accounts.Clear();
         _audits.Clear();
+        _agents.Clear();
     }
 
     private static string Sign(SpaceMember m) => $"{m.Role}|{m.RemovedAt?.UtcTicks}|{m.DisplayName}|{m.GitHubLogin}|{m.AccountId}|{m.JoinedAt.UtcTicks}|{m.InvitedByMemberId}|{m.AllowedContainers}";
@@ -197,6 +199,26 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
 
     public void AddInvite(SpaceInvite invite) => _invites[invite.Id] = (invite, Sign(invite), true);
 
+    // ---- agents (CF13): tracked like members, written before them
+    private static string Sign(AgentRow a) => $"{a.Name}|{a.PausedAt?.UtcTicks}|{a.RemovedAt?.UtcTicks}|{a.RateWindowStart?.UtcTicks}|{a.AddsInWindow}|{a.ClaimsInWindow}|{a.ClientId}";
+
+    internal SpaceMember AdoptMember(SpaceMember committed) => Adopt(committed);
+
+    internal SyncEntityRow AdoptEntity(SyncEntityRow committed) => Adopt(committed);
+
+    internal AgentRow AdoptAgent(AgentRow committed)
+    {
+        if (_agents.TryGetValue(committed.Id, out var known))
+        {
+            return known.Agent;
+        }
+
+        _agents[committed.Id] = (committed, Sign(committed), false);
+        return committed;
+    }
+
+    internal void AddAgent(AgentRow agent) => _agents[agent.Id] = (agent, Sign(agent), true);
+
     public void AddAudit(AuditEvent audit) => _audits.Add(audit);
 
     public async Task<SpaceMember?> FindMemberAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
@@ -257,6 +279,18 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
     {
         var statements = new List<CfD1PreparedStatement>();
         _inner.AddStreamStatements(statements);
+        foreach (var (agent, signature, added) in _agents.Values)
+        {
+            if (added)
+            {
+                statements.Add(D1Queries.InsertAgentRowStatement(Db, agent));
+            }
+            else if (Sign(agent) != signature)
+            {
+                statements.Add(D1Queries.UpdateAgentRowStatement(Db, agent));
+            }
+        }
+
         foreach (var (member, signature, added) in _members.Values)
         {
             if (added)

@@ -64,6 +64,10 @@ public sealed record BlobDeletionRowD1(string Id, long NotBefore, string Storage
 
 public sealed record BlobObjectRowD1(string Id, string AccountId, long ByteSize, string State, string StorageKey);
 
+public sealed record PersonNameRow(string DisplayName, string AccountId);
+
+public sealed record ClaimCandidateRow(string StreamId, string EntityKey, string? Until);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -94,6 +98,8 @@ public sealed record BlobObjectRowD1(string Id, string AccountId, long ByteSize,
 [JsonSerializable(typeof(StaleUploadRow))]
 [JsonSerializable(typeof(BlobDeletionRowD1))]
 [JsonSerializable(typeof(BlobObjectRowD1))]
+[JsonSerializable(typeof(PersonNameRow))]
+[JsonSerializable(typeof(ClaimCandidateRow))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -535,6 +541,123 @@ internal static partial class D1Queries
 
     public const string BlobObjectReferenced = "SELECT EXISTS (SELECT 1 FROM \"Blobs\" WHERE \"ObjectId\" = ?1) AS \"Value\"";
     public static CfD1PreparedStatement BlobObjectReferencedStatement(CfD1Database db, Guid objectId) => db.Prepare(BlobObjectReferenced).Bind(objectId.ToString("D"));
+
+    public const string AgentCountOwned = "SELECT COUNT(*) AS \"Value\" FROM \"Agents\" WHERE \"OwnerAccountId\" = ?1 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement AgentCountOwnedStatement(CfD1Database db, Guid account) => db.Prepare(AgentCountOwned).Bind(account.ToString("D"));
+
+    public const string AgentsOwned = "SELECT * FROM \"Agents\" WHERE \"OwnerAccountId\" = ?1 AND \"RemovedAt\" IS NULL ORDER BY \"Name\", \"Id\"";
+    public static CfD1PreparedStatement AgentsOwnedStatement(CfD1Database db, Guid account) => db.Prepare(AgentsOwned).Bind(account.ToString("D"));
+
+    public const string AgentsOfAccounts = "SELECT * FROM \"Agents\" WHERE \"RemovedAt\" IS NULL AND \"OwnerAccountId\" IN (SELECT value FROM json_each(?1)) ORDER BY \"Name\", \"Id\"";
+    public static CfD1PreparedStatement AgentsOfAccountsStatement(CfD1Database db, string accounts) => db.Prepare(AgentsOfAccounts).Bind(accounts);
+
+    public const string AgentLive = "SELECT * FROM \"Agents\" WHERE \"Id\" = ?1 AND \"RemovedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement AgentLiveStatement(CfD1Database db, Guid agent) => db.Prepare(AgentLive).Bind(agent.ToString("D"));
+
+    public const string AgentName = "SELECT \"Name\" AS \"Value\" FROM \"Agents\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement AgentNameStatement(CfD1Database db, Guid agent) => db.Prepare(AgentName).Bind(agent.ToString("D"));
+
+    public const string AgentLiveMemberships = "SELECT * FROM \"SpaceMembers\" WHERE \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL AND \"MemberId\" IN (SELECT value FROM json_each(?1))";
+    public static CfD1PreparedStatement AgentLiveMembershipsStatement(CfD1Database db, string agents) => db.Prepare(AgentLiveMemberships).Bind(agents);
+
+    public const string AgentMemberRows = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberKind\" = 2 AND \"MemberId\" IN (SELECT value FROM json_each(?2))";
+    public static CfD1PreparedStatement AgentMemberRowsStatement(CfD1Database db, Guid space, string agents) => db.Prepare(AgentMemberRows).Bind(space.ToString("D"), agents);
+
+    public const string AgentLiveMembershipsOf = "SELECT * FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement AgentLiveMembershipsOfStatement(CfD1Database db, Guid agent) => db.Prepare(AgentLiveMembershipsOf).Bind(agent.ToString("D"));
+
+    public const string AgentLiveSpaceIds = "SELECT \"SpaceId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement AgentLiveSpaceIdsStatement(CfD1Database db, Guid agent) => db.Prepare(AgentLiveSpaceIds).Bind(agent.ToString("D"));
+
+    public const string AgentSpaceIdsEver = "SELECT DISTINCT \"SpaceId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2";
+    public static CfD1PreparedStatement AgentSpaceIdsEverStatement(CfD1Database db, Guid agent) => db.Prepare(AgentSpaceIdsEver).Bind(agent.ToString("D"));
+
+    public const string AgentSpaceLive = "SELECT EXISTS (SELECT 1 FROM \"SyncStreams\" WHERE \"Id\" = ?1 AND \"Kind\" = 2 AND \"DeletedAt\" IS NULL) AS \"Value\"";
+    public static CfD1PreparedStatement AgentSpaceLiveStatement(CfD1Database db, Guid space) => db.Prepare(AgentSpaceLive).Bind(space.ToString("D"));
+
+    public const string AgentStreamLive = "SELECT EXISTS (SELECT 1 FROM \"SyncStreams\" WHERE \"Id\" = ?1 AND \"DeletedAt\" IS NULL) AS \"Value\"";
+    public static CfD1PreparedStatement AgentStreamLiveStatement(CfD1Database db, Guid stream) => db.Prepare(AgentStreamLive).Bind(stream.ToString("D"));
+
+    public const string AgentLiveStream = "SELECT * FROM \"SyncStreams\" WHERE \"Id\" = ?1 AND \"DeletedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement AgentLiveStreamStatement(CfD1Database db, Guid stream) => db.Prepare(AgentLiveStream).Bind(stream.ToString("D"));
+
+    public const string AgentLivePerson = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"AccountId\" = ?2 AND \"MemberKind\" = 1 AND \"RemovedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement AgentLivePersonStatement(CfD1Database db, Guid space, Guid account) => db.Prepare(AgentLivePerson).Bind(space.ToString("D"), account.ToString("D"));
+
+    public const string AgentMemberRow = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement AgentMemberRowStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(AgentMemberRow).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string AgentLiveMemberOfKind = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"MemberKind\" = ?3 AND \"RemovedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement AgentLiveMemberOfKindStatement(CfD1Database db, Guid space, Guid member, long kind) => db.Prepare(AgentLiveMemberOfKind).Bind(space.ToString("D"), member.ToString("D"), kind);
+
+    public const string AgentIsLiveMember = "SELECT EXISTS (SELECT 1 FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"RemovedAt\" IS NULL) AS \"Value\"";
+    public static CfD1PreparedStatement AgentIsLiveMemberStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(AgentIsLiveMember).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string AgentCountLiveMembers = "SELECT COUNT(*) AS \"Value\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement AgentCountLiveMembersStatement(CfD1Database db, Guid space) => db.Prepare(AgentCountLiveMembers).Bind(space.ToString("D"));
+
+    public const string AgentSpacePeople = "SELECT \"DisplayName\", \"AccountId\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberKind\" = 1 AND \"RemovedAt\" IS NULL AND \"AccountId\" IS NOT NULL";
+    public static CfD1PreparedStatement AgentSpacePeopleStatement(CfD1Database db, Guid space) => db.Prepare(AgentSpacePeople).Bind(space.ToString("D"));
+
+    public const string AgentCountLiveContainers = "SELECT COUNT(*) AS \"Value\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'container' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND \"EntityKey\" IN (SELECT value FROM json_each(?2))";
+    public static CfD1PreparedStatement AgentCountLiveContainersStatement(CfD1Database db, Guid space, string keys) => db.Prepare(AgentCountLiveContainers).Bind(space.ToString("D"), keys);
+
+    public const string AgentTaskStreams = "SELECT DISTINCT \"StreamId\" AS \"Id\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = 'task' AND \"EntityKey\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement AgentTaskStreamsStatement(CfD1Database db, string streams, string task) => db.Prepare(AgentTaskStreams).Bind(streams, task);
+
+    public const string AgentTaskInAnySpace = "SELECT EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"Kind\" = 'task' AND \"e\".\"EntityKey\" = ?1 AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"e\".\"StreamId\" AND \"s\".\"Kind\" = 2)) AS \"Value\"";
+    public static CfD1PreparedStatement AgentTaskInAnySpaceStatement(CfD1Database db, string task) => db.Prepare(AgentTaskInAnySpace).Bind(task);
+
+    public const string AgentClaimedTasks = "SELECT \"EntityKey\" AS \"Id\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'task' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.claim.values.ClaimedById') = ?2";
+    public static CfD1PreparedStatement AgentClaimedTasksStatement(CfD1Database db, Guid stream, string actor) => db.Prepare(AgentClaimedTasks).Bind(stream.ToString("D"), actor);
+
+    public const string AgentClaimCandidates = "SELECT \"e\".\"StreamId\" AS \"StreamId\", \"e\".\"EntityKey\" AS \"EntityKey\", json_extract(\"e\".\"Groups\", '$.claim.values.ClaimExpiresAtUtc') AS \"Until\" FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"Kind\" = 'task' AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND json_extract(\"e\".\"Groups\", '$.claim.values.ClaimedById') IS NOT NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"e\".\"StreamId\" AND \"s\".\"Kind\" = 2 AND \"s\".\"DeletedAt\" IS NULL)";
+    public static CfD1PreparedStatement AgentClaimCandidatesStatement(CfD1Database db) => db.Prepare(AgentClaimCandidates);
+
+    public const string AgentStateBasedOn = "SELECT EXISTS (SELECT 1 FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'space_state' AND \"EntityKey\" = ?2 AND \"PurgedAt\" IS NULL AND CAST(json_extract(\"Groups\", '$.base.values.BaseStatus') AS TEXT) = ?3) AS \"Value\"";
+    public static CfD1PreparedStatement AgentStateBasedOnStatement(CfD1Database db, Guid stream, string key, string status) => db.Prepare(AgentStateBasedOn).Bind(stream.ToString("D"), key, status);
+
+    public const string AgentIssueLink = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'github_issue_link' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.state.values.TaskId') = ?2 AND CAST(json_extract(\"Groups\", '$.state.values.State') AS TEXT) = '0' LIMIT 1";
+    public static CfD1PreparedStatement AgentIssueLinkStatement(CfD1Database db, Guid stream, string task) => db.Prepare(AgentIssueLink).Bind(stream.ToString("D"), task);
+
+    public const string AgentMemberName = "SELECT \"DisplayName\" AS \"Value\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement AgentMemberNameStatement(CfD1Database db, Guid stream, Guid member) => db.Prepare(AgentMemberName).Bind(stream.ToString("D"), member.ToString("D"));
+
+    public const string AgentProfileId = "SELECT \"ProfileId\" AS \"Id\" FROM \"Accounts\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement AgentProfileIdStatement(CfD1Database db, Guid account) => db.Prepare(AgentProfileId).Bind(account.ToString("D"));
+
+    public const string AgentChanges = "SELECT * FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"ActorId\" = ?2 AND \"CreatedAt\" >= ?3 AND \"Op\" = 'upsert' ORDER BY \"Seq\"";
+    public static CfD1PreparedStatement AgentChangesStatement(CfD1Database db, Guid space, Guid agent, long since) => db.Prepare(AgentChanges).Bind(space.ToString("D"), agent.ToString("D"), since);
+
+    public const string AgentChangeBefore = "SELECT EXISTS (SELECT 1 FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"Seq\" < ?4) AS \"Value\"";
+    public static CfD1PreparedStatement AgentChangeBeforeStatement(CfD1Database db, Guid space, string kind, string key, long seq) => db.Prepare(AgentChangeBefore).Bind(space.ToString("D"), kind, key, seq);
+
+    public const string AgentChangeAfter = "SELECT EXISTS (SELECT 1 FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"Seq\" > ?4) AS \"Value\"";
+    public static CfD1PreparedStatement AgentChangeAfterStatement(CfD1Database db, Guid space, string kind, string key, long seq) => db.Prepare(AgentChangeAfter).Bind(space.ToString("D"), kind, key, seq);
+
+    public const string WorkLiveAgentMembers = "SELECT * FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement WorkLiveAgentMembersStatement(CfD1Database db, Guid agent) => db.Prepare(WorkLiveAgentMembers).Bind(agent.ToString("D"));
+
+    public const string WorkLiveSpace = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"StreamId\" = ?1 AND \"e\".\"Kind\" = 'space' AND \"e\".\"PurgedAt\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = ?1 AND \"s\".\"DeletedAt\" IS NULL) LIMIT 1";
+    public static CfD1PreparedStatement WorkLiveSpaceStatement(CfD1Database db, Guid space) => db.Prepare(WorkLiveSpace).Bind(space.ToString("D"));
+
+    public const string WorkContainers = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'container' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement WorkContainersStatement(CfD1Database db, Guid space) => db.Prepare(WorkContainers).Bind(space.ToString("D"));
+
+    public const string WorkTasksByKey = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = 'task' AND \"EntityKey\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL LIMIT 2";
+    public static CfD1PreparedStatement WorkTasksByKeyStatement(CfD1Database db, string streams, string task) => db.Prepare(WorkTasksByKey).Bind(streams, task);
+
+    public const string WorkTaskCreatedBy = "SELECT EXISTS (SELECT 1 FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'task' AND \"EntityKey\" = ?2 AND \"ActorId\" = ?3 AND json_extract(\"Groups\", '$.create') IS NOT NULL) AS \"Value\"";
+    public static CfD1PreparedStatement WorkTaskCreatedByStatement(CfD1Database db, Guid stream, string task, Guid agent) => db.Prepare(WorkTaskCreatedBy).Bind(stream.ToString("D"), task, agent.ToString("D"));
+
+    public const string WorkTasksInLists = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'task' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.place.values.ContainerId') IN (SELECT value FROM json_each(?2))";
+    public static CfD1PreparedStatement WorkTasksInListsStatement(CfD1Database db, Guid stream, string lists) => db.Prepare(WorkTasksInLists).Bind(stream.ToString("D"), lists);
+
+    public const string WorkChildrenOfTask = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.TaskId') = ?3";
+    public static CfD1PreparedStatement WorkChildrenOfTaskStatement(CfD1Database db, Guid stream, string kind, string task) => db.Prepare(WorkChildrenOfTask).Bind(stream.ToString("D"), kind, task);
+
+    public const string WorkEntitiesOfKind = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement WorkEntitiesOfKindStatement(CfD1Database db, Guid stream, string kind) => db.Prepare(WorkEntitiesOfKind).Bind(stream.ToString("D"), kind);
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

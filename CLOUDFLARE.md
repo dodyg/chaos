@@ -1417,6 +1417,29 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
 - **Exit:** the agent conformance tests pass on both. An MCP probe (reuse `spikes/phase3-mcp-http/probe.py` against
   the Worker URL) passes initialize, tools/list and one tools/call.
 
+- **Progress (CF13, local):**
+  - Done: everything in `Sync/AgentEndpoints.cs` (`/v2/agents…`, space agents, pause, person claim, release, takeover and
+    heartbeat) and `/mcp`, over Core's `AgentService` and `AgentWorkService` unchanged. Against `wrangler dev` all 20
+    agent and MCP conformance tests pass, and 144 of 146 conformance tests pass overall (the two left are account
+    deletion, `DELETE /v1/account`).
+  - D1: `AgentQueries.cs` (jsonb paths became `json_extract`), `D1AgentStore.cs` (`D1AgentStore` and `D1AgentUnit` over the
+    space unit of work, so the agent rows and the members a space operation changes commit in one guarded batch;
+    `D1AgentWorkReads`; `D1AgentPush`, the push engine under an agent's identity). `SpaceEndpoints` now builds the real
+    `AgentService` for the space service in place of the refusing stub.
+  - MCP (`Mcp/McpEndpoint.cs`): stateless Streamable HTTP, one JSON-RPC message (or batch) per POST, answered as plain JSON.
+    Methods: `initialize` (echoes a revision it knows of 2025-06-18, 2025-03-26 and 2024-11-05, else 2025-06-18; server
+    name `Chaos`), `ping`, `tools/list`, `tools/call`; notifications answer 202; anything else is -32601. The tool contract
+    is `McpToolSchemas.cs`, a copy of `docs/mcp/tools.json`. Results are the JSON of the Core result records as the text
+    content. Guards (no `Origin`, 401 challenge naming the resource metadata) and the discovery documents were already
+    there from CF5.
+  - Deviations: the tool handlers live in the Worker, not in Core (Chaos.Server stays on the SDK and nothing in Core
+    needed to move for the Worker to run them). `spikes/phase3-mcp-http/probe.py` targets that spike's own server and
+    auth, so it was not reused; the conformance `McpClient` runs the real OAuth flow, `initialize`, `tools/list` and
+    tool calls instead.
+  - Not done: expiring claims (`AgentService.ExpireDueAsync`) needs the cron trigger (CF15); the claim-expiry query is
+    ready. Not checked: a real MCP client (Claude) against deployed staging, and `docs/mcp/tools.json` drift is not
+    tested against `McpToolSchemas.cs`.
+
 ### CF14. Calendar cache (feeds dropped)
 
 - **Dependencies:** CF8, and S9.1.
