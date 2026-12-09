@@ -15,10 +15,17 @@ internal sealed record ErrorWire(
     [property: JsonPropertyName("error")] string Error,
     [property: JsonPropertyName("error_description")] string ErrorDescription);
 
+/// <summary>One message of the development outbox, as <c>GET /__dev/outbox</c> lists it.</summary>
+internal sealed record OutboxWire(
+    [property: JsonPropertyName("to")] string To,
+    [property: JsonPropertyName("subject")] string Subject,
+    [property: JsonPropertyName("body")] string Body);
+
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(TokenWire))]
 [JsonSerializable(typeof(ErrorWire))]
 [JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(OutboxWire[]))]
 internal partial class WorkerJsonContext : JsonSerializerContext;
 
 internal static class WorkerJson

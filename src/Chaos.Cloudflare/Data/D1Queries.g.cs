@@ -22,6 +22,14 @@ public sealed record OAuthAuthorizationRowD1(string Id, string AccountId, string
 
 public sealed record OAuthTokenRowD1(string TokenHash, string AuthorizationId, long CreatedAt, long ExpiresAt, string Kind, long? RedeemedAt);
 
+public sealed record AccountD1(string Id, long CreatedAt, long? DeletedAt, string? DisplayName, string? InboxId, long MembershipVersion, string? PersonalSpaceId, string PrimaryEmail, string? ProfileId, long StorageBytes);
+
+public sealed record AccountLoginD1(string Provider, string Subject, string AccountId, string? Email, long LinkedAt);
+
+public sealed record DevOutboxRowD1(long Id, string Body, long CreatedAt, string Subject, string ToAddress);
+
+public sealed record EmailCodeD1(string Id, long Attempts, string CodeHash, long? ConsumedAt, long CreatedAt, string Email, long ExpiresAt);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -31,6 +39,10 @@ public sealed record OAuthTokenRowD1(string TokenHash, string AuthorizationId, l
 [JsonSerializable(typeof(OAuthClientRowD1))]
 [JsonSerializable(typeof(OAuthAuthorizationRowD1))]
 [JsonSerializable(typeof(OAuthTokenRowD1))]
+[JsonSerializable(typeof(AccountD1))]
+[JsonSerializable(typeof(AccountLoginD1))]
+[JsonSerializable(typeof(DevOutboxRowD1))]
+[JsonSerializable(typeof(EmailCodeD1))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -97,6 +109,36 @@ internal static partial class D1Queries
 
     public const string RevokeOAuthGrant = "UPDATE \"OAuthAuthorizations\" SET \"RevokedAt\" = ?1 WHERE \"Id\" = ?2 AND \"RevokedAt\" IS NULL";
     public static CfD1PreparedStatement RevokeOAuthGrantStatement(CfD1Database db, long now, Guid id) => db.Prepare(RevokeOAuthGrant).Bind(now, id.ToString("D"));
+
+    public const string FindAccountByEmail = "SELECT \"a\".\"Id\", \"a\".\"CreatedAt\", \"a\".\"DeletedAt\", \"a\".\"DisplayName\", \"a\".\"InboxId\", \"a\".\"MembershipVersion\", \"a\".\"PersonalSpaceId\", \"a\".\"PrimaryEmail\", \"a\".\"ProfileId\", \"a\".\"StorageBytes\"\nFROM \"Accounts\" AS \"a\"\nWHERE \"a\".\"PrimaryEmail\" = ?1";
+    public static CfD1PreparedStatement FindAccountByEmailStatement(CfD1Database db, string email) => db.Prepare(FindAccountByEmail).Bind(email);
+
+    public const string FindLiveAccount = "SELECT \"a\".\"Id\", \"a\".\"CreatedAt\", \"a\".\"DeletedAt\", \"a\".\"DisplayName\", \"a\".\"InboxId\", \"a\".\"MembershipVersion\", \"a\".\"PersonalSpaceId\", \"a\".\"PrimaryEmail\", \"a\".\"ProfileId\", \"a\".\"StorageBytes\"\nFROM \"Accounts\" AS \"a\"\nWHERE \"a\".\"Id\" = ?1 AND \"a\".\"DeletedAt\" IS NULL";
+    public static CfD1PreparedStatement FindLiveAccountStatement(CfD1Database db, Guid id) => db.Prepare(FindLiveAccount).Bind(id.ToString("D"));
+
+    public const string FindLoginsOfAccount = "SELECT \"a\".\"Provider\", \"a\".\"Subject\", \"a\".\"AccountId\", \"a\".\"Email\", \"a\".\"LinkedAt\"\nFROM \"AccountLogins\" AS \"a\"\nWHERE \"a\".\"AccountId\" = ?1";
+    public static CfD1PreparedStatement FindLoginsOfAccountStatement(CfD1Database db, Guid account) => db.Prepare(FindLoginsOfAccount).Bind(account.ToString("D"));
+
+    public const string FindAccountLogin = "SELECT \"a\".\"Provider\", \"a\".\"Subject\", \"a\".\"AccountId\", \"a\".\"Email\", \"a\".\"LinkedAt\"\nFROM \"AccountLogins\" AS \"a\"\nWHERE \"a\".\"Provider\" = ?1 AND \"a\".\"Subject\" = ?2";
+    public static CfD1PreparedStatement FindAccountLoginStatement(CfD1Database db, string provider, string subject) => db.Prepare(FindAccountLogin).Bind(provider, subject);
+
+    public const string FindDevOutbox = "SELECT \"d\".\"Id\", \"d\".\"Body\", \"d\".\"CreatedAt\", \"d\".\"Subject\", \"d\".\"ToAddress\"\nFROM \"DevOutbox\" AS \"d\"\nWHERE \"d\".\"ToAddress\" = ?1\nORDER BY \"d\".\"Id\"";
+    public static CfD1PreparedStatement FindDevOutboxStatement(CfD1Database db, string to) => db.Prepare(FindDevOutbox).Bind(to);
+
+    public const string CountEmailCodesSince = "SELECT COUNT(*) AS \"Value\" FROM \"EmailCodes\" WHERE \"Email\" = ?1 AND \"CreatedAt\" > ?2";
+    public static CfD1PreparedStatement CountEmailCodesSinceStatement(CfD1Database db, string email, long since) => db.Prepare(CountEmailCodesSince).Bind(email, since);
+
+    public const string FindLiveEmailCode = "SELECT * FROM \"EmailCodes\" WHERE \"Email\" = ?1 AND \"ConsumedAt\" IS NULL AND \"ExpiresAt\" > ?2 AND \"Attempts\" < 5 ORDER BY \"CreatedAt\" DESC LIMIT 1";
+    public static CfD1PreparedStatement FindLiveEmailCodeStatement(CfD1Database db, string email, long now) => db.Prepare(FindLiveEmailCode).Bind(email, now);
+
+    public const string DeleteEmailCodeById = "DELETE FROM \"EmailCodes\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement DeleteEmailCodeByIdStatement(CfD1Database db, Guid id) => db.Prepare(DeleteEmailCodeById).Bind(id.ToString("D"));
+
+    public const string CountEmailCodeAttempt = "UPDATE \"EmailCodes\" SET \"Attempts\" = \"Attempts\" + 1 WHERE \"Id\" = ?1 AND \"ConsumedAt\" IS NULL AND \"Attempts\" < 5";
+    public static CfD1PreparedStatement CountEmailCodeAttemptStatement(CfD1Database db, Guid id) => db.Prepare(CountEmailCodeAttempt).Bind(id.ToString("D"));
+
+    public const string ConsumeEmailCode = "UPDATE \"EmailCodes\" SET \"ConsumedAt\" = ?1 WHERE \"Id\" = ?2 AND \"ConsumedAt\" IS NULL";
+    public static CfD1PreparedStatement ConsumeEmailCodeStatement(CfD1Database db, long now, Guid id) => db.Prepare(ConsumeEmailCode).Bind(now, id.ToString("D"));
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

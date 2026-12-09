@@ -1,1 +1,5 @@
-# Names only; put the values in .dev.vars (git-ignored) or `wrangler secret put`. Filled in as CF6 adds sign-in.
+# Names only; put the values in .dev.vars (git-ignored) or `wrangler secret put`.
+# Signs the sign-in and antiforgery cookies. Any long random string (for example 64 hex characters).
+CHAOS_COOKIE_KEY=
+# Local development only: write outgoing mail to the DevOutbox table and serve /__dev/outbox. Never in production.
+CHAOS_DEV_OUTBOX=1
