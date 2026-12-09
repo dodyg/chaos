@@ -1,4 +1,6 @@
+using Chaos.Cloudflare.Data;
 using Chaos.Server.Auth;
+using SharpFlare.Bindings;
 using SharpFlare;
 
 namespace Chaos.Cloudflare.Auth;
@@ -19,6 +21,13 @@ internal static class Bearer
         if (principal is not null)
         {
             return (principal, null);
+        }
+
+        // A token of an account that was deleted: say so, as the .NET server does (its tokens outlive the account), so the device drops its data.
+        if (token is not null && (await D1Queries.DeletionTokenRememberedStatement(env.GetD1("DB"), OAuthService.Hash(token), TimeProvider.System.GetUtcNow().ToUnixTimeMilliseconds()).AllAsync())
+            .DeserializeResults(D1JsonContext.Default.ValueRow) is { Count: > 0 } known && known[0].Value != 0)
+        {
+            return (null, ProblemResults.Problem(401, "This account was deleted.", ConnectEndpoints.AccountDeletedCode).WithHeader("www-authenticate", "Bearer"));
         }
 
         return (null, CfResponse.Text("", 401).WithHeader("www-authenticate", "Bearer"));

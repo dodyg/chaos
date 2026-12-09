@@ -14,7 +14,7 @@ public sealed record OAuthGrant(Guid Id, string ClientId, Guid AccountId, Guid? 
 public sealed record OAuthTokenRecord(string TokenHash, Guid GrantId, string Kind, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? RedeemedAt);
 
 /// <summary>Who a bearer token stands for.</summary>
-public sealed record OAuthPrincipal(Guid AccountId, Guid? DeviceId, Guid? AgentId, string ClientId, string Scope);
+public sealed record OAuthPrincipal(Guid AccountId, Guid? DeviceId, Guid? AgentId, string ClientId, string Scope, DateTimeOffset? SignedAt = null);
 
 /// <summary>An OAuth error as the token endpoint shows it (<c>error</c>, <c>error_description</c>).</summary>
 public sealed record OAuthError(string Error, string Description);
@@ -206,7 +206,7 @@ public sealed class OAuthService(IOAuthStore store, TimeProvider clock)
         }
 
         return await store.FindGrantAsync(token.GrantId, ct) is { RevokedAt: null } grant
-            ? new OAuthPrincipal(grant.AccountId, grant.DeviceId, grant.AgentId, grant.ClientId, grant.Scope)
+            ? new OAuthPrincipal(grant.AccountId, grant.DeviceId, grant.AgentId, grant.ClientId, grant.Scope, grant.CreatedAt)
             : null;
     }
 

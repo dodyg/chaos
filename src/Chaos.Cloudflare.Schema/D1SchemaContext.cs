@@ -38,10 +38,11 @@ public sealed class D1SchemaContext : DbContext
     public DbSet<OAuthTokenRow> OAuthTokens => Set<OAuthTokenRow>();
     public DbSet<PendingLinkRow> PendingLinks => Set<PendingLinkRow>();
     public DbSet<StreamLeaseRow> StreamLeases => Set<StreamLeaseRow>();
+    public DbSet<DeletedTokenRow> DeletedTokens => Set<DeletedTokenRow>();
     public DbSet<DevOutboxRow> DevOutbox => Set<DevOutboxRow>();
 
     /// <summary>The tables that exist only on the Worker.</summary>
-    public static readonly string[] WorkerOnlyTables = ["DevOutbox", "OAuthAuthorizations", "OAuthClients", "OAuthTokens", "PendingLinks", "StreamLeases", "WebSessions"];
+    public static readonly string[] WorkerOnlyTables = ["DeletedTokens", "DevOutbox", "OAuthAuthorizations", "OAuthClients", "OAuthTokens", "PendingLinks", "StreamLeases", "WebSessions"];
 
     private readonly string _path;
 
@@ -92,6 +93,7 @@ public sealed class D1SchemaContext : DbContext
         modelBuilder.Entity<OAuthTokenRow>(OAuthToken);
         modelBuilder.Entity<PendingLinkRow>(PendingLink);
         modelBuilder.Entity<StreamLeaseRow>(StreamLease);
+        modelBuilder.Entity<DeletedTokenRow>(DeletedToken);
         modelBuilder.Entity<DevOutboxRow>(DevOutboxMap);
     }
 
@@ -140,6 +142,13 @@ public sealed class D1SchemaContext : DbContext
         e.ToTable("PendingLinks");
         e.HasKey(x => x.Id);
         e.HasIndex(x => x.ExpiresAt).HasDatabaseName("IX_PendingLinks_ExpiresAt");
+    }
+
+    private static void DeletedToken(EntityTypeBuilder<DeletedTokenRow> e)
+    {
+        e.ToTable("DeletedTokens", t => t.HasCheckConstraint("CK_DeletedTokens_Hash", "length(\"TokenHash\") = 64"));
+        e.HasKey(x => x.TokenHash);
+        e.HasIndex(x => x.ExpiresAt).HasDatabaseName("IX_DeletedTokens_ExpiresAt");
     }
 
     private static void StreamLease(EntityTypeBuilder<StreamLeaseRow> e)

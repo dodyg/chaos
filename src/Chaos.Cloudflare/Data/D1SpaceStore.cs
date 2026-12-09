@@ -98,6 +98,7 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
     private readonly Dictionary<Guid, (SpaceInvite Invite, string Signature, bool Added)> _invites = [];
     private readonly Dictionary<Guid, (Account Account, long Original)> _accounts = [];
     private readonly List<AuditEvent> _audits = [];
+    private readonly List<CfD1PreparedStatement> _trailing = [];
     private readonly Dictionary<Guid, (AgentRow Agent, string Signature, bool Added)> _agents = [];
 
     public void Begin()
@@ -108,6 +109,7 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
         _accounts.Clear();
         _audits.Clear();
         _agents.Clear();
+        _trailing.Clear();
     }
 
     private static string Sign(SpaceMember m) => $"{m.Role}|{m.RemovedAt?.UtcTicks}|{m.DisplayName}|{m.GitHubLogin}|{m.AccountId}|{m.JoinedAt.UtcTicks}|{m.InvitedByMemberId}|{m.AllowedContainers}";
@@ -221,6 +223,9 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
 
     public void AddAudit(AuditEvent audit) => _audits.Add(audit);
 
+    /// <summary>A statement that runs last in the commit batch (the deletes of an account removal, after every row change that names what they delete).</summary>
+    internal void AddTrailing(CfD1PreparedStatement statement) => _trailing.Add(statement);
+
     public async Task<SpaceMember?> FindMemberAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
         _members.TryGetValue((spaceId, memberId), out var known) ? known.Member : (await Members(D1Queries.SpaceMemberByKeyStatement(Db, spaceId, memberId))).FirstOrDefault();
 
@@ -322,6 +327,7 @@ internal sealed class D1SpaceUnit(CfD1Database database) : D1SpaceReads(database
 
         statements.AddRange(_audits.Select(audit => D1Queries.InsertAuditEventStatement(Db, audit)));
         _inner.AddRowStatements(statements);
+        statements.AddRange(_trailing);
         await D1SyncPushSession.Commit(Db, statements);
     }
 }

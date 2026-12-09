@@ -16,6 +16,25 @@ namespace Chaos.Cloudflare.Schema.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
+            modelBuilder.Entity("Chaos.Cloudflare.Data.DeletedTokenRow", b =>
+                {
+                    b.Property<string>("TokenHash")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ExpiresAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("TokenHash");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_DeletedTokens_ExpiresAt");
+
+                    b.ToTable("DeletedTokens", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DeletedTokens_Hash", "length(\"TokenHash\") = 64");
+                        });
+                });
+
             modelBuilder.Entity("Chaos.Cloudflare.Data.DevOutboxRow", b =>
                 {
                     b.Property<long>("Id")

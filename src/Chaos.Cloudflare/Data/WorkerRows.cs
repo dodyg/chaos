@@ -78,6 +78,13 @@ public sealed class PendingLinkRow
     public DateTimeOffset ExpiresAt { get; set; }
 }
 
+/// <summary>The hash of an access token of an account that was deleted, kept until the token would have expired, so a device that still holds it is told <c>account-deleted</c> and not just 401.</summary>
+public sealed class DeletedTokenRow
+{
+    public required string TokenHash { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
 /// <summary>A short lease that serializes an operation across several streams (3.4 point 2).</summary>
 public sealed class StreamLeaseRow
 {

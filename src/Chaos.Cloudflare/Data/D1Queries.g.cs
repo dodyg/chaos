@@ -659,6 +659,33 @@ internal static partial class D1Queries
     public const string WorkEntitiesOfKind = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
     public static CfD1PreparedStatement WorkEntitiesOfKindStatement(CfD1Database db, Guid stream, string kind) => db.Prepare(WorkEntitiesOfKind).Bind(stream.ToString("D"), kind);
 
+    public const string DeletionMemberSpaceIds = "SELECT DISTINCT \"SpaceId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"AccountId\" = ?1 ORDER BY \"SpaceId\"";
+    public static CfD1PreparedStatement DeletionMemberSpaceIdsStatement(CfD1Database db, Guid account) => db.Prepare(DeletionMemberSpaceIds).Bind(account.ToString("D"));
+
+    public const string DeletionPersonMemberships = "SELECT * FROM \"SpaceMembers\" WHERE \"AccountId\" = ?1 AND \"MemberKind\" = 1 ORDER BY \"SpaceId\", \"MemberId\"";
+    public static CfD1PreparedStatement DeletionPersonMembershipsStatement(CfD1Database db, Guid account) => db.Prepare(DeletionPersonMemberships).Bind(account.ToString("D"));
+
+    public const string DeletionLivePeers = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"RemovedAt\" IS NULL AND \"AccountId\" <> ?2";
+    public static CfD1PreparedStatement DeletionLivePeersStatement(CfD1Database db, Guid space, Guid except) => db.Prepare(DeletionLivePeers).Bind(space.ToString("D"), except.ToString("D"));
+
+    public const string DeletionUploadsInStream = "SELECT \"AccountId\", \"StreamId\", \"Sha256\" FROM \"BlobUploads\" WHERE \"StreamId\" = ?1";
+    public static CfD1PreparedStatement DeletionUploadsInStreamStatement(CfD1Database db, Guid stream) => db.Prepare(DeletionUploadsInStream).Bind(stream.ToString("D"));
+
+    public const string DeletionDeleteStream = "DELETE FROM \"SyncStreams\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement DeletionDeleteStreamStatement(CfD1Database db, Guid stream) => db.Prepare(DeletionDeleteStream).Bind(stream.ToString("D"));
+
+    public const string DeletionDeleteEmailCodes = "DELETE FROM \"EmailCodes\" WHERE \"Email\" = ?1";
+    public static CfD1PreparedStatement DeletionDeleteEmailCodesStatement(CfD1Database db, string email) => db.Prepare(DeletionDeleteEmailCodes).Bind(email);
+
+    public const string DeletionRememberTokens = "INSERT OR IGNORE INTO \"DeletedTokens\" (\"TokenHash\", \"ExpiresAt\") SELECT \"t\".\"TokenHash\", \"t\".\"ExpiresAt\" FROM \"OAuthTokens\" AS \"t\" JOIN \"OAuthAuthorizations\" AS \"a\" ON \"a\".\"Id\" = \"t\".\"AuthorizationId\" WHERE \"a\".\"AccountId\" = ?1 AND \"t\".\"Kind\" = 'access'";
+    public static CfD1PreparedStatement DeletionRememberTokensStatement(CfD1Database db, Guid account) => db.Prepare(DeletionRememberTokens).Bind(account.ToString("D"));
+
+    public const string DeletionTokenRemembered = "SELECT EXISTS (SELECT 1 FROM \"DeletedTokens\" WHERE \"TokenHash\" = ?1 AND \"ExpiresAt\" > ?2) AS \"Value\"";
+    public static CfD1PreparedStatement DeletionTokenRememberedStatement(CfD1Database db, string hash, long now) => db.Prepare(DeletionTokenRemembered).Bind(hash, now);
+
+    public const string DeletionDeleteAccount = "DELETE FROM \"Accounts\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement DeletionDeleteAccountStatement(CfD1Database db, Guid account) => db.Prepare(DeletionDeleteAccount).Bind(account.ToString("D"));
+
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);
     public const string UpdateAccount = "UPDATE \"Accounts\" SET \"CreatedAt\" = ?1, \"DeletedAt\" = ?2, \"DisplayName\" = ?3, \"InboxId\" = ?4, \"MembershipVersion\" = ?5, \"PersonalSpaceId\" = ?6, \"PrimaryEmail\" = ?7, \"ProfileId\" = ?8, \"StorageBytes\" = ?9 WHERE \"Id\" = ?10";
@@ -728,6 +755,13 @@ internal static partial class D1Queries
     public static CfD1PreparedStatement UpdateBlobUploadRowStatement(CfD1Database db, BlobUploadRow e) => db.Prepare(UpdateBlobUploadRow).Bind(e.AccountId.ToString("D"), (long)e.ByteSize, e.CreatedAt.ToUnixTimeMilliseconds(), e.DeviceId?.ToString("D"), (long)e.PartCount, e.UpdatedAt.ToUnixTimeMilliseconds(), e.StreamId.ToString("D"), e.Sha256);
     public const string DeleteBlobUploadRow = "DELETE FROM \"BlobUploads\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2";
     public static CfD1PreparedStatement DeleteBlobUploadRowStatement(CfD1Database db, BlobUploadRow e) => db.Prepare(DeleteBlobUploadRow).Bind(e.StreamId.ToString("D"), e.Sha256);
+
+    public const string InsertDeletedTokenRow = "INSERT INTO \"DeletedTokens\" (\"TokenHash\", \"ExpiresAt\") VALUES (?1, ?2)";
+    public static CfD1PreparedStatement InsertDeletedTokenRowStatement(CfD1Database db, DeletedTokenRow e) => db.Prepare(InsertDeletedTokenRow).Bind(e.TokenHash, e.ExpiresAt.ToUnixTimeMilliseconds());
+    public const string UpdateDeletedTokenRow = "UPDATE \"DeletedTokens\" SET \"ExpiresAt\" = ?1 WHERE \"TokenHash\" = ?2";
+    public static CfD1PreparedStatement UpdateDeletedTokenRowStatement(CfD1Database db, DeletedTokenRow e) => db.Prepare(UpdateDeletedTokenRow).Bind(e.ExpiresAt.ToUnixTimeMilliseconds(), e.TokenHash);
+    public const string DeleteDeletedTokenRow = "DELETE FROM \"DeletedTokens\" WHERE \"TokenHash\" = ?1";
+    public static CfD1PreparedStatement DeleteDeletedTokenRowStatement(CfD1Database db, DeletedTokenRow e) => db.Prepare(DeleteDeletedTokenRow).Bind(e.TokenHash);
 
     public const string InsertDevOutboxRow = "INSERT INTO \"DevOutbox\" (\"Body\", \"CreatedAt\", \"Subject\", \"ToAddress\") VALUES (?1, ?2, ?3, ?4)";
     public static CfD1PreparedStatement InsertDevOutboxRowStatement(CfD1Database db, DevOutboxRow e) => db.Prepare(InsertDevOutboxRow).Bind(e.Body, e.CreatedAt.ToUnixTimeMilliseconds(), e.Subject, e.ToAddress);

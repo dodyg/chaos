@@ -4,6 +4,7 @@ using Chaos.Server;
 using Chaos.Server.Api;
 using Chaos.Server.Auth;
 using Chaos.Server.Data;
+using Chaos.Server.Sync;
 using SharpFlare;
 using SharpFlare.Bindings;
 
@@ -15,7 +16,7 @@ namespace Chaos.Cloudflare.Auth;
 /// </summary>
 internal static class ApiEndpoints
 {
-    public sealed record Caller(Guid AccountId, Guid DeviceId);
+    public sealed record Caller(Guid AccountId, Guid DeviceId, DateTimeOffset? SignedAt = null);
 
     private static readonly TimeProvider Clock = TimeProvider.System;
 
@@ -23,6 +24,7 @@ internal static class ApiEndpoints
         .Post("/v1/devices", ctx => Guard(ctx, RegisterDevice))
         .Delete("/v1/devices/:id", ctx => Guard(ctx, RevokeDevice))
         .Get("/v1/account", ctx => Guard(ctx, GetAccount))
+        .Delete("/v1/account", ctx => Guard(ctx, DeleteAccount))
         .Post("/v1/account/bind", ctx => Guard(ctx, BindAccount));
 
     /// <summary>The group filters, in the order of <c>MapServiceEndpoints</c>.</summary>
@@ -60,7 +62,7 @@ internal static class ApiEndpoints
 
         var now = Clock.GetUtcNow();
         await D1Queries.TouchDeviceStatement(db, D1Convert.Ms(now), deviceId, D1Convert.Ms(now)).RunAsync();
-        return (new Caller(accountId, deviceId), null);
+        return (new Caller(accountId, deviceId, principal.SignedAt), null);
     }
 
     private static async Task<T?> Body<T>(CfRouteContext ctx, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) where T : class
@@ -111,6 +113,49 @@ internal static class ApiEndpoints
 
         // Another account's device looks the same as one that never existed.
         return await new D1DeviceStore(db).FindAsync(id, default) is { } device && device.AccountId == caller.AccountId ? CfResponse.Text("", 204) : CfResponse.Text("", 404);
+    }
+
+    private static readonly TimeSpan FreshSignInWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>Deletes the account and what the service holds for it (PLAN2 8.6): a sign-in of the last ten minutes and the typed phrase.</summary>
+    private static async Task<CfResponse> DeleteAccount(CfRouteContext ctx, Caller caller, CfD1Database db)
+    {
+        var now = Clock.GetUtcNow();
+        if (caller.SignedAt is not { } signedAt || now - signedAt > FreshSignInWindow)
+        {
+            return ProblemResults.Problem(403, "Sign in again to confirm deleting your account.", "fresh-sign-in-required");
+        }
+
+        string? confirmation = null;
+        try
+        {
+            using var document = JsonDocument.Parse(await ctx.Request.TextAsync());
+            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("confirmation", out var value) && value.ValueKind == JsonValueKind.String)
+            {
+                confirmation = value.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        if (!string.Equals(confirmation?.Trim(), "DELETE", StringComparison.Ordinal))
+        {
+            return ProblemResults.Problem(400, "Type DELETE to confirm.", "confirmation-required");
+        }
+
+        var unit = new D1SpaceUnit(db);
+        var notifier = new Realtime.HubNotifier(ctx.Env, db);
+        var changes = new ServerChangeWriter(unit, Clock, Sync.SyncPushEndpoints.Kinds);
+        var deletion = new AccountDeletion(new D1AccountDeletionStore(db, unit), Blobs.BlobEndpoints.Service(ctx.Env, db), Clock, changes, new HubPublisher(ctx.Env),
+            Sync.AgentEndpoints.Service(ctx.Env, db, unit, changes, notifier));
+        var result = await deletion.DeleteAsync(caller.AccountId, caller.DeviceId, default);
+        if (!result.Deleted && result.TransferFirst.Count > 0)
+        {
+            return ProblemResults.Problem(409, "Transfer ownership of these spaces first: " + string.Join(", ", result.TransferFirst), "transfer-ownership-first");
+        }
+
+        return result.Deleted ? CfResponse.Text("", 204) : CfResponse.Text("", 401);
     }
 
     private static async Task<CfResponse> GetAccount(CfRouteContext ctx, Caller caller, CfD1Database db)

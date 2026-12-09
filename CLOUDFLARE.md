@@ -1420,7 +1420,7 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
 - **Progress (CF13, local):**
   - Done: everything in `Sync/AgentEndpoints.cs` (`/v2/agents…`, space agents, pause, person claim, release, takeover and
     heartbeat) and `/mcp`, over Core's `AgentService` and `AgentWorkService` unchanged. Against `wrangler dev` all 20
-    agent and MCP conformance tests pass, and 144 of 146 conformance tests pass overall (the two left are account
+    agent and MCP conformance tests pass, and 144 of 146 conformance tests pass overall (the two left were account
     deletion, `DELETE /v1/account`).
   - D1: `AgentQueries.cs` (jsonb paths became `json_extract`), `D1AgentStore.cs` (`D1AgentStore` and `D1AgentUnit` over the
     space unit of work, so the agent rows and the members a space operation changes commit in one guarded batch;
@@ -1439,6 +1439,18 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   - Not done: expiring claims (`AgentService.ExpireDueAsync`) needs the cron trigger (CF15); the claim-expiry query is
     ready. Not checked: a real MCP client (Claude) against deployed staging, and `docs/mcp/tools.json` drift is not
     tested against `McpToolSchemas.cs`.
+
+- **Progress (CF13, account deletion):** `DELETE /v1/account` is on the Worker (`Auth/ApiEndpoints.cs`) over Core's
+  `AccountDeletion` unchanged: a sign-in of the last ten minutes (`OAuthPrincipal.SignedAt`, the grant's creation
+  time), the phrase `DELETE`, ownership transfer refused with 409, then one guarded D1 batch. `D1AccountDeletion.cs` is
+  the store; the deletes (spaces left empty, the account row) ride at the end of the space unit's batch and the
+  schema's cascades remove devices, logins, agents, OAuth grants, web sessions and the account's own streams. Blob
+  objects go through `BlobService` after the commit.
+  - Migration `0003_deleted_tokens.sql`: the grants cascade away with the account, so the hashes of its access tokens
+    are copied to `DeletedTokens` in the same batch and `Bearer` answers them 401 `account-deleted` (the .NET server's
+    JWTs outlive the account). Rows are useless after `ExpiresAt`; pruning them is CF15's cron.
+  - Local run: all 146 conformance tests pass except that the two server-sent-event tests (`V1Events_…`,
+    `WebEvents_…`) failed once each in a full run and pass alone; I have not found why (timing under load is my guess).
 
 ### CF14. Calendar cache (feeds dropped)
 
