@@ -13,9 +13,19 @@ switch (command)
 {
     case "generate-migration":
         return GenerateMigration(args.Length > 1 ? args[1] : Path.Combine("src", "Chaos.Cloudflare", "migrations"));
+    case "generate-queries":
+        return GenerateQueries(args.Length > 1 ? args[1] : Path.Combine("src", "Chaos.Cloudflare", "Data", "D1Queries.g.cs"));
     default:
-        Console.Error.WriteLine("usage: generate-migration [outputDir]");
+        Console.Error.WriteLine("usage: generate-migration [outputDir] | generate-queries [outputFile]");
         return 2;
+}
+
+static int GenerateQueries(string outputFile)
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputFile))!);
+    File.WriteAllText(outputFile, QueryGenerator.Generate(), new UTF8Encoding(false));
+    Console.WriteLine($"wrote {outputFile}");
+    return 0;
 }
 
 static int GenerateMigration(string outputDir)
