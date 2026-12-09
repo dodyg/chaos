@@ -1204,6 +1204,8 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   - The freshness test passes.
   - Each generated query is executed at least once by a CF7+ conformance test.
 
+**Progress note 2026-12-09 (CF4, slice 1: schema project, model, first migration).** Added `src/Chaos.Cloudflare.Schema` (`net11.0`, `ChaosAllowEfCore`, EF Core SQLite 10.0.15, not referenced by any runtime project, in `Chaos.slnx`). `D1SchemaContext` maps the 17 Core row tables with the 3.3 rules (Guid as lowercase text, DateTimeOffset as unix milliseconds, jsonb as TEXT, the `~` sha256 checks as `length = 64 AND NOT GLOB '*[^0-9a-f]*'`, the audit identity as AUTOINCREMENT); keys, indexes, foreign keys, delete behaviours and check names are copied from `ChaosDbContext`. `dotnet ef migrations add Initial` produced the EF migration; `generate-migration` (in the project's `Program.cs`) writes `src/Chaos.Cloudflare/migrations/0001_initial.sql` (the delta from the previous migration, EF history table and transactions stripped), wrapped by `eng/cloudflare-schema.ps1 -Name <Name>`. `wrangler d1 migrations apply chaos --local` applied it to an empty database (38 commands, 17 tables). `D1SchemaParityTests` in `Chaos.Server.Tests` (2 pass, no database) fails if the PostgreSQL and D1 models differ in tables, columns, keys, indexes, foreign keys or check names. The query generator, its freshness test and the Worker-only tables are not done. `global.json` was bumped from SDK 11.0.100 to 11.0.101: the machine now has only 11.0.101 and the pin has rollForward disabled, so no build ran (owner chose the bump 2026-12-09).
+
 ### CF5. Worker skeleton
 
 - **Dependencies:** CF1, CF3, CF4.

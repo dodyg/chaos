@@ -1,0 +1,27 @@
+# Adds a D1 schema migration (CLOUDFLARE.md, CF4).
+#
+#   pwsh eng/cloudflare-schema.ps1 -Name AddWebSessions
+#
+# 1. dotnet ef migrations add <Name> on src/Chaos.Cloudflare.Schema (the EF Core SQLite model of D1).
+# 2. Builds it and writes src/Chaos.Cloudflare/migrations/NNNN_<name>.sql (the delta from the previous migration, without
+#    the EF history table or BEGIN/COMMIT). Apply it with wrangler d1 migrations apply <database> --local.
+param(
+    [Parameter(Mandatory = $true)][string]$Name
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
+    $project = "src/Chaos.Cloudflare.Schema"
+    dotnet tool restore | Out-Null
+    dotnet ef migrations add $Name --project $project --output-dir Migrations
+    if ($LASTEXITCODE -ne 0) { throw "dotnet ef migrations add failed." }
+    dotnet build $project -c Release | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The schema project did not build." }
+    dotnet run --project $project -c Release --no-build -- generate-migration
+    if ($LASTEXITCODE -ne 0) { throw "generate-migration failed." }
+}
+finally {
+    Pop-Location
+}

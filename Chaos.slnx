@@ -7,6 +7,7 @@
   <Project Path="src/Chaos.ServiceDefaults/Chaos.ServiceDefaults.csproj" />
   <Project Path="src/Chaos.Server.Core/Chaos.Server.Core.csproj" />
   <Project Path="src/Chaos.Server/Chaos.Server.csproj" />
+  <Project Path="src/Chaos.Cloudflare.Schema/Chaos.Cloudflare.Schema.csproj" />
   <Project Path="src/Chaos.AppHost/Chaos.AppHost.csproj" />
   <Project Path="src/Chaos.Desktop.Windows/Chaos.Desktop.Windows.csproj" />
   <Project Path="src/Chaos.Desktop/Chaos.Desktop.csproj" />

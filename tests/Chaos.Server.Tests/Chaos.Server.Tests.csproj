@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Chaos.Server\Chaos.Server.csproj" />
+    <!-- The D1 model is compared with the PostgreSQL model (D1SchemaParityTests). -->
+    <ProjectReference Include="..\..\src\Chaos.Cloudflare.Schema\Chaos.Cloudflare.Schema.csproj" />
     <!-- The desktop service client is tested against the in-process server (PLAN2 P12 item 6). -->
     <ProjectReference Include="..\..\src\Chaos.Infrastructure\Chaos.Infrastructure.csproj" />
   </ItemGroup>
