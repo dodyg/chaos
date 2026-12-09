@@ -85,6 +85,8 @@ export function Settings({
   api = shellRpc,
   updatesApi = updatesRpc,
   initialTab,
+  activeTab,
+  onTabChange,
   onSaved,
   onNavigate,
   onGitHubSynced,
@@ -94,6 +96,8 @@ export function Settings({
   api?: Api;
   updatesApi?: UpdatesApi;
   initialTab?: string;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
   onSaved: (zoneChanged: boolean) => void;
   onGitHubSynced?: () => void;
   onCalendarsChanged?: () => void;
@@ -109,7 +113,9 @@ export function Settings({
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [tab, setTab] = React.useState(initialTab ?? "general");
+  const [localTab, setLocalTab] = React.useState(initialTab ?? "general");
+  const tab = activeTab ?? localTab;
+  const setTab = onTabChange ?? setLocalTab;
   const [update, setUpdate] = React.useState<UpdateCheckResponse | null>(null);
   const [checking, setChecking] = React.useState(false);
   const [workWeek, setWorkWeek] = React.useState(loadWorkWeek);

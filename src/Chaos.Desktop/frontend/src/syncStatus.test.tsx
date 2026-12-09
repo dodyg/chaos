@@ -95,6 +95,17 @@ test("every state has its own wording and the indicator opens Settings when clic
   }
 });
 
+test("the compact account indicator exposes its status on keyboard focus and opens Account", async () => {
+  let opened = false;
+  render(<SyncIndicator compact api={fake(status({ kind: "SignedOut" })).api} onOpen={() => (opened = true)} />);
+  const indicator = await screen.findByRole("button", { name: /Account.*Signed out/ });
+  await userEvent.tab();
+  assert.equal(document.activeElement, indicator);
+  assert.equal((await screen.findByRole("tooltip")).textContent, "Signed out");
+  await userEvent.keyboard("{Enter}");
+  assert.equal(opened, true);
+});
+
 test("the indicator follows the engine as the status changes", async () => {
   const { api, state } = fake(status({ kind: "Syncing" }));
   render(<SyncIndicator api={api} onOpen={() => {}} />);

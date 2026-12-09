@@ -158,7 +158,7 @@ export function Summaries({
   const [local, setLocal] = React.useState(0);
 
   React.useEffect(() => {
-    if (openId) setSelectedId(openId);
+    setSelectedId(openId);
   }, [openId]);
   React.useEffect(() => {
     setDate((current) => current || today);

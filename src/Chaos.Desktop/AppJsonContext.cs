@@ -590,6 +590,7 @@ using NeoAstra.Rpc;
 [JsonSerializable(typeof(DaySummaryResponse))]
 [JsonSerializable(typeof(DayOpenRequest))]
 [JsonSerializable(typeof(DayOpenResponse))]
+[JsonSerializable(typeof(DayDiaryUpdateDto))]
 [JsonSerializable(typeof(DaySuggestionsRequest))]
 [JsonSerializable(typeof(DaySuggestionResponse))]
 [JsonSerializable(typeof(DaySuggestionsResponse))]

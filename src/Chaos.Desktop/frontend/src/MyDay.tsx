@@ -1,5 +1,5 @@
 import React from "react";
-import { DateText } from "./dates";
+import { addDays, DateText } from "./dates";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TaskStaleness } from "./TaskStaleness";
 import { TaskContextMenu } from "./TaskContextMenu";
@@ -9,6 +9,7 @@ import {
   type CalendarMeetingDto,
   type waitingRpc,
   type DayClockResponse,
+  type DayDiaryUpdateDto,
   type DaySuggestionResponse,
   type DaySummaryResponse,
   type pageRpc,
@@ -20,26 +21,31 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   CalendarArrowUp,
+  CalendarDays,
   Check,
   Copy,
   ImagePlus,
   ListPlus,
+  Minus,
   NotebookPen,
   Pencil,
   Trash2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Eye,
+  FileText,
   FolderKanban,
   Lightbulb,
   Plus,
-  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { Count, EmptyState, InlineError, PageHeader, PriorityBadge, StatusBadge, isFinished, label } from "@/components/common";
 import { createLatestRequest } from "./latestRequest";
 import { useDragReorder } from "./dragReorder";
@@ -63,12 +69,7 @@ import { CategoryEdge, asCategory, categories, categoryIcon, categoryTone, laneT
 
 const operationId = () => crypto.randomUUID();
 
-/** Adds whole days to a yyyy-MM-dd local date (calendar arithmetic, no time zone involved). */
-export function addDays(date: string, days: number) {
-  const [year, month, day] = date.split("-").map(Number);
-  const value = new Date(Date.UTC(year, month - 1, day + days));
-  return value.toISOString().slice(0, 10);
-}
+export { addDays } from "./dates";
 
 /** Delay before checking the local date again: just after the next local midnight, and at least once a minute (resume, sleep, zone changes). */
 export function nextCheckDelay(clock: DayClockResponse, now = Date.now()) {
@@ -271,6 +272,7 @@ export function MyDay({
   onSetCategory,
   onSetPriority,
   onOpenDailyPage,
+  onOpenTask,
 }: {
   clock: DayClockResponse | null;
   revision: number;
@@ -293,21 +295,34 @@ export function MyDay({
   onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** Opens the daily page of the shown day. */
   onOpenDailyPage?: (date: string) => void;
+  onOpenTask?: (id: string) => void;
 }) {
   const today = clock?.today ?? null;
+  const zone = clock?.zoneId;
   const [day, setDay] = React.useState<string | null>(today);
   const [dailyPage, setDailyPage] = React.useState<{ date: string; body: string; error?: string } | null>(null);
   const [summary, setSummary] = React.useState<DaySummaryResponse | null>(null);
+  const [diary, setDiary] = React.useState<{ date: string; zone: string; entries: readonly DayDiaryUpdateDto[] } | null>(null);
   const [open, setOpen] = React.useState<QueryRowResponse[]>([]);
   const [finished, setFinished] = React.useState<QueryRowResponse[]>([]);
-  const [suggestions, setSuggestions] = React.useState<DaySuggestionResponse[]>([]);
+  const [suggestionRequest, setSuggestionRequest] = React.useState<
+    | { date: string; status: "loading" }
+    | { date: string; status: "ready"; items: readonly DaySuggestionResponse[] }
+    | { date: string; status: "error"; message: string }
+    | null
+  >(null);
   const [error, setError] = React.useState<string | null>(null);
   const [working, setWorking] = React.useState(false);
   const [local, setLocal] = React.useState(0);
   const [laneDrop, setLaneDrop] = React.useState<Category | null>(null);
   const [showBackground, setShowBackground] = React.useState(false);
+  const [showDiary, setShowDiary] = React.useState(false);
+  const [showMeetings, setShowMeetings] = React.useState(true);
+  const [showDailyPage, setShowDailyPage] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
+  const [collapsedSections, setCollapsedSections] = React.useState(() => new Set<string>());
+  const sectionBodyId = React.useId();
   const [newSection, setNewSection] = React.useState<string | null>(null);
   const [renaming, setRenaming] = React.useState<{ id: string; name: string } | null>(null);
   const requests = React.useRef(createLatestRequest());
@@ -351,21 +366,17 @@ export function MyDay({
         setError(opened.error?.message ?? "Could not open this day.");
         return;
       }
-      const [rows, done, suggested] = await Promise.all([
-        queryApi.run(dayRequest(day, false, focus)),
-        queryApi.run(dayRequest(day, true, focus)),
-        day === today ? api.suggestions({}) : Promise.resolve(null),
-      ]);
+      const [rows, done] = await Promise.all([queryApi.run(dayRequest(day, false, focus)), queryApi.run(dayRequest(day, true, focus))]);
       if (!isCurrent()) return;
       setSummary(opened.day);
+      setDiary({ date: opened.day.date, zone: opened.day.clock.zoneId, entries: opened.diaryUpdates ?? [] });
       if (!rows.ok) setError(rows.error?.message ?? "Could not load this day.");
       setOpen(rows.ok ? [...rows.rows] : []);
       setFinished(done.ok ? [...done.rows] : []);
-      setSuggestions(suggested?.ok ? [...suggested.suggestions] : []);
     })().catch((e: unknown) => {
       if (isCurrent()) setError(String(e));
     });
-  }, [api, queryApi, day, today, revision, local, focus]);
+  }, [api, queryApi, day, today, zone, revision, local, focus]);
 
   async function change(action: () => ReturnType<typeof api.add>, failure: string, notify = true) {
     if (working || busy) return;
@@ -377,6 +388,7 @@ export function MyDay({
       if (result.day) setSummary(result.day);
       setLocal((value) => value + 1);
       if (notify) onChanged();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : failure);
     } finally {
@@ -393,6 +405,12 @@ export function MyDay({
   const editable = day >= today;
   const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
   const dailyBody = currentDailyPage?.body ?? "";
+  const hasDailyPage = dailyBody.trim().length > 0;
+  const meetingSummary = summary?.date === day && summary.meetings?.length ? summary : null;
+  const diaryUpdates =
+    showDiary && diary?.date === day && diary.zone === zone
+      ? diary.entries.filter((entry) => !focus || (asCategory(entry.category) ?? "Personal") === focus)
+      : null;
   const tomorrow = addDays(day, 1);
   const canCarry = tomorrow >= today && open.length > 0;
   const disabled = busy || working;
@@ -456,14 +474,38 @@ export function MyDay({
     }
   }
   const title = day === today ? "My Day" : day === addDays(today, -1) ? "Yesterday" : day === addDays(today, 1) ? "Tomorrow" : day;
-  const add = (taskId: string) =>
-    change(() => api.add({ operationId: operationId(), date: day, taskId }), "Could not add the task to My Day.");
+  async function add(date: string, taskId: string) {
+    const added = await change(() => api.add({ operationId: operationId(), date, taskId }), "Could not add the task to My Day.");
+    if (added) {
+      setSuggestionRequest((current) =>
+        current?.date === date && current.status === "ready"
+          ? { ...current, items: current.items.filter((item) => item.task.id !== taskId) }
+          : current,
+      );
+    }
+  }
   const order = open.map((row) => row.task.id);
   const move = (taskId: string, index: number) => {
     if (!editable || disabled || index < 0 || index >= order.length || order[index] === taskId) return;
     void change(() => api.move({ operationId: operationId(), date: day, taskId, index }), "Could not reorder My Day.", false);
   };
-  const shownSuggestions = focus ? suggestions.filter((item) => categoryOf(item.task) === focus) : suggestions;
+  const currentSuggestions = suggestionRequest?.date === day ? suggestionRequest : null;
+  const suggestions = currentSuggestions?.status === "ready" ? currentSuggestions.items : [];
+  const chosenTaskIds = new Set([...open, ...finished].map((row) => row.task.id));
+  const shownSuggestions = suggestions.filter((item) => !chosenTaskIds.has(item.task.id) && (!focus || categoryOf(item.task) === focus));
+
+  async function getSuggestions(date: string) {
+    const pending = { date, status: "loading" } as const;
+    setSuggestionRequest(pending);
+    try {
+      const result = await api.suggestions({});
+      if (!result.ok) throw new Error(result.error?.message ?? "Could not load suggestions.");
+      setSuggestionRequest((current) => (current === pending ? { date, status: "ready", items: result.suggestions } : current));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load suggestions.";
+      setSuggestionRequest((current) => (current === pending ? { date, status: "error", message } : current));
+    }
+  }
   const totals = laneTotals(open.map((row) => row.task));
   // Lanes appear when the day mixes Work and Personal; a single-category day stays one list.
   const mixed = new Set(open.map((row) => categoryOf(row.task))).size > 1;
@@ -509,6 +551,7 @@ export function MyDay({
             busy={disabled}
             onOpen={onOpen}
             onView={onView}
+            onDiaryAdded={onChanged}
             onSetStatus={editable ? onSetStatus : undefined}
             onSetCategory={onSetCategory}
             onSetPriority={editable ? onSetPriority : undefined}
@@ -528,14 +571,14 @@ export function MyDay({
             }
           >
             {editable && (
-              <div className="flex gap-0.5">
+              <IconTooltip label="Remove from My Day">
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground"
                   disabled={disabled}
-                  aria-label={`Remove ${row.task.title} from this day`}
-                  title="Remove from this day"
+                  aria-label={`Remove ${row.task.title} from My Day`}
                   onClick={() =>
                     void change(
                       () => api.remove({ operationId: operationId(), date: day, taskId: row.task.id }),
@@ -543,9 +586,9 @@ export function MyDay({
                     )
                   }
                 >
-                  <X />
+                  <Minus aria-hidden="true" />
                 </Button>
-              </div>
+              </IconTooltip>
             )}
           </DayRow>
         ))}
@@ -554,7 +597,7 @@ export function MyDay({
   };
 
   return (
-    <>
+    <TooltipProvider delayDuration={350}>
       <PageHeader
         eyebrow={day === today ? "Today" : "My Day"}
         title={title}
@@ -566,89 +609,133 @@ export function MyDay({
               : `A look back at ${longDate(day)}. Earlier days are kept as they were.`
         }
         actions={
-          <nav aria-label="Day" className="flex items-center gap-1">
-            {background && onBackgroundChange && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <nav aria-label="Day navigation" className="inline-flex items-center gap-1 rounded-lg border bg-card/70 p-0.5">
               <Button
                 type="button"
-                variant={showBackground ? "secondary" : "ghost"}
+                variant="ghost"
                 size="icon-sm"
-                className="mr-1 text-muted-foreground"
-                aria-label="My Day background"
-                title="Change the My Day background"
-                aria-expanded={showBackground}
-                aria-controls="day-background-settings"
-                onClick={() => setShowBackground((value) => !value)}
+                aria-label="Previous day"
+                disabled={working}
+                onClick={() => setDay(addDays(day, -1))}
               >
-                <ImagePlus />
+                <ChevronLeft />
               </Button>
-            )}
-            {onOpenDailyPage && (
+              <Button
+                type="button"
+                variant={day === today ? "secondary" : "outline"}
+                size="sm"
+                disabled={working || day === today}
+                onClick={() => setDay(today)}
+              >
+                Today
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Next day"
+                disabled={working}
+                onClick={() => setDay(addDays(day, 1))}
+              >
+                <ChevronRight />
+              </Button>
+            </nav>
+            <div role="group" aria-label="Day actions" className="flex flex-wrap items-center gap-1">
+              {onOpenDailyPage && !hasDailyPage && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => onOpenDailyPage(day)}>
+                  <NotebookPen aria-hidden="true" />
+                  Open daily page
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="mr-1"
-                title={day === today ? "Write on today's page" : "Open this day's page"}
-                onClick={() => onOpenDailyPage(day)}
+                title="Add a section to organize the tasks on My Day"
+                disabled={!editable || disabled}
+                onClick={() => setNewSection("")}
               >
-                <NotebookPen />
-                {day === today ? "Today's page" : "Day page"}
+                <ListPlus />
+                Section
               </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="mr-1"
-              title="Add a section to organize the tasks on My Day"
-              disabled={!editable || disabled}
-              onClick={() => setNewSection("")}
-            >
-              <ListPlus />
-              Section
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="mr-1"
-              title="Copy this day's meetings, notes and tasks as Markdown"
-              disabled={summary?.date !== day || (!!pageApi && !currentDailyPage)}
-              onClick={() => void copyDay()}
-            >
-              {copied ? <Check /> : <Copy />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Previous day"
-              disabled={working}
-              onClick={() => setDay(addDays(day, -1))}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              type="button"
-              variant={day === today ? "secondary" : "outline"}
-              size="sm"
-              disabled={working || day === today}
-              onClick={() => setDay(today)}
-            >
-              Today
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Next day"
-              disabled={working}
-              onClick={() => setDay(addDays(day, 1))}
-            >
-              <ChevronRight />
-            </Button>
-          </nav>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                title="Copy this day's meetings, notes and tasks as Markdown"
+                disabled={summary?.date !== day || (!!pageApi && !currentDailyPage)}
+                onClick={() => void copyDay()}
+              >
+                {copied ? <Check /> : <Copy />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <div role="group" aria-label="My Day display" className="flex items-center gap-1 border-l pl-2">
+              {background && onBackgroundChange && (
+                <IconTooltip label="Change My Day background">
+                  <Button
+                    type="button"
+                    variant={showBackground ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="My Day background"
+                    aria-expanded={showBackground}
+                    aria-controls="day-background-settings"
+                    onClick={() => setShowBackground((value) => !value)}
+                  >
+                    <ImagePlus aria-hidden="true" />
+                  </Button>
+                </IconTooltip>
+              )}
+              <IconTooltip label="Diary updates">
+                <Button
+                  type="button"
+                  variant={showDiary ? "secondary" : "ghost"}
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                  aria-label="Diary updates"
+                  aria-expanded={showDiary}
+                  aria-controls="day-diary-updates"
+                  onClick={() => setShowDiary((value) => !value)}
+                >
+                  <BookOpen aria-hidden="true" />
+                </Button>
+              </IconTooltip>
+              {hasDailyPage && (
+                <IconTooltip label={showDailyPage ? "Hide daily page" : "Show daily page"}>
+                  <Button
+                    type="button"
+                    variant={showDailyPage ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="Daily page preview"
+                    aria-expanded={showDailyPage}
+                    aria-controls="day-daily-page"
+                    onClick={() => setShowDailyPage((value) => !value)}
+                  >
+                    <FileText aria-hidden="true" />
+                  </Button>
+                </IconTooltip>
+              )}
+              {meetingSummary && (
+                <IconTooltip label={showMeetings ? "Hide meetings" : "Show meetings"}>
+                  <Button
+                    type="button"
+                    variant={showMeetings ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="Meetings"
+                    aria-expanded={showMeetings}
+                    aria-controls="day-meetings"
+                    onClick={() => setShowMeetings((value) => !value)}
+                  >
+                    <CalendarDays aria-hidden="true" />
+                  </Button>
+                </IconTooltip>
+              )}
+            </div>
+          </div>
         }
       />
 
@@ -716,21 +803,61 @@ export function MyDay({
         </div>
       )}
 
-      {summary && (
-        <MeetingsToday
-          meetings={summary.meetings ?? []}
-          busyMinutes={summary.busyMinutes}
-          freeMinutes={summary.freeMinutes}
-          doNotFit={summary.meetingsDontFit}
-          remainingMinutes={summary.remainingMinutes}
-        />
+      {diaryUpdates && (
+        <section id="day-diary-updates" aria-label="Diary updates" className="grid gap-2 rounded-lg border bg-card p-3">
+          <h2 className="flex items-center gap-2 font-semibold">
+            Diary updates <Count>{diaryUpdates.length}</Count>
+          </h2>
+          {diaryUpdates.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No diary updates for this day.</p>
+          ) : (
+            <ol className="divide-y">
+              {diaryUpdates.map((entry) => (
+                <li key={entry.id} className="grid min-w-0 gap-1 py-2 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-baseline gap-x-3">
+                    <time dateTime={entry.entryAtUtc} className="text-xs tabular-nums text-muted-foreground">
+                      {entry.localTime.slice(0, 5)}
+                    </time>
+                    {onOpenTask ? (
+                      <button
+                        type="button"
+                        className="break-words text-left text-sm font-medium hover:underline"
+                        onClick={() => onOpenTask(entry.taskId)}
+                      >
+                        {entry.taskTitle}
+                      </button>
+                    ) : (
+                      <span className="break-words text-sm font-medium">{entry.taskTitle}</span>
+                    )}
+                  </div>
+                  <MarkdownPreview source={entry.markdown} links={links} compact className="text-sm" />
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
+      {meetingSummary && (
+        <div id="day-meetings" hidden={!showMeetings}>
+          <MeetingsToday
+            meetings={meetingSummary.meetings ?? []}
+            busyMinutes={meetingSummary.busyMinutes}
+            freeMinutes={meetingSummary.freeMinutes}
+            doNotFit={meetingSummary.meetingsDontFit}
+            remainingMinutes={meetingSummary.remainingMinutes}
+          />
+        </div>
       )}
       {currentDailyPage?.error && <p className="text-sm text-muted-foreground">Daily page unavailable. {currentDailyPage.error}</p>}
-      {dailyBody.trim() && (
-        <section aria-label="Daily page" className="grid gap-2 rounded-lg border bg-card p-3">
-          <h2 className="font-semibold">Daily page</h2>
-          <MarkdownPreview source={dailyBody} links={links} />
-        </section>
+      {hasDailyPage && (
+        <DailyPagePreview
+          key={day}
+          body={dailyBody}
+          links={links}
+          visible={showDailyPage}
+          onOpen={onOpenDailyPage ? () => onOpenDailyPage(day) : undefined}
+        />
       )}
 
       {newSection !== null && (
@@ -757,78 +884,101 @@ export function MyDay({
       {open.length === 0 && !sectioned ? (
         <EmptyState title={editable ? "Nothing chosen yet." : "Nothing was left open on this day."}>
           {day === today
-            ? "Pick from the suggestions below or add a task from its editor."
+            ? "Add a task from its editor."
             : editable
               ? "Carry tasks over or add them from a task's editor."
               : "Finished tasks are listed below."}
         </EmptyState>
       ) : sectioned ? (
         <div className="grid gap-4">
-          {sectionGroups.map(({ section, rows }, position) => (
-            <section
-              key={section?.id ?? "none"}
-              aria-label={section ? `${section.name} section` : "Tasks without a section"}
-              {...sectionDropTarget(section?.id ?? null)}
-              className={cn(
-                "grid gap-1.5 rounded-lg py-1 transition-colors",
-                sectionDrop === (section?.id ?? "") && "bg-accent/40 ring-1 ring-primary",
-              )}
-            >
-              {section ? (
-                <div className="flex items-center gap-1 border-b pb-1">
-                  {renaming?.id === section.id ? (
-                    <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2" aria-label={`Rename ${section.name}`}>
-                      <input
-                        autoFocus
-                        value={renaming.name}
-                        maxLength={maxSectionName}
-                        aria-label="Section name"
-                        className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                        onChange={(event) => setRenaming({ id: section.id, name: event.target.value })}
-                        onKeyDown={(event) => event.key === "Escape" && setRenaming(null)}
-                      />
-                      <Button type="submit" size="sm" disabled={!renaming.name.trim()}>
-                        Save
-                      </Button>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(null)}>
-                        Cancel
-                      </Button>
-                    </form>
-                  ) : (
-                    <>
-                      <h3 className="flex min-w-0 flex-1 items-center text-xs font-semibold tracking-wider text-muted-foreground uppercase [overflow-wrap:anywhere]">
-                        {section.name}
-                        <Count>{rows.length}</Count>
-                      </h3>
-                      {editable && (
-                        <SectionActions
-                          section={section}
-                          first={position === 1}
-                          last={position === sectionGroups.length - 1}
-                          onMove={(offset) => void saveSections(moveSection(sections, section.id, offset))}
-                          onRename={() => setRenaming({ id: section.id, name: section.name })}
-                          onDelete={() => void saveSections(removeSection(sections, section.id))}
+          {sectionGroups.map(({ section, rows }, position) => {
+            const sectionId = section?.id ?? null;
+            const name = section?.name ?? "No section";
+            const collapseKey = `${day}|${sectionId ?? ""}`;
+            const expanded = !collapsedSections.has(collapseKey);
+            const bodyId = `${sectionBodyId}-${position}`;
+            return (
+              <section
+                key={section?.id ?? "none"}
+                aria-label={section ? `${name} section` : "Tasks without a section"}
+                {...sectionDropTarget(sectionId)}
+                className={cn(
+                  "grid gap-1.5 rounded-lg py-1 transition-colors",
+                  sectionDrop === (sectionId ?? "") && "bg-accent/40 ring-1 ring-primary",
+                )}
+              >
+                {(section || rows.length > 0) && (
+                  <div className="flex items-center gap-1 border-b pb-1">
+                    {section && renaming?.id === section.id ? (
+                      <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2" aria-label={`Rename ${name}`}>
+                        <input
+                          autoFocus
+                          value={renaming.name}
+                          maxLength={maxSectionName}
+                          aria-label="Section name"
+                          className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          onChange={(event) => setRenaming({ id: section.id, name: event.target.value })}
+                          onKeyDown={(event) => event.key === "Escape" && setRenaming(null)}
                         />
-                      )}
-                    </>
-                  )}
+                        <Button type="submit" size="sm" disabled={!renaming.name.trim()}>
+                          Save
+                        </Button>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(null)}>
+                          Cancel
+                        </Button>
+                      </form>
+                    ) : (
+                      <>
+                        <h3 className="min-w-0 flex-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            aria-expanded={expanded}
+                            aria-controls={bodyId}
+                            onClick={() =>
+                              setCollapsedSections((current) => {
+                                const next = new Set(current);
+                                if (next.has(collapseKey)) next.delete(collapseKey);
+                                else next.add(collapseKey);
+                                return next;
+                              })
+                            }
+                          >
+                            {expanded ? (
+                              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+                            ) : (
+                              <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+                            )}
+                            <span className="[overflow-wrap:anywhere]">{name}</span>
+                            <Count>{rows.length}</Count>
+                          </button>
+                        </h3>
+                        {section && editable && (
+                          <SectionActions
+                            section={section}
+                            first={position === 1}
+                            last={position === sectionGroups.length - 1}
+                            onMove={(offset) => void saveSections(moveSection(sections, section.id, offset))}
+                            onRename={() => setRenaming({ id: section.id, name })}
+                            onDelete={() => void saveSections(removeSection(sections, section.id))}
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                <div id={bodyId} hidden={!expanded} className="empty:hidden [&[hidden]]:hidden">
+                  {rows.length === 0
+                    ? section && (
+                        <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
+                          Nothing here yet.{editable && " Drag a task here or use its right-click menu."}
+                        </p>
+                      )
+                    : rowList(rows, section ? `${name} tasks` : "Tasks without a section", `${day}|section|${sectionId ?? "none"}`)}
                 </div>
-              ) : (
-                rows.length > 0 && (
-                  <h3 className="flex items-center border-b pb-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                    No section<Count>{rows.length}</Count>
-                  </h3>
-                )
-              )}
-              {rows.length === 0
-                ? section && (
-                    <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">
-                      Nothing here yet.{editable && " Drag a task here or use its right-click menu."}
-                    </p>
-                  )
-                : rowList(rows, section ? `${section.name} tasks` : "Tasks without a section", `${day}|section|${section?.id ?? "none"}`)}
-            </section>
-          ))}
+              </section>
+            );
+          })}
         </div>
       ) : lanes ? (
         <div className="grid gap-4">
@@ -907,6 +1057,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onDiaryAdded={onChanged}
                 onSetStatus={editable ? onSetStatus : undefined}
                 onSetCategory={onSetCategory}
                 onSetPriority={editable ? onSetPriority : undefined}
@@ -916,7 +1067,26 @@ export function MyDay({
         </details>
       )}
 
-      {day === today && shownSuggestions.length === 0 && (
+      {day === today && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || currentSuggestions?.status === "loading"}
+            onClick={() => void getSuggestions(day)}
+          >
+            <Lightbulb />
+            {currentSuggestions?.status === "loading" ? "Getting suggestions…" : "Get suggestions"}
+          </Button>
+        </div>
+      )}
+      {day === today && currentSuggestions?.status === "error" && (
+        <p className="px-1 text-sm text-destructive" role="alert">
+          {currentSuggestions.message}
+        </p>
+      )}
+      {day === today && currentSuggestions?.status === "ready" && shownSuggestions.length === 0 && (
         <p className="inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground" role="status">
           <Lightbulb className="size-3.5" />
           {focus && suggestions.length > 0 ? `No ${focus.toLowerCase()} suggestions right now.` : "No suggestions right now."}
@@ -939,6 +1109,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onDiaryAdded={onChanged}
                 onSetPriority={onSetPriority}
                 badge={<Badge variant="outline">{reasonText[item.reason] ?? item.reason}</Badge>}
               >
@@ -948,7 +1119,7 @@ export function MyDay({
                   size="sm"
                   disabled={disabled}
                   aria-label={`Add ${item.task.title} to My Day`}
-                  onClick={() => void add(item.task.id)}
+                  onClick={() => void add(day, item.task.id)}
                 >
                   <Plus />
                   Add
@@ -958,7 +1129,74 @@ export function MyDay({
           </ol>
         </section>
       )}
-    </>
+    </TooltipProvider>
+  );
+}
+
+function DailyPagePreview({
+  body,
+  links,
+  visible,
+  onOpen,
+}: {
+  body: string;
+  links?: MarkdownLinks;
+  visible: boolean;
+  onOpen?: () => void;
+}) {
+  const preview = React.useRef<HTMLDivElement>(null);
+  const content = React.useRef<HTMLDivElement>(null);
+  const previewId = React.useId();
+  const [expanded, setExpanded] = React.useState(false);
+  const [overflows, setOverflows] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const box = preview.current;
+    const markdown = content.current;
+    if (!visible || !box || !markdown || expanded) return;
+    const measure = () => setOverflows(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(markdown);
+    return () => observer.disconnect();
+  }, [body, expanded, visible]);
+
+  return (
+    <section
+      id="day-daily-page"
+      aria-label="Daily page"
+      hidden={!visible}
+      className="grid gap-2 rounded-lg border bg-card p-3 [&[hidden]]:hidden"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Daily page</h2>
+        {onOpen && (
+          <Button type="button" variant="outline" size="xs" onClick={onOpen}>
+            <NotebookPen aria-hidden="true" />
+            Open daily page
+          </Button>
+        )}
+      </div>
+      <div id={previewId} ref={preview} data-slot="daily-page-preview" className={cn(!expanded && "max-h-16 overflow-hidden")}>
+        <div ref={content} inert={!expanded && overflows}>
+          <MarkdownPreview source={body} links={links} compact />
+        </div>
+      </div>
+      {(expanded || overflows) && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="justify-self-start"
+          aria-expanded={expanded}
+          aria-controls={previewId}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </section>
   );
 }
 
@@ -1008,6 +1246,7 @@ function DayRow({
   busy,
   onOpen,
   onView,
+  onDiaryAdded,
   onSetStatus,
   onSetCategory,
   onSetPriority,
@@ -1028,6 +1267,7 @@ function DayRow({
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
   onSetPriority?: (task: TaskResponse, priority: string) => void;
+  onDiaryAdded: () => void;
   /** My Day sections to offer in the context menu; omitted when there are none or the day is read-only. */
   sections?: readonly DaySection[];
   sectionId?: string | null;
@@ -1047,6 +1287,7 @@ function DayRow({
         onSetStatus={onSetStatus}
         onSetCategory={onSetCategory}
         onSetPriority={onSetPriority}
+        onDiaryAdded={onDiaryAdded}
         sections={sections}
         sectionId={sectionId}
         onSetSection={onSetSection}
@@ -1110,18 +1351,19 @@ function DayRow({
             </div>
           </div>
           {onView && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              disabled={busy}
-              aria-label={`View ${task.title}`}
-              title="View"
-              onClick={() => onView(task)}
-            >
-              <Eye />
-            </Button>
+            <IconTooltip label="View task">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                disabled={busy}
+                aria-label={`View ${task.title}`}
+                onClick={() => onView(task)}
+              >
+                <Eye aria-hidden="true" />
+              </Button>
+            </IconTooltip>
           )}
           {children}
         </div>

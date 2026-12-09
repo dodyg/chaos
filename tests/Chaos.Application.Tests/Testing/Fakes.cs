@@ -308,6 +308,8 @@ public sealed class FakeDiaryStore(List<DiaryEntryRecord> rows, List<DiaryRevisi
     public Task<DiaryEntryRecord?> GetIncludingDeletedAsync(string id, CancellationToken ct) => Task.FromResult(rows.FirstOrDefault(x => x.Id == id));
     public Task<IReadOnlyList<DiaryEntryRecord>> ListByTaskAsync(string taskId, bool includeDeleted, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<DiaryEntryRecord>>(rows.Where(x => x.TaskId == taskId && (includeDeleted || x.DeletedAtUtc is null)).OrderBy(x => x.EntryAtUtc).ThenBy(x => x.Id, StringComparer.Ordinal).ToList());
+    public Task<IReadOnlyList<TaskDiaryUpdate>> ListForPeriodAsync(string profileId, string personalSpaceId, DateTimeOffset fromUtc, DateTimeOffset beforeUtc, CancellationToken ct) =>
+        throw new NotSupportedException("Cross-task diary reads are tested against SQLite.");
     public Task<IReadOnlyList<DiaryRevisionRecord>> ListRevisionsAsync(string id, CancellationToken ct) => Task.FromResult<IReadOnlyList<DiaryRevisionRecord>>(revisions.Where(x => x.EntryId == id).OrderBy(x => x.Revision).ToList());
 
     public Task AddAsync(DiaryEntryRecord row, CancellationToken ct)

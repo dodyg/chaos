@@ -2552,7 +2552,7 @@ const handlers: Record<string, Handler> = {
   "myDay.open": (r: { date: string | null }) => {
     const date = r.date ?? today;
     if (date >= today && !dayPlans.has(date)) dayPlans.set(date, []);
-    return ok({ day: daySummary(date) });
+    return ok({ day: daySummary(date), diaryUpdates: [] });
   },
   "myDay.suggestions": () =>
     ok({

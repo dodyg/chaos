@@ -1,3 +1,5 @@
+using Chaos.Domain.Tasks;
+
 namespace Chaos.Application.Contracts;
 
 /// <summary>
@@ -15,6 +17,8 @@ public sealed record DiaryEntryRecord : AggregateRecord
     public DateTimeOffset? EditedAtUtc { get; init; }
     public bool RemovedByOwner { get; init; }
 }
+
+public sealed record TaskDiaryUpdate(string Id, string TaskId, string TaskTitle, CapacityCategory Category, DateTimeOffset EntryAtUtc, string Markdown);
 
 /// <summary>One saved state of a diary entry; the store appends one for every add and update.</summary>
 public sealed record DiaryRevisionRecord(string EntryId, long Revision, string RawMarkdown, bool Deleted, DateTimeOffset RecordedAtUtc);

@@ -16,13 +16,24 @@ import {
   type TaskQueryRequest,
   type TaskResponse,
 } from "#neoastra";
-import { CalendarDays, FolderKanban, Handshake, SearchX, UserRound } from "lucide-react";
+import { CalendarDays, FolderKanban, Handshake, ListFilter, SearchX, UserRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { EmptyState, Field, InlineError, PriorityBadge, StatusBadge, isFinished, label, priorities, statuses } from "@/components/common";
+import {
+  Count,
+  EmptyState,
+  Field,
+  InlineError,
+  PriorityBadge,
+  StatusBadge,
+  isFinished,
+  label,
+  priorities,
+  statuses,
+} from "@/components/common";
 import { createLatestRequest } from "./latestRequest";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TagChip, taskDragType } from "./tags";
@@ -145,6 +156,8 @@ export function QueryView({
   calendarApi?: typeof calendarRpc;
 }) {
   const [filters, setFilters] = React.useState<Filters>(noFilters);
+  const [showFilters, setShowFilters] = React.useState(false);
+  const filtersId = React.useId();
   const [rows, setRows] = React.useState<QueryRowResponse[]>([]);
   const assignmentInfo = useAssigneeChips(
     rows.map((row) => row.task),
@@ -189,6 +202,7 @@ export function QueryView({
 
   React.useEffect(() => {
     setFilters(noFilters);
+    setShowFilters(false);
   }, [key]);
   React.useEffect(() => {
     let current = true;
@@ -265,6 +279,7 @@ export function QueryView({
     return placed.sort((a, b) => a.group.order - b.group.order);
   }, [rows, tags, isCustom, layout.kind, layout.group, today]);
   const byId = new Map(tags.map((tag) => [tag.id, tag]));
+  const activeFilterCount = Object.values(filters).filter(Boolean).length;
   const change = (patch: Partial<Filters>) => setFilters((current) => ({ ...current, ...patch }));
   const grouped = query.view === "Upcoming" || query.view === "Overdue";
   const showCompletedToggle =
@@ -277,8 +292,28 @@ export function QueryView({
   return (
     <>
       {header}
-      {!isCustom && (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+          {loading && rows.length === 0 ? "Loading…" : `${total} ${total === 1 ? "task" : "tasks"}`}
+        </p>
+        {!isCustom && (
+          <Button
+            type="button"
+            variant={showFilters ? "secondary" : "outline"}
+            size="sm"
+            aria-expanded={showFilters}
+            aria-controls={filtersId}
+            onClick={() => setShowFilters((shown) => !shown)}
+          >
+            <ListFilter aria-hidden="true" />
+            Filters
+            {activeFilterCount > 0 && <Count>{activeFilterCount}</Count>}
+          </Button>
+        )}
+      </div>
+      {!isCustom && showFilters && (
         <form
+          id={filtersId}
           className="flex flex-wrap items-end gap-3 rounded-xl border bg-muted/40 p-3"
           aria-label="Filters"
           onSubmit={(event) => event.preventDefault()}
@@ -319,7 +354,7 @@ export function QueryView({
             <input type="checkbox" checked={filters.includeArchived} onChange={(e) => change({ includeArchived: e.target.checked })} />
             Include archived lists
           </label>
-          {JSON.stringify(filters) !== JSON.stringify(noFilters) && (
+          {activeFilterCount > 0 && (
             <Button type="button" variant="ghost" onClick={() => setFilters(noFilters)}>
               Clear filters
             </Button>
@@ -328,9 +363,6 @@ export function QueryView({
       )}
 
       {error && <InlineError>{error}</InlineError>}
-      <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
-        {loading && rows.length === 0 ? "Loading…" : `${total} ${total === 1 ? "task" : "tasks"}`}
-      </p>
       {!loading && !error && rows.length === 0 && projected.length === 0 && (
         <EmptyState title={query.view === "Search" ? "No matching tasks." : "Nothing here."}>
           {query.view === "Search" ? (

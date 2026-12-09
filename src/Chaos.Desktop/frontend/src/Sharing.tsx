@@ -120,7 +120,17 @@ export function useSpaces(api: Pick<SpaceApi, "list"> = spaceRpc, revision = 0) 
   return { spaces, reload };
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Modal({
+  title,
+  onClose,
+  children,
+  className,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
   const titleId = React.useId();
   React.useEffect(() => {
     function key(event: KeyboardEvent) {
@@ -135,7 +145,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="grid w-full max-w-md gap-3 rounded-xl border bg-card p-5 shadow-lg"
+        className={cn("grid w-full max-w-md gap-3 rounded-xl border bg-card p-5 shadow-lg", className)}
       >
         <h2 id={titleId} className="font-semibold">
           {title}
@@ -780,7 +790,7 @@ export function DeleteSpaceDialog({
   );
 }
 
-type HomeTab = "overview" | "members" | "notifications" | "tags" | "settings" | "connections";
+export type HomeTab = "overview" | "members" | "notifications" | "tags" | "settings" | "connections";
 
 function SpaceNotifications({ spaceId }: { spaceId: string }) {
   const [settings, setSettings] = React.useState<SpaceNotificationPreference | null>(null);
@@ -1236,6 +1246,8 @@ export function SpaceHome({
   connectionsApi = gitHubRpc,
   agentsApi = agentRpc,
   revision = 0,
+  activeTab,
+  onTabChange,
 }: {
   space: SpaceResponse;
   lists: readonly ContainerResponse[];
@@ -1251,9 +1263,13 @@ export function SpaceHome({
   agentsApi?: Pick<typeof AgentRpc, "spaceAgents" | "addToSpace" | "pauseInSpace" | "removeFromSpace">;
   /** Bumps when anything on this computer changed, so standups posted by other members appear. */
   revision?: number;
+  activeTab?: HomeTab;
+  onTabChange?: (tab: HomeTab) => void;
 }) {
   const access = accessIn([space], space.spaceId);
-  const [tab, setTab] = React.useState<HomeTab>("overview");
+  const [localTab, setLocalTab] = React.useState<HomeTab>("overview");
+  const requestedTab = activeTab ?? localTab;
+  const setTab = onTabChange ?? setLocalTab;
   const [members, setMembers] = React.useState<SpaceMemberResponse[]>([]);
   /** The agents of this space with their state; empty while loading or offline, when the member list still names them. */
   const [agents, setAgents] = React.useState<readonly SpaceAgentDto[]>([]);
@@ -1280,15 +1296,11 @@ export function SpaceHome({
     if (spaceAgents?.ok) setAgents(spaceAgents.agents);
   }, [api, space.spaceId]);
   React.useEffect(() => {
-    setTab("overview");
+    setLocalTab("overview");
     setMembers([]);
     setMyName("");
     setMyGitHubLogin("");
   }, [space.spaceId]);
-  React.useEffect(() => {
-    if (tab === "members") void loadMembers().catch(() => undefined);
-  }, [tab, loadMembers]);
-
   const tabs: [HomeTab, string][] = [
     ["overview", "Overview"],
     ["members", "Members"],
@@ -1301,6 +1313,11 @@ export function SpaceHome({
         ] as [HomeTab, string][])
       : []),
   ];
+  const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
+  React.useEffect(() => {
+    if (tab === "members") void loadMembers().catch(() => undefined);
+  }, [tab, loadMembers]);
+
   const projects = lists.filter((list) => list.kind === "Project");
   const plain = lists.filter((list) => list.kind !== "Project");
 
@@ -1808,15 +1825,16 @@ export function SpaceSidebarSection({
 }) {
   const [open, setOpen] = React.useState(true);
   return (
-    <section aria-label={`${space.name} space`} className="grid gap-px pt-2">
+    <section aria-label={`${space.name} space`} className="grid min-w-0 grid-cols-1 gap-px pt-2">
       <button
         type="button"
         aria-expanded={open}
-        className="flex items-center gap-1 px-2 py-1 text-left text-xs font-semibold tracking-wider text-muted-foreground uppercase outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        title={space.name}
+        className="flex min-w-0 items-center gap-1 px-2 py-1 text-left text-xs font-semibold tracking-wider text-muted-foreground uppercase outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onClick={() => setOpen((v) => !v)}
       >
-        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
-        <span className="truncate">{space.name}</span>
+        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        <span className="min-w-0 truncate">{space.name}</span>
       </button>
       {open && (
         <>

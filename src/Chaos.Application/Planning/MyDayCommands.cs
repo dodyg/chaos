@@ -48,7 +48,8 @@ public sealed record DaySummary(
     bool MeetingsDontFit = false,
     IReadOnlyList<CalendarMeeting>? Meetings = null,
     IReadOnlyList<DaySection>? Sections = null,
-    IReadOnlyDictionary<string, string>? SectionOf = null);
+    IReadOnlyDictionary<string, string>? SectionOf = null,
+    IReadOnlyList<TaskDiaryUpdate>? DiaryUpdates = null);
 
 public sealed record DayItemCommand(string OperationId, DateOnly Date, string TaskId);
 public sealed record DayMoveCommand(string OperationId, DateOnly Date, string TaskId, int Index);
@@ -99,7 +100,14 @@ public sealed class MyDayCommands(IApplicationStore store, TimeProvider clock)
         }
 
         return await store.QueryAsync(async (session, token) =>
-            await SummaryAsync(session, await TaskQueries.ContextAsync(session, clock.GetUtcNow(), token), existing.Day, token), ct);
+        {
+            var context = await TaskQueries.ContextAsync(session, clock.GetUtcNow(), token);
+            var summary = await SummaryAsync(session, context, existing.Day, token);
+            var from = TaskQueries.StartOfLocalDayUtc(context.Zone, existing.Day);
+            var before = TaskQueries.StartOfLocalDayUtc(context.Zone, existing.Day.AddDays(1));
+            var diary = await session.Diary.ListForPeriodAsync(context.Profile.Id, context.Space.Id, from, before, token);
+            return summary with { DiaryUpdates = diary };
+        }, ct);
     }
 
     /// <summary>

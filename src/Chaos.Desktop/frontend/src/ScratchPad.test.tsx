@@ -235,7 +235,7 @@ test("a failed save survives leaving the pad and is offered for retry or copy on
   cleanup();
 });
 
-test("a new note is stored only once something is typed; closed untouched it leaves nothing behind", async () => {
+test("a new note opens above saved notes and is stored only after typing", async () => {
   const notes: PadItemResponse[] = [note("n1", "Existing")];
   const { api, saves } = padApi(notes);
   const creates: string[] = [];
@@ -260,9 +260,12 @@ test("a new note is stored only once something is typed; closed untouched it lea
 
   fireEvent.click(screen.getByRole("button", { name: /New note/ }));
   const editor = dom.window.document.getElementById("pad-new") as HTMLTextAreaElement;
+  const list = screen.getByRole("list", { name: "Pad notes" });
+  assert.equal(list.firstElementChild, editor.closest("li"));
   fireEvent.change(editor, { target: { value: "B" } });
   await waitFor(() => assert.deepEqual(creates, ["B"]));
-  await waitFor(() => assert.ok(dom.window.document.getElementById("pad-new"), "the same editor stays open after the note is stored"));
+  await waitFor(() => assert.equal(screen.queryByText(/close it untouched and it is gone/), null));
+  assert.equal(list.firstElementChild, dom.window.document.getElementById("pad-new")?.closest("li"));
   fireEvent.change(dom.window.document.getElementById("pad-new") as HTMLTextAreaElement, { target: { value: "Buy bread" } });
   fireEvent.click(screen.getByRole("button", { name: "Close note" }));
   await waitFor(() => assert.equal(saves.at(-1)?.markdown, "Buy bread"));

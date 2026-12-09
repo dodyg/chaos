@@ -2,6 +2,8 @@ import React from "react";
 import { calendarsRpc, markdownRpc, type CalendarMeetingDto, type CalendarTaskLinkDto } from "#neoastra";
 import { Video } from "lucide-react";
 import { minutesText } from "./MyWeek";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /** "10:00–11:00", or "All day". */
 export const meetingTime = (meeting: CalendarMeetingDto) => (meeting.allDay ? "All day" : `${meeting.start ?? ""}–${meeting.end ?? ""}`);
@@ -59,8 +61,11 @@ export function MeetingsToday({
             <li
               key={meeting.id}
               data-meeting={meeting.id}
-              className="flex min-w-0 items-center gap-2 rounded-md border-l-4 bg-muted/40 px-2 py-1 text-sm"
-              style={{ borderLeftColor: meeting.color ?? undefined, opacity: meeting.busy ? 1 : 0.65 }}
+              className={cn(
+                "flex min-w-0 items-center gap-2 rounded-md border-l-4 px-2 py-1 text-sm",
+                meeting.busy ? "bg-muted/40" : "bg-muted/20",
+              )}
+              style={{ borderLeftColor: meeting.color ?? undefined }}
             >
               <span className="w-24 shrink-0 text-xs tabular-nums text-muted-foreground">{meetingTime(meeting)}</span>
               <span className="min-w-0 flex-1 truncate">
@@ -68,15 +73,17 @@ export function MeetingsToday({
                 {!meeting.busy && <span className="ml-1 text-xs text-muted-foreground">(free)</span>}
               </span>
               {link && (
-                <button
+                <Button
                   type="button"
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                  aria-label={`Open ${meeting.title}`}
+                  variant="outline"
+                  size="xs"
+                  className="font-semibold text-foreground dark:text-[color-mix(in_oklch,var(--primary)_45%,var(--foreground))]"
+                  aria-label={`${meeting.videoUrl ? "Join" : "Open"} ${meeting.title}`}
                   onClick={() => onOpenLink(link)}
                 >
-                  <Video className="size-3.5" />
+                  <Video aria-hidden="true" className="size-3.5" />
                   {meeting.videoUrl ? "Join" : "Open"}
-                </button>
+                </Button>
               )}
             </li>
           );

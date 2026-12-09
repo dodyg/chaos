@@ -209,8 +209,38 @@ test("page read mode saves checklist changes without changing page properties", 
     const order = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Order tiles" });
     assert.equal(order.checked, false);
     fireEvent.click(order);
-    assert.equal(order.checked, true);
+    await waitFor(() => assert.equal(screen.getByRole<HTMLInputElement>("checkbox", { name: "Order tiles" }).checked, true));
     await waitFor(() => assert.equal(saves.at(-1)?.markdown, source.replace("[ ] Order tiles", "[x] Order tiles")));
+  } finally {
+    cleanup();
+  }
+});
+
+test("daily pages navigate by calendar day from the top toolbar without creating empty pages", async () => {
+  const { api, dailyCreates } = pageApi([page(kitchenId, "Earlier notes", "Notes from Thursday.", { dailyDate: "2026-11-12" })]);
+  renderPages(api, null, { mode: "daily" });
+
+  try {
+    const navigation = screen.getByRole("navigation", { name: "Daily page date" });
+    const today = screen.getByRole("button", { name: "Today" }) as HTMLButtonElement;
+    const previous = screen.getByRole("button", { name: "Previous day" });
+    const next = screen.getByRole("button", { name: "Next day" });
+    const article = await screen.findByRole("article", { name: /Today.*14 November/ });
+    assert.ok(navigation.compareDocumentPosition(article) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.equal(today.disabled, true);
+    assert.equal(screen.queryByRole("list", { name: "Daily pages by date" }), null);
+
+    fireEvent.click(previous);
+    await screen.findByRole("article", { name: /13 November/ });
+    assert.equal(today.disabled, false);
+    fireEvent.click(previous);
+    assert.ok(await screen.findByText("Notes from Thursday."));
+    fireEvent.click(next);
+    await screen.findByRole("article", { name: /13 November/ });
+    fireEvent.click(today);
+    await screen.findByRole("article", { name: /Today.*14 November/ });
+    assert.equal(today.disabled, true);
+    assert.deepEqual(dailyCreates, []);
   } finally {
     cleanup();
   }

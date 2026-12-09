@@ -261,15 +261,27 @@ test("a meeting on the calendar offers Make a task, which calls the RPC and offe
   assert.match(document.querySelector(`[data-busy="${today}"]`)!.textContent ?? "", /2 h meetings/);
 });
 
-test("My Day lists the meetings, all-day first, and warns plainly when the tasks do not fit", () => {
+test("My Day lists meetings, keeps Join available, and warns when the tasks do not fit", async () => {
+  const opened: string[] = [];
   const shown = [
-    meeting({ id: "b", title: "Design review" }),
+    meeting({ id: "b", title: "Design review", videoUrl: "https://example.com/call" }),
     meeting({ id: "a", title: "Holiday", allDay: true, start: null, end: null, busy: false }),
   ];
-  render(<MeetingsToday meetings={shown} busyMinutes={60} freeMinutes={120} doNotFit remainingMinutes={300} />);
+  render(
+    <MeetingsToday
+      meetings={shown}
+      busyMinutes={60}
+      freeMinutes={120}
+      doNotFit
+      remainingMinutes={300}
+      onOpenLink={(url) => opened.push(url)}
+    />,
+  );
   const items = within(screen.getByRole("region", { name: "Meetings today" })).getAllByRole("listitem");
   assert.match(items[0].textContent ?? "", /Holiday/);
   assert.match(items[1].textContent ?? "", /Design review/);
+  await userEvent.click(screen.getByRole("button", { name: "Join Design review" }));
+  assert.deepEqual(opened, ["https://example.com/call"]);
   assert.match(screen.getByRole("status").textContent ?? "", /Open tasks need 5 h but only 2 h is free after meetings/);
   cleanup();
   render(<MeetingsToday meetings={shown} busyMinutes={60} freeMinutes={420} doNotFit={false} remainingMinutes={30} />);
