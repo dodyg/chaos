@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using Chaos.Server.Data;
-using Microsoft.EntityFrameworkCore;
+using Chaos.Server.Ports;
 
 namespace Chaos.Server.Sync;
 
@@ -12,7 +11,7 @@ public sealed record PresenceKey(Guid SpaceId, string Kind, string EntityId);
 /// and leaves on close, and a report not renewed within 45 seconds expires. A change goes as <c>{"presence":{…}}</c> on the
 /// event stream of every member of that space who is connected to this process. A Personal entity never reaches here.
 /// </summary>
-public sealed class PresenceService(TimeProvider clock, SyncBroadcaster broadcaster)
+public sealed class PresenceService(TimeProvider clock, IPresencePublisher publisher)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(45);
     public static readonly string[] Kinds = ["pad", "page", "task"];
@@ -98,7 +97,7 @@ public sealed class PresenceService(TimeProvider clock, SyncBroadcaster broadcas
             payload = Payload(key, room.People.ToDictionary(pair => pair.Key, pair => pair.Value.State));
         }
 
-        foreach (var account in audience) broadcaster.PublishPresence(account, payload);
+        foreach (var account in audience) publisher.PublishPresence(account, payload);
     }
 
     private void Drop(PresenceKey key, Room room)
@@ -107,21 +106,5 @@ public sealed class PresenceService(TimeProvider clock, SyncBroadcaster broadcas
         {
             if (room.People.Count == 0) _rooms.TryRemove(new KeyValuePair<PresenceKey, Room>(key, room));
         }
-    }
-
-    /// <summary>The accounts of a space's people, to tell about a change.</summary>
-    public static async Task<IReadOnlyList<Guid>> AudienceAsync(ChaosDbContext db, Guid spaceId, CancellationToken ct) =>
-        await db.SpaceMembers.AsNoTracking()
-            .Where(m => m.SpaceId == spaceId && m.MemberKind == SpaceMember.PersonKind && m.RemovedAt == null)
-            .Where(m => m.AccountId != null).Select(m => m.AccountId!.Value).ToListAsync(ct);
-}
-
-/// <summary>Expires presence reports that were not renewed, so a closed window or a lost connection clears within the lifetime.</summary>
-public sealed class PresenceSweepService(PresenceService presence, TimeProvider clock) : BackgroundService
-{
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5), clock);
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false)) presence.Sweep();
     }
 }

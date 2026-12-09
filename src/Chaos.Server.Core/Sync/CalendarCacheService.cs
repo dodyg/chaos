@@ -1,15 +1,14 @@
 using System.Text;
 using System.Text.Json;
-using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Sync;
-using Microsoft.EntityFrameworkCore;
 
 namespace Chaos.Server.Sync;
 
 public enum CalendarCacheOutcome { Stored, Invalid, AccountGone, SourceGone, TooLarge }
 
 /// <summary>Validates and stores a device's fetched calendar events for one of the account's enabled calendar sources (for My Day on other devices).</summary>
-public sealed class CalendarCacheService(ChaosDbContext db, TimeProvider clock)
+public sealed class CalendarCacheService(ICalendarCacheStore store, TimeProvider clock)
 {
     public async Task<CalendarCacheOutcome> StoreAsync(Guid accountId, CalendarCacheSnapshot cache, CancellationToken ct)
     {
@@ -20,15 +19,11 @@ public sealed class CalendarCacheService(ChaosDbContext db, TimeProvider clock)
                 || e.EndUtc < e.StartUtc || (e.AllDay && (e.StartDate is null || e.EndDate is null || e.EndDate <= e.StartDate))))
             return CalendarCacheOutcome.Invalid;
 
-        var strategy = db.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync<CalendarCacheOutcome>(async () =>
+        return await store.RunAsync(async session =>
         {
-            db.ChangeTracker.Clear();
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            var account = await db.Accounts.FromSqlInterpolated($"""SELECT * FROM "Accounts" WHERE "Id" = {accountId} FOR UPDATE""").SingleOrDefaultAsync(ct);
+            var account = await session.LockAccountAsync(accountId, ct);
             if (account is null || account.DeletedAt is not null) return CalendarCacheOutcome.AccountGone;
-            var source = await db.SyncEntities.AsNoTracking().SingleOrDefaultAsync(e => e.AccountId == accountId
-                && e.Kind == "calendar_source" && e.EntityKey == cache.SourceId && e.PurgedAt == null, ct);
+            var source = await session.FindSourceAsync(accountId, cache.SourceId, ct);
             if (source is null) return CalendarCacheOutcome.SourceGone;
             var groups = SyncJson.ReadGroups(source.Groups);
             if (groups.GetValueOrDefault("deleted")?.Values.Values.GetValueOrDefault("DeletedAtUtc") is not null
@@ -36,16 +31,9 @@ public sealed class CalendarCacheService(ChaosDbContext db, TimeProvider clock)
                 return CalendarCacheOutcome.SourceGone;
             var json = JsonSerializer.Serialize(cache);
             if (Encoding.UTF8.GetByteCount(json) > SyncProtocol.MaxPushBytes) return CalendarCacheOutcome.TooLarge;
-            var now = clock.GetUtcNow();
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "SyncEntities" ("StreamId", "Kind", "EntityKey", "Groups", "LastSeq", "UpdatedAt")
-                VALUES ({accountId}, 'calendar_cache', {cache.SourceId}, CAST({json} AS jsonb), 0, {now})
-                ON CONFLICT ("StreamId", "Kind", "EntityKey") DO UPDATE
-                SET "Groups" = EXCLUDED."Groups", "UpdatedAt" = EXCLUDED."UpdatedAt"
-                WHERE ("SyncEntities"."Groups" ->> 'FetchedAt')::timestamptz <= (EXCLUDED."Groups" ->> 'FetchedAt')::timestamptz
-                """, ct);
-            await transaction.CommitAsync(ct);
+            await session.UpsertCacheAsync(accountId, cache.SourceId, json, clock.GetUtcNow(), ct);
+            await session.CommitAsync(ct);
             return CalendarCacheOutcome.Stored;
-        });
+        }, ct);
     }
 }

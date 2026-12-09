@@ -23,10 +23,12 @@ public static class SyncEndpoints
                 "Sync:ChangeLogHorizon, Sync:HorizonJobInterval and Sync:EventKeepAlive must be greater than zero.")
             .ValidateOnStart();
         services.AddSingleton<SyncBroadcaster>();
+        services.AddSingleton<IPresencePublisher, BroadcasterPresencePublisher>();
         services.AddSingleton<PresenceService>();
         services.AddHostedService<PresenceSweepService>();
         services.TryAddSingleton<SyncKindCatalog>();
         services.AddScoped<SyncService>();
+        services.AddScoped<ICalendarCacheStore, EfCalendarCacheStore>();
         services.AddScoped<CalendarCacheService>();
         services.AddHostedService<SyncHorizonService>();
         services.AddHostedService<SyncNotificationListener>();
@@ -113,7 +115,7 @@ public static class SyncEndpoints
         var membership = await memberships.GetAsync(db, caller.AccountId, ct);
         if (!membership.Roles.ContainsKey(request.SpaceId))
             return ApiErrors.Problem(SyncRejection.NotMember, "You are not a member of this space.", StatusCodes.Status403Forbidden);
-        apply(new PresenceKey(request.SpaceId, request.EntityKind, request.EntityId), caller.AccountId, await PresenceService.AudienceAsync(db, request.SpaceId, ct));
+        apply(new PresenceKey(request.SpaceId, request.EntityKind, request.EntityId), caller.AccountId, await new EfPresenceAudience(db).AudienceAsync(request.SpaceId, ct));
         return Results.NoContent();
     }
 
