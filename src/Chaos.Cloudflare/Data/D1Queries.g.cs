@@ -34,6 +34,8 @@ public sealed record DevOutboxRowD1(long Id, string Body, long CreatedAt, string
 
 public sealed record EmailCodeD1(string Id, long Attempts, string CodeHash, long? ConsumedAt, long CreatedAt, string Email, long ExpiresAt);
 
+public sealed record KindCountRow(string Kind, long Count);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -49,6 +51,7 @@ public sealed record EmailCodeD1(string Id, long Attempts, string CodeHash, long
 [JsonSerializable(typeof(AccountLoginD1))]
 [JsonSerializable(typeof(DevOutboxRowD1))]
 [JsonSerializable(typeof(EmailCodeD1))]
+[JsonSerializable(typeof(KindCountRow))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -163,6 +166,18 @@ internal static partial class D1Queries
 
     public const string ConsumeEmailCode = "UPDATE \"EmailCodes\" SET \"ConsumedAt\" = ?1 WHERE \"Id\" = ?2 AND \"ConsumedAt\" IS NULL";
     public static CfD1PreparedStatement ConsumeEmailCodeStatement(CfD1Database db, long now, Guid id) => db.Prepare(ConsumeEmailCode).Bind(now, id.ToString("D"));
+
+    public const string ActiveDevicesOfAccount = "SELECT \"d\".\"Id\", \"d\".\"AccountId\", \"d\".\"ClientSchema\", \"d\".\"ClientVersion\", \"d\".\"CreatedAt\", \"d\".\"LastSeenAt\", \"d\".\"Name\", \"d\".\"Platform\", \"d\".\"RevokedAt\"\nFROM \"Devices\" AS \"d\"\nWHERE \"d\".\"AccountId\" = ?1 AND \"d\".\"RevokedAt\" IS NULL\nORDER BY \"d\".\"CreatedAt\"";
+    public static CfD1PreparedStatement ActiveDevicesOfAccountStatement(CfD1Database db, Guid account) => db.Prepare(ActiveDevicesOfAccount).Bind(account.ToString("D"));
+
+    public const string UpdateDeviceDetails = "UPDATE \"Devices\" SET \"Name\" = ?1, \"Platform\" = ?2, \"ClientVersion\" = ?3, \"ClientSchema\" = ?4, \"LastSeenAt\" = ?5 WHERE \"Id\" = ?6";
+    public static CfD1PreparedStatement UpdateDeviceDetailsStatement(CfD1Database db, string name, string platform, string clientVersion, long clientSchema, long lastSeenAt, Guid id) => db.Prepare(UpdateDeviceDetails).Bind(name, platform, clientVersion, clientSchema, lastSeenAt, id.ToString("D"));
+
+    public const string BindAccountIds = "UPDATE \"Accounts\" SET \"ProfileId\" = ?1, \"PersonalSpaceId\" = ?2, \"InboxId\" = ?3 WHERE \"Id\" = ?4 AND \"ProfileId\" IS NULL AND NOT EXISTS (SELECT 1 FROM \"Accounts\" AS \"o\" WHERE \"o\".\"Id\" <> ?4 AND \"o\".\"ProfileId\" = ?1)";
+    public static CfD1PreparedStatement BindAccountIdsStatement(CfD1Database db, Guid profileId, Guid personalSpaceId, Guid inboxId, Guid account) => db.Prepare(BindAccountIds).Bind(profileId.ToString("D"), personalSpaceId.ToString("D"), inboxId.ToString("D"), account.ToString("D"));
+
+    public const string CountLiveEntitiesByKind = "SELECT \"Kind\", count(*) AS \"Count\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NULL AND \"Kind\" IN ('task', 'container', 'tag', 'page') AND json_extract(\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND NOT (\"Kind\" = 'container' AND CAST(json_extract(\"Groups\", '$.create.values.IsInbox') AS TEXT) = '1') GROUP BY \"Kind\"";
+    public static CfD1PreparedStatement CountLiveEntitiesByKindStatement(CfD1Database db, Guid account) => db.Prepare(CountLiveEntitiesByKind).Bind(account.ToString("D"));
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

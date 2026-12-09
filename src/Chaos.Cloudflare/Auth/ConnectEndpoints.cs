@@ -94,7 +94,7 @@ internal static class ConnectEndpoints
     }
 
     /// <summary>True when the device was revoked, or belongs to another account. A device not registered yet is fine.</summary>
-    private static async Task<bool> DeviceRefusedAsync(SharpFlare.Bindings.CfD1Database db, Guid accountId, Guid deviceId)
+    internal static async Task<bool> DeviceRefusedAsync(SharpFlare.Bindings.CfD1Database db, Guid accountId, Guid deviceId)
     {
         var rows = (await D1Queries.FindDeviceStatement(db, deviceId).AllAsync()).DeserializeResults(D1JsonContext.Default.DeviceD1);
         return rows.Count > 0 && (Guid.Parse(rows[0].AccountId) != accountId || rows[0].RevokedAt is not null);

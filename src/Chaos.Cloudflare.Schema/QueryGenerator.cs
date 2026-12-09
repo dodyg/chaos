@@ -54,6 +54,7 @@ public static class QueryGenerator
         .. StreamQueries.Define(db),
         .. OAuthQueries.Define(db),
         .. SignInQueries.Define(db),
+        .. ApiQueries.Define(db),
     ];
 
     /// <summary>Every generated query as (name, D1 SQL, number of parameters), to prepare against a real SQLite in tests.</summary>
@@ -90,7 +91,7 @@ public static class QueryGenerator
         var records = new List<string>();
         foreach (var def in defs)
         {
-            if (def.RawSql is not null && def.Entity is null)
+            if (def.RawSql is not null && def.Entity is null && def.RecordName is null)
             {
                 continue;
             }

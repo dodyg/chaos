@@ -126,3 +126,41 @@ internal sealed class D1AccountStore(CfD1Database db) : IAccountStore
         }
     }
 }
+
+/// <summary><see cref="IDeviceStore"/> on D1.</summary>
+internal sealed class D1DeviceStore(CfD1Database db) : IDeviceStore
+{
+    public static Device ToDevice(DeviceD1 row) => new()
+    {
+        Id = Guid.Parse(row.Id), AccountId = Guid.Parse(row.AccountId), Name = row.Name, Platform = row.Platform, ClientVersion = row.ClientVersion,
+        ClientSchema = (int)row.ClientSchema, CreatedAt = D1Convert.At(row.CreatedAt), LastSeenAt = D1Convert.At(row.LastSeenAt), RevokedAt = D1Convert.At(row.RevokedAt),
+    };
+
+    public async Task<Device?> FindAsync(Guid id, CancellationToken ct)
+    {
+        var rows = (await D1Queries.FindDeviceStatement(db, id).AllAsync()).DeserializeResults(D1JsonContext.Default.DeviceD1);
+        return rows.Count == 0 ? null : ToDevice(rows[0]);
+    }
+
+    public async Task<bool> AddAsync(Device device, AuditEvent audit, CancellationToken ct)
+    {
+        try
+        {
+            await db.BatchAsync([D1Queries.InsertDeviceStatement(db, device), D1Queries.InsertAuditEventStatement(db, audit)]);
+            return true;
+        }
+        catch (Exception)
+        {
+            // Another request registered the same device first (the batch rolled back); anything else is an error.
+            if (await FindAsync(device.Id, CancellationToken.None) is not null)
+            {
+                return false;
+            }
+
+            throw;
+        }
+    }
+
+    public async Task UpdateAsync(Guid id, string name, string platform, string clientVersion, int clientSchema, DateTimeOffset lastSeenAt, CancellationToken ct) =>
+        await D1Queries.UpdateDeviceDetailsStatement(db, name, platform, clientVersion, clientSchema, D1Convert.Ms(lastSeenAt), id).RunAsync();
+}
