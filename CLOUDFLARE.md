@@ -1285,6 +1285,8 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   `http://localhost:8787`, signs in and registers its device. Record how (`--data-dir` with a scratch folder, so
   no real data is touched).
 
+**Progress note 2026-12-09 (CF6, slice 1: OAuth server core).** `Chaos.Server.Core/Auth/OAuthService.cs` is the OAuth server of 3.6 without OpenIddict, as plain logic over a port (`IOAuthStore`, to be backed by the D1 tables `OAuthClients`, `OAuthAuthorizations` and `OAuthTokens`): authorize-request validation (known client and redirect, loopback addresses match on any port, S256 PKCE required, scopes limited to the client's plus `offline_access`), one-time code (5 minutes, stored as SHA-256), code exchange with PKCE check (`invalid_grant` for a wrong verifier, redirect, expiry or reuse), opaque access (15 minutes) and refresh (90 days, only with `offline_access`) tokens stored as SHA-256 hex, refresh rotation where reuse of a used token revokes the whole grant at once, revocation that always succeeds (RFC 7009), and bearer authentication (an unknown, expired, refresh or revoked-grant token gives no principal). `OAuthServiceTests` (9, with an in-memory store) pass: Core tests 112/112. It builds under netwasm. Not done in CF6: the D1 store and the HTTP endpoints (`/connect/authorize`, `/connect/token`, `/connect/revocation`, `/connect/register`), seeding the desktop and MCP clients, the device-revoked and account-deleted responses, the sign-in pages and email codes, web sessions with antiforgery, external providers, the dev outbox and mail sending, and the bearer filters on `/v1`, `/v2` and `/mcp`.
+
 ### CF7. PWA reads (`/v1/web` GETs)
 
 - **Dependencies:** CF6.
