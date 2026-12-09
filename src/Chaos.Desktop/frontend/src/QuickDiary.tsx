@@ -92,7 +92,7 @@ export function QuickDiaryDialog({
   }
 
   return (
-    <Modal title={`Add diary entry to “${task.title}”`} onClose={onClose}>
+    <Modal title={`Add diary entry to “${task.title}”`} onClose={onClose} className="max-w-[34rem]">
       <form className="grid gap-3" onSubmit={(event) => void submit(event)}>
         <MarkdownEditor
           id="diary-quick"

@@ -2,6 +2,8 @@ import React from "react";
 import { syncStatusRpc, type SyncStatusResponse } from "#neoastra";
 import { AlertTriangle, Check, CloudOff, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { IconTooltip, TooltipProvider } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 export type SyncApi = Pick<typeof syncStatusRpc, "status" | "syncNow" | "dismiss">;
 
@@ -58,22 +60,6 @@ export function statusLabel(status: SyncStatusResponse): string {
   }
 }
 
-/** The short form for the sidebar header, where there is room for one word. The full text stays in the tooltip. */
-export function shortLabel(status: SyncStatusResponse): string {
-  switch (status.kind) {
-    case "Synced":
-      return "Synced";
-    case "Syncing":
-      return "Syncing…";
-    case "Offline":
-      return status.pending > 0 ? `Offline (${status.pending})` : "Offline";
-    case "NeedsAttention":
-      return `Attention (${status.attention.length})`;
-    default:
-      return statusLabel(status);
-  }
-}
-
 const icons: Record<string, React.ReactNode> = {
   Synced: <Check />,
   Syncing: <RefreshCw className="animate-spin motion-reduce:animate-none" />,
@@ -90,15 +76,34 @@ const icons: Record<string, React.ReactNode> = {
 export function SyncIndicator({ api = syncStatusRpc, onOpen, compact = false }: { api?: SyncApi; onOpen: () => void; compact?: boolean }) {
   const { status } = useSyncStatus(api);
   if (status.kind === "Hidden") return null;
-  const label = compact ? shortLabel(status) : statusLabel(status);
-  const warn = status.kind === "NeedsAttention" || status.kind === "UpdateNeeded" || status.kind === "SignedOut";
+  const label = statusLabel(status);
+  const tone = status.kind === "NeedsAttention" || status.kind === "UpdateNeeded" ? "text-warning-foreground" : "text-muted-foreground";
+  if (compact) {
+    return (
+      <TooltipProvider delayDuration={350}>
+        <IconTooltip label={label}>
+          <Button type="button" variant="ghost" size="icon-xs" data-sync-state={status.kind} className={tone} onClick={onOpen}>
+            <span aria-hidden="true" className="inline-flex [&_svg]:size-3.5">
+              {icons[status.kind]}
+            </span>
+            <span role="status" className="sr-only">
+              Account · {label}
+            </span>
+          </Button>
+        </IconTooltip>
+      </TooltipProvider>
+    );
+  }
   return (
     <button
       type="button"
       data-sync-state={status.kind}
       title={status.detail ?? statusLabel(status)}
       onClick={onOpen}
-      className={`flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-3.5 [&_svg]:shrink-0 ${warn ? "text-destructive" : "text-muted-foreground"}`}
+      className={cn(
+        "flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-3.5 [&_svg]:shrink-0",
+        tone,
+      )}
     >
       {icons[status.kind]}
       <span role="status" className="truncate">
