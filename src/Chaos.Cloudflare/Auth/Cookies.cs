@@ -19,6 +19,6 @@ internal static class Cookies
     }
 
     /// <summary>A <c>Set-Cookie</c> value: HttpOnly, SameSite=Lax, Secure on https.</summary>
-    public static string Write(string name, string value, bool secure, TimeSpan? maxAge = null, string path = "/") =>
-        $"{name}={value}; Path={path}; HttpOnly; SameSite=Lax" + (secure ? "; Secure" : "") + (maxAge is { } age ? $"; Max-Age={(long)age.TotalSeconds}" : "");
+    public static string Write(string name, string value, bool secure, TimeSpan? maxAge = null, string path = "/", bool httpOnly = true) =>
+        $"{name}={value}; Path={path}{(httpOnly ? "; HttpOnly" : "")}; SameSite=Lax" + (secure ? "; Secure" : "") + (maxAge is { } age ? $"; Max-Age={(long)age.TotalSeconds}" : "");
 }

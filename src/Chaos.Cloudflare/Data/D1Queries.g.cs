@@ -24,6 +24,8 @@ public sealed record OAuthTokenRowD1(string TokenHash, string AuthorizationId, l
 
 public sealed record AccountD1(string Id, long CreatedAt, long? DeletedAt, string? DisplayName, string? InboxId, long MembershipVersion, string? PersonalSpaceId, string PrimaryEmail, string? ProfileId, long StorageBytes);
 
+public sealed record WebSessionRowD1(string TokenHash, string AccountId, string AntiforgeryHash, long CreatedAt, string DeviceId, long ExpiresAt, long LastSeenAt);
+
 public sealed record DeviceD1(string Id, string AccountId, long ClientSchema, string ClientVersion, long CreatedAt, long LastSeenAt, string Name, string Platform, long? RevokedAt);
 
 public sealed record AccountLoginD1(string Provider, string Subject, string AccountId, string? Email, long LinkedAt);
@@ -42,6 +44,7 @@ public sealed record EmailCodeD1(string Id, long Attempts, string CodeHash, long
 [JsonSerializable(typeof(OAuthAuthorizationRowD1))]
 [JsonSerializable(typeof(OAuthTokenRowD1))]
 [JsonSerializable(typeof(AccountD1))]
+[JsonSerializable(typeof(WebSessionRowD1))]
 [JsonSerializable(typeof(DeviceD1))]
 [JsonSerializable(typeof(AccountLoginD1))]
 [JsonSerializable(typeof(DevOutboxRowD1))]
@@ -119,6 +122,9 @@ internal static partial class D1Queries
     public const string FindLiveAccount = "SELECT \"a\".\"Id\", \"a\".\"CreatedAt\", \"a\".\"DeletedAt\", \"a\".\"DisplayName\", \"a\".\"InboxId\", \"a\".\"MembershipVersion\", \"a\".\"PersonalSpaceId\", \"a\".\"PrimaryEmail\", \"a\".\"ProfileId\", \"a\".\"StorageBytes\"\nFROM \"Accounts\" AS \"a\"\nWHERE \"a\".\"Id\" = ?1 AND \"a\".\"DeletedAt\" IS NULL";
     public static CfD1PreparedStatement FindLiveAccountStatement(CfD1Database db, Guid id) => db.Prepare(FindLiveAccount).Bind(id.ToString("D"));
 
+    public const string FindWebSession = "SELECT \"w\".\"TokenHash\", \"w\".\"AccountId\", \"w\".\"AntiforgeryHash\", \"w\".\"CreatedAt\", \"w\".\"DeviceId\", \"w\".\"ExpiresAt\", \"w\".\"LastSeenAt\"\nFROM \"WebSessions\" AS \"w\"\nWHERE \"w\".\"TokenHash\" = ?1";
+    public static CfD1PreparedStatement FindWebSessionStatement(CfD1Database db, string tokenHash) => db.Prepare(FindWebSession).Bind(tokenHash);
+
     public const string FindDevice = "SELECT \"d\".\"Id\", \"d\".\"AccountId\", \"d\".\"ClientSchema\", \"d\".\"ClientVersion\", \"d\".\"CreatedAt\", \"d\".\"LastSeenAt\", \"d\".\"Name\", \"d\".\"Platform\", \"d\".\"RevokedAt\"\nFROM \"Devices\" AS \"d\"\nWHERE \"d\".\"Id\" = ?1";
     public static CfD1PreparedStatement FindDeviceStatement(CfD1Database db, Guid id) => db.Prepare(FindDevice).Bind(id.ToString("D"));
 
@@ -139,6 +145,18 @@ internal static partial class D1Queries
 
     public const string DeleteEmailCodeById = "DELETE FROM \"EmailCodes\" WHERE \"Id\" = ?1";
     public static CfD1PreparedStatement DeleteEmailCodeByIdStatement(CfD1Database db, Guid id) => db.Prepare(DeleteEmailCodeById).Bind(id.ToString("D"));
+
+    public const string SlideWebSession = "UPDATE \"WebSessions\" SET \"LastSeenAt\" = ?1, \"ExpiresAt\" = ?2 WHERE \"TokenHash\" = ?3";
+    public static CfD1PreparedStatement SlideWebSessionStatement(CfD1Database db, long now, long expires, string tokenHash) => db.Prepare(SlideWebSession).Bind(now, expires, tokenHash);
+
+    public const string TouchDevice = "UPDATE \"Devices\" SET \"LastSeenAt\" = ?1 WHERE \"Id\" = ?2 AND \"LastSeenAt\" < ?3";
+    public static CfD1PreparedStatement TouchDeviceStatement(CfD1Database db, long now, Guid id, long cutoff) => db.Prepare(TouchDevice).Bind(now, id.ToString("D"), cutoff);
+
+    public const string RevokeDevice = "UPDATE \"Devices\" SET \"RevokedAt\" = ?1 WHERE \"Id\" = ?2 AND \"AccountId\" = ?3 AND \"RevokedAt\" IS NULL";
+    public static CfD1PreparedStatement RevokeDeviceStatement(CfD1Database db, long now, Guid id, Guid account) => db.Prepare(RevokeDevice).Bind(now, id.ToString("D"), account.ToString("D"));
+
+    public const string DeleteWebSessionByHash = "DELETE FROM \"WebSessions\" WHERE \"TokenHash\" = ?1";
+    public static CfD1PreparedStatement DeleteWebSessionByHashStatement(CfD1Database db, string tokenHash) => db.Prepare(DeleteWebSessionByHash).Bind(tokenHash);
 
     public const string CountEmailCodeAttempt = "UPDATE \"EmailCodes\" SET \"Attempts\" = \"Attempts\" + 1 WHERE \"Id\" = ?1 AND \"ConsumedAt\" IS NULL AND \"Attempts\" < 5";
     public static CfD1PreparedStatement CountEmailCodeAttemptStatement(CfD1Database db, Guid id) => db.Prepare(CountEmailCodeAttempt).Bind(id.ToString("D"));

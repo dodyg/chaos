@@ -115,6 +115,13 @@ internal static class SignInEndpoints
             return SignInPages.MessagePage("Account unavailable", "This account was deleted.", 403);
         }
 
+        if (ret == AppPath)
+        {
+            // The PWA: a web session (and its device) instead of the plain sign-in cookie, then straight to the app.
+            var cookies = await WebSessions.SignInAsync(ctx.Env.GetD1("DB"), account.Id, Key(ctx), Secure(ctx), TimeProvider.System);
+            return WebSessions.WithCookies(CfResponse.Text("", 302).WithHeader("location", ret), cookies);
+        }
+
         var cookie = Cookies.Write(SignInCookie, SignedCookie.Sign(account.Id.ToString("D") + "|" + DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), Key(ctx)), Secure(ctx));
         var response = ret is null
             ? SignInPages.MessagePage("You are signed in", "You can close this tab and return to Chaos.")
