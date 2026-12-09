@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Chaos.Server" />
+    <InternalsVisibleTo Include="Chaos.Cloudflare" />
     <InternalsVisibleTo Include="Chaos.Server.Tests" />
     <InternalsVisibleTo Include="Chaos.Server.Core.Tests" />
   </ItemGroup>

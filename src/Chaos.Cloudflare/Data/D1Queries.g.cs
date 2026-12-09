@@ -38,6 +38,10 @@ public sealed record AgentRowD1(string Id, long AddsInWindow, long ClaimsInWindo
 
 public sealed record KindCountRow(string Kind, long Count);
 
+public sealed record MemberRoleRow(string SpaceId, long Role);
+
+public sealed record SpaceMemberD1(string SpaceId, string MemberId, string? AccountId, string? AllowedContainers, string DisplayName, string? GitHubLogin, string? InvitedByMemberId, long JoinedAt, long MemberKind, long? RemovedAt, long Role);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -55,6 +59,8 @@ public sealed record KindCountRow(string Kind, long Count);
 [JsonSerializable(typeof(EmailCodeD1))]
 [JsonSerializable(typeof(AgentRowD1))]
 [JsonSerializable(typeof(KindCountRow))]
+[JsonSerializable(typeof(MemberRoleRow))]
+[JsonSerializable(typeof(SpaceMemberD1))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -184,6 +190,72 @@ internal static partial class D1Queries
 
     public const string CountLiveEntitiesByKind = "SELECT \"Kind\", count(*) AS \"Count\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NULL AND \"Kind\" IN ('task', 'container', 'tag', 'page') AND json_extract(\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND NOT (\"Kind\" = 'container' AND CAST(json_extract(\"Groups\", '$.create.values.IsInbox') AS TEXT) = '1') GROUP BY \"Kind\"";
     public static CfD1PreparedStatement CountLiveEntitiesByKindStatement(CfD1Database db, Guid account) => db.Prepare(CountLiveEntitiesByKind).Bind(account.ToString("D"));
+
+    public const string MemberRolesOfAccount = "SELECT \"m\".\"SpaceId\" AS \"SpaceId\", \"m\".\"Role\" AS \"Role\" FROM \"SpaceMembers\" AS \"m\" WHERE \"m\".\"AccountId\" = ?1 AND \"m\".\"MemberKind\" = 1 AND \"m\".\"RemovedAt\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"m\".\"SpaceId\" AND \"s\".\"Kind\" = 2 AND \"s\".\"DeletedAt\" IS NULL)";
+    public static CfD1PreparedStatement MemberRolesOfAccountStatement(CfD1Database db, Guid account) => db.Prepare(MemberRolesOfAccount).Bind(account.ToString("D"));
+
+    public const string MembersOfSpaces = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" IN (SELECT value FROM json_each(?1))";
+    public static CfD1PreparedStatement MembersOfSpacesStatement(CfD1Database db, string spaces) => db.Prepare(MembersOfSpaces).Bind(spaces);
+
+    public const string WebEntitiesOfKind = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement WebEntitiesOfKindStatement(CfD1Database db, string streams, string kind) => db.Prepare(WebEntitiesOfKind).Bind(streams, kind);
+
+    public const string WebEntitiesOfKindWithMoved = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = ?2 AND \"PurgedAt\" IS NULL";
+    public static CfD1PreparedStatement WebEntitiesOfKindWithMovedStatement(CfD1Database db, string streams, string kind) => db.Prepare(WebEntitiesOfKindWithMoved).Bind(streams, kind);
+
+    public const string WebEntitiesOfKinds = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" IN (SELECT value FROM json_each(?2)) AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement WebEntitiesOfKindsStatement(CfD1Database db, string streams, string kinds) => db.Prepare(WebEntitiesOfKinds).Bind(streams, kinds);
+
+    public const string WebEntityByKey = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL ORDER BY \"StreamId\" LIMIT 1";
+    public static CfD1PreparedStatement WebEntityByKeyStatement(CfD1Database db, string streams, string kind, string key) => db.Prepare(WebEntityByKey).Bind(streams, kind, key);
+
+    public const string WebEntityByKeyWithMoved = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"PurgedAt\" IS NULL ORDER BY \"StreamId\" LIMIT 1";
+    public static CfD1PreparedStatement WebEntityByKeyWithMovedStatement(CfD1Database db, string streams, string kind, string key) => db.Prepare(WebEntityByKeyWithMoved).Bind(streams, kind, key);
+
+    public const string WebSearch = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" IN ('task', 'pad', 'page') AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND (instr(lower(coalesce(json_extract(\"Groups\", '$.title.values.Title'), '')), lower(?2)) > 0 OR instr(lower(coalesce(json_extract(\"Groups\", '$.notes.values.Notes'), '')), lower(?2)) > 0 OR instr(lower(coalesce(json_extract(\"Groups\", '$.text.values.RawMarkdown'), '')), lower(?2)) > 0) ORDER BY \"StreamId\", \"Kind\", \"EntityKey\"";
+    public static CfD1PreparedStatement WebSearchStatement(CfD1Database db, string streams, string query) => db.Prepare(WebSearch).Bind(streams, query);
+
+    public const string WebTasksByKeys = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", json_remove(\"Groups\", '$.notes') AS \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = 'task' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND \"EntityKey\" IN (SELECT value FROM json_each(?2))";
+    public static CfD1PreparedStatement WebTasksByKeysStatement(CfD1Database db, string streams, string keys) => db.Prepare(WebTasksByKeys).Bind(streams, keys);
+
+    public const string WebTasksInContainer = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", json_remove(\"Groups\", '$.notes') AS \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = 'task' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND json_extract(\"Groups\", '$.place.values.ContainerId') = ?2";
+    public static CfD1PreparedStatement WebTasksInContainerStatement(CfD1Database db, string streams, string container) => db.Prepare(WebTasksInContainer).Bind(streams, container);
+
+    public const string WebTasksBetween = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", json_remove(\"Groups\", '$.notes') AS \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = 'task' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND (json_extract(\"Groups\", '$.planned.values.PlannedDate') BETWEEN ?2 AND ?3 OR json_extract(\"Groups\", '$.due.values.DueDate') BETWEEN ?2 AND ?3)";
+    public static CfD1PreparedStatement WebTasksBetweenStatement(CfD1Database db, string streams, string first, string last) => db.Prepare(WebTasksBetween).Bind(streams, first, last);
+
+    public const string WebTasksBetweenOrKeys = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", json_remove(\"Groups\", '$.notes') AS \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = 'task' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND (\"EntityKey\" IN (SELECT value FROM json_each(?4)) OR json_extract(\"Groups\", '$.planned.values.PlannedDate') BETWEEN ?2 AND ?3 OR json_extract(\"Groups\", '$.due.values.DueDate') BETWEEN ?2 AND ?3)";
+    public static CfD1PreparedStatement WebTasksBetweenOrKeysStatement(CfD1Database db, string streams, string first, string last, string keys) => db.Prepare(WebTasksBetweenOrKeys).Bind(streams, first, last, keys);
+
+    public const string WebAssigneeRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'task_assignee' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND (CASE WHEN instr(\"EntityKey\", '|') > 0 THEN substr(\"EntityKey\", 1, instr(\"EntityKey\", '|') - 1) ELSE \"EntityKey\" END) IN (SELECT value FROM json_each(?2))";
+    public static CfD1PreparedStatement WebAssigneeRowsStatement(CfD1Database db, Guid space, string keys) => db.Prepare(WebAssigneeRows).Bind(space.ToString("D"), keys);
+
+    public const string WebDiaryRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'diary_entry' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.TaskId') = ?2";
+    public static CfD1PreparedStatement WebDiaryRowsStatement(CfD1Database db, Guid stream, string task) => db.Prepare(WebDiaryRows).Bind(stream.ToString("D"), task);
+
+    public const string WebOccurrencesInSeries = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'recurrence_occurrence' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.SeriesId') = ?2";
+    public static CfD1PreparedStatement WebOccurrencesInSeriesStatement(CfD1Database db, Guid stream, string series) => db.Prepare(WebOccurrencesInSeries).Bind(stream.ToString("D"), series);
+
+    public const string WebDelegationRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'task_delegation' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.TaskId') = ?2";
+    public static CfD1PreparedStatement WebDelegationRowsStatement(CfD1Database db, Guid stream, string task) => db.Prepare(WebDelegationRows).Bind(stream.ToString("D"), task);
+
+    public const string WebAttachmentsOwnedBy = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'attachment' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.OwnerId') = ?2";
+    public static CfD1PreparedStatement WebAttachmentsOwnedByStatement(CfD1Database db, Guid stream, string owner) => db.Prepare(WebAttachmentsOwnedBy).Bind(stream.ToString("D"), owner);
+
+    public const string WebDayPlan = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'day_plan' AND \"PurgedAt\" IS NULL AND json_extract(\"Groups\", '$.create.values.ProfileId') = ?2 AND json_extract(\"Groups\", '$.create.values.LocalDate') = ?3 ORDER BY \"EntityKey\" LIMIT 1";
+    public static CfD1PreparedStatement WebDayPlanStatement(CfD1Database db, Guid account, string profile, string day) => db.Prepare(WebDayPlan).Bind(account.ToString("D"), profile, day);
+
+    public const string WebDayPlanItems = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'day_plan_item' AND \"PurgedAt\" IS NULL AND json_extract(\"Groups\", '$.create.values.DayPlanId') = ?2 ORDER BY \"EntityKey\"";
+    public static CfD1PreparedStatement WebDayPlanItemsStatement(CfD1Database db, Guid account, string plan) => db.Prepare(WebDayPlanItems).Bind(account.ToString("D"), plan);
+
+    public const string WebConfirmedWeek = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'week_plan' AND \"PurgedAt\" IS NULL AND json_extract(\"Groups\", '$.create.values.ProfileId') = ?2 AND CAST(json_extract(\"Groups\", '$.state.values.State') AS TEXT) = '1' AND json_extract(\"Groups\", '$.create.values.WeekStartDate') BETWEEN ?3 AND ?4 ORDER BY json_extract(\"Groups\", '$.create.values.WeekStartDate') DESC, \"EntityKey\" LIMIT 1";
+    public static CfD1PreparedStatement WebConfirmedWeekStatement(CfD1Database db, Guid account, string profile, string earliest, string day) => db.Prepare(WebConfirmedWeek).Bind(account.ToString("D"), profile, earliest, day);
+
+    public const string WebWeekAssignments = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'week_assignment' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.WeekPlanId') = ?2";
+    public static CfD1PreparedStatement WebWeekAssignmentsStatement(CfD1Database db, Guid account, string week) => db.Prepare(WebWeekAssignments).Bind(account.ToString("D"), week);
+
+    public const string WebWeekAssignmentsOnDay = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'week_assignment' AND \"PurgedAt\" IS NULL AND json_extract(\"Groups\", '$.create.values.WeekPlanId') = ?2 AND json_extract(\"Groups\", '$.placement.values.LocalDate') = ?3 ORDER BY \"EntityKey\"";
+    public static CfD1PreparedStatement WebWeekAssignmentsOnDayStatement(CfD1Database db, Guid account, string week, string day) => db.Prepare(WebWeekAssignmentsOnDay).Bind(account.ToString("D"), week, day);
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

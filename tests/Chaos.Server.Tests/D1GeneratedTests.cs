@@ -112,7 +112,7 @@ public class D1GeneratedTests
                 command.CommandText = sql;
                 for (var i = 1; i <= parameters; i++)
                 {
-                    command.Parameters.AddWithValue("?" + i, i == parameters && sql.Contains("LIMIT ?" + i) ? 10L : "x");
+                    command.Parameters.AddWithValue("?" + i, i == parameters && sql.Contains("LIMIT ?" + i) ? 10L : "[]");
                 }
 
                 using var reader = command.ExecuteReader();
