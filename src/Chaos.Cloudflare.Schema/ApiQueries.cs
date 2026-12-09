@@ -12,6 +12,13 @@ internal static class ApiQueries
 
         yield return new QueryDef
         {
+            Name = "LiveAgentsOfOwner",
+            Query = db.Agents.Where(a => a.OwnerAccountId == account && a.RemovedAt == null).OrderBy(a => a.Name).ThenBy(a => a.Id),
+            Parameters = [("account", "Guid")],
+            Entity = nameof(AgentRow),
+        };
+        yield return new QueryDef
+        {
             Name = "ActiveDevicesOfAccount",
             Query = db.Devices.Where(d => d.AccountId == account && d.RevokedAt == null).OrderBy(d => d.CreatedAt),
             Parameters = [("account", "Guid")],

@@ -34,6 +34,8 @@ public sealed record DevOutboxRowD1(long Id, string Body, long CreatedAt, string
 
 public sealed record EmailCodeD1(string Id, long Attempts, string CodeHash, long? ConsumedAt, long CreatedAt, string Email, long ExpiresAt);
 
+public sealed record AgentRowD1(string Id, long AddsInWindow, long ClaimsInWindow, string? ClientId, long CreatedAt, string Name, string OwnerAccountId, long? PausedAt, long? RateWindowStart, long? RemovedAt);
+
 public sealed record KindCountRow(string Kind, long Count);
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
@@ -51,6 +53,7 @@ public sealed record KindCountRow(string Kind, long Count);
 [JsonSerializable(typeof(AccountLoginD1))]
 [JsonSerializable(typeof(DevOutboxRowD1))]
 [JsonSerializable(typeof(EmailCodeD1))]
+[JsonSerializable(typeof(AgentRowD1))]
 [JsonSerializable(typeof(KindCountRow))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
@@ -166,6 +169,9 @@ internal static partial class D1Queries
 
     public const string ConsumeEmailCode = "UPDATE \"EmailCodes\" SET \"ConsumedAt\" = ?1 WHERE \"Id\" = ?2 AND \"ConsumedAt\" IS NULL";
     public static CfD1PreparedStatement ConsumeEmailCodeStatement(CfD1Database db, long now, Guid id) => db.Prepare(ConsumeEmailCode).Bind(now, id.ToString("D"));
+
+    public const string LiveAgentsOfOwner = "SELECT \"a\".\"Id\", \"a\".\"AddsInWindow\", \"a\".\"ClaimsInWindow\", \"a\".\"ClientId\", \"a\".\"CreatedAt\", \"a\".\"Name\", \"a\".\"OwnerAccountId\", \"a\".\"PausedAt\", \"a\".\"RateWindowStart\", \"a\".\"RemovedAt\"\nFROM \"Agents\" AS \"a\"\nWHERE \"a\".\"OwnerAccountId\" = ?1 AND \"a\".\"RemovedAt\" IS NULL\nORDER BY \"a\".\"Name\", \"a\".\"Id\"";
+    public static CfD1PreparedStatement LiveAgentsOfOwnerStatement(CfD1Database db, Guid account) => db.Prepare(LiveAgentsOfOwner).Bind(account.ToString("D"));
 
     public const string ActiveDevicesOfAccount = "SELECT \"d\".\"Id\", \"d\".\"AccountId\", \"d\".\"ClientSchema\", \"d\".\"ClientVersion\", \"d\".\"CreatedAt\", \"d\".\"LastSeenAt\", \"d\".\"Name\", \"d\".\"Platform\", \"d\".\"RevokedAt\"\nFROM \"Devices\" AS \"d\"\nWHERE \"d\".\"AccountId\" = ?1 AND \"d\".\"RevokedAt\" IS NULL\nORDER BY \"d\".\"CreatedAt\"";
     public static CfD1PreparedStatement ActiveDevicesOfAccountStatement(CfD1Database db, Guid account) => db.Prepare(ActiveDevicesOfAccount).Bind(account.ToString("D"));

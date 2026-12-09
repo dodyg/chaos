@@ -74,6 +74,13 @@ internal static class ConnectEndpoints
             return Redirect("/signin?ReturnUrl=" + Uri.EscapeDataString("/connect/authorize?" + string.Join('&', pairs)));
         }
 
+        if (client.ClientId == D1OAuthStore.McpClientId)
+        {
+            // An AI assistant: no device; the account's owner picks the agent it acts as.
+            return await McpAuthEndpoints.AuthorizeAsync(ctx, db, service, client, accountId, parameters,
+                (uri, st, err, description) => RedirectError(uri, st, err, description), (code, st) => GrantRedirect(redirectUri, code, st));
+        }
+
         if (!Guid.TryParse(P("device_id"), out var deviceId))
         {
             return RedirectError(redirectUri, state, "invalid_request", "The device_id parameter is required.");
@@ -90,8 +97,11 @@ internal static class ConnectEndpoints
         }
 
         var code = await service.IssueCodeAsync(client, accountId, deviceId, null, P("scope") ?? "", redirectUri, P("code_challenge")!, default);
-        return Redirect(redirectUri + (redirectUri.Contains('?') ? "&" : "?") + "code=" + code + (state is null ? "" : "&state=" + Uri.EscapeDataString(state)));
+        return GrantRedirect(redirectUri, code, state);
     }
+
+    private static CfResponse GrantRedirect(string redirectUri, string code, string? state) =>
+        Redirect(redirectUri + (redirectUri.Contains('?') ? "&" : "?") + "code=" + code + (state is null ? "" : "&state=" + Uri.EscapeDataString(state)));
 
     /// <summary>True when the device was revoked, or belongs to another account. A device not registered yet is fine.</summary>
     internal static async Task<bool> DeviceRefusedAsync(SharpFlare.Bindings.CfD1Database db, Guid accountId, Guid deviceId)
@@ -115,7 +125,17 @@ internal static class ConnectEndpoints
             // A deleted account or a revoked device stops at the next refresh (access tokens last 15 minutes at most).
             var db = ctx.Env.GetD1("DB");
             var who = await service.AuthenticateAsync(tokens.AccessToken, default);
-            if (who is not null)
+            if (who?.AgentId is { } agent)
+            {
+                // An assistant's refresh: the account must be live and the agent still its own and not removed (a paused agent keeps its token).
+                var owned = (await D1Queries.LiveAgentsOfOwnerStatement(db, who.AccountId).AllAsync()).DeserializeResults(D1JsonContext.Default.AgentRowD1).Any(a => Guid.Parse(a.Id) == agent);
+                if (!owned || await new D1AccountStore(db).FindLiveAsync(who.AccountId, default) is null)
+                {
+                    await service.RevokeAsync(who.ClientId, tokens.AccessToken, default);
+                    (tokens, error) = (null, new OAuthError("invalid_grant", "The token is no longer valid."));
+                }
+            }
+            else if (who is not null)
             {
                 var refusal = await new D1AccountStore(db).FindLiveAsync(who.AccountId, default) is null ? AccountDeletedCode
                     : who.DeviceId is { } device && await DeviceRefusedAsync(db, who.AccountId, device) ? DeviceRevokedCode

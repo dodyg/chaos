@@ -64,18 +64,29 @@ internal sealed class D1OAuthStore(CfD1Database db) : IOAuthStore
     public async Task RevokeGrantAsync(Guid grantId, DateTimeOffset now, CancellationToken ct) =>
         await D1Queries.RevokeOAuthGrantStatement(db, Ms(now), grantId).RunAsync();
 
-    /// <summary>Creates the desktop client on first use (idempotent), as <c>AuthSetup.EnsureDesktopClientAsync</c> does at startup.</summary>
+    public const string McpClientId = "chaos-mcp";
+
+    /// <summary>The hosted assistant that connects to remote servers from the cloud (Claude's custom connectors).</summary>
+    public const string HostedRedirect = "https://claude.ai/api/mcp/auth_callback";
+
+    /// <summary>Creates the desktop and MCP clients on first use (idempotent), as <c>AuthSetup</c> and <c>McpOAuth</c> do at startup.</summary>
     public async Task EnsureDesktopClientAsync(TimeProvider clock, CancellationToken ct)
     {
-        if (await FindClientAsync(DesktopClientId, ct) is not null)
+        await EnsureAsync(DesktopClientId, "Chaos desktop", "chaos offline_access", "[\"http://127.0.0.1/callback\",\"http://[::1]/callback\"]", clock, ct);
+        await EnsureAsync(McpClientId, "MCP assistant", "mcp offline_access",
+            "[\"http://127.0.0.1/callback\",\"http://127.0.0.1/\",\"http://[::1]/callback\",\"http://[::1]/\",\"http://localhost/callback\",\"http://localhost/\",\"" + HostedRedirect + "\"]", clock, ct);
+    }
+
+    private async Task EnsureAsync(string clientId, string name, string scopes, string redirects, TimeProvider clock, CancellationToken ct)
+    {
+        if (await FindClientAsync(clientId, ct) is not null)
         {
             return;
         }
 
         await D1Queries.InsertOAuthClientRowStatement(db, new OAuthClientRow
         {
-            ClientId = DesktopClientId, DisplayName = "Chaos desktop", Scopes = "chaos offline_access", CreatedAt = clock.GetUtcNow(),
-            RedirectUris = "[\"http://127.0.0.1/callback\",\"http://[::1]/callback\"]",
+            ClientId = clientId, DisplayName = name, Scopes = scopes, CreatedAt = clock.GetUtcNow(), RedirectUris = redirects,
         }).RunAsync();
     }
 }

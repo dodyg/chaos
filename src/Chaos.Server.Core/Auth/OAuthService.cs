@@ -87,7 +87,7 @@ public sealed class OAuthService(IOAuthStore store, TimeProvider clock)
         return false;
     }
 
-    private static bool IsLoopback(Uri uri) => uri.Scheme == "http" && (uri.Host is "127.0.0.1" or "[::1]" or "::1");
+    private static bool IsLoopback(Uri uri) => uri.Scheme == "http" && uri.UserInfo.Length == 0 && (uri.Host is "127.0.0.1" or "[::1]" or "::1" or "localhost");
 
     /// <summary>Checks an authorize request; the error says what to send back, or null when it can proceed.</summary>
     public async Task<(OAuthClient? Client, OAuthError? Error)> ValidateAuthorizeAsync(string? clientId, string? redirectUri, string? challenge, string? method, string? scope, CancellationToken ct)

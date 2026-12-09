@@ -85,6 +85,9 @@ internal static class SignInPages
     public static CfResponse MessagePage(string title, string message, int status = 200) =>
         Render(title, $"<h1>{Encode(title)}</h1><p role=\"status\">{Encode(message)}</p>", status);
 
+    /// <summary>A page whose body is HTML the caller built and encoded (the assistant consent page).</summary>
+    public static CfResponse MessageBody(string title, string bodyHtml, int status = 200) => Render(title, bodyHtml, status);
+
     private static void AppendHidden(StringBuilder body, CsrfField csrf, string? returnUrl)
     {
         body.Append($"<input type=\"hidden\" name=\"{Encode(csrf.Name)}\" value=\"{Encode(csrf.Value)}\">");
