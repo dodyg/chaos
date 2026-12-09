@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- The Worker builds for net11.0-netwasm (CLOUDFLARE.md section 5): the root defaults apply, minus what netwasm cannot use. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <RuntimeIdentifiers />
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+</Project>

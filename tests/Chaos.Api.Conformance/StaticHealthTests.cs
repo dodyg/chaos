@@ -27,7 +27,8 @@ public sealed class StaticHealthTests
 
         await Assert.That(folder.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(folder.Content.Headers.ContentType?.MediaType).IsEqualTo("text/html");
-        await Assert.That(index.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        // Cloudflare static assets redirect /app/index.html to /app/ (the same page); Chaos.Server serves it in place.
+        await Assert.That(index.StatusCode == HttpStatusCode.OK || (index.StatusCode is HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect && index.Headers.Location?.OriginalString == "/app/")).IsTrue();
         await Assert.That(await folder.Content.ReadAsStringAsync()).Contains("<div id=\"root\"");
     }
 

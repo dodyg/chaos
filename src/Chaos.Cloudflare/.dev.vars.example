@@ -1,0 +1,1 @@
+# Names only; put the values in .dev.vars (git-ignored) or `wrangler secret put`. Filled in as CF6 adds sign-in.
