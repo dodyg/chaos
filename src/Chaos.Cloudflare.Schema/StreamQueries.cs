@@ -107,5 +107,12 @@ internal static class StreamQueries
             Entity = nameof(SyncEntityRow),
             TakeParameter = "take",
         };
+        yield return new QueryDef
+        {
+            Name = "LiveStreamsIn",
+            RawSql = "SELECT * FROM \"SyncStreams\" WHERE \"Id\" IN (SELECT value FROM json_each(?1)) AND \"DeletedAt\" IS NULL ORDER BY \"Id\"",
+            Parameters = [("streams", "string")],
+            Entity = nameof(SyncStream),
+        };
     }
 }

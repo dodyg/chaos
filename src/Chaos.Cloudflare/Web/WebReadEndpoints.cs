@@ -26,7 +26,7 @@ internal sealed record DetailBody(string Detail);
 /// </summary>
 internal static class WebReadEndpoints
 {
-    private static readonly SpaceMembershipCache Memberships = new();
+    internal static readonly SpaceMembershipCache Memberships = new();
     private static readonly TimeProvider Clock = TimeProvider.System;
 
     public static CfRouter Map(CfRouter router) => router

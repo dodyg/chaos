@@ -42,6 +42,14 @@ public sealed record MemberRoleRow(string SpaceId, long Role);
 
 public sealed record SpaceMemberD1(string SpaceId, string MemberId, string? AccountId, string? AllowedContainers, string DisplayName, string? GitHubLogin, string? InvitedByMemberId, long JoinedAt, long MemberKind, long? RemovedAt, long Role);
 
+public sealed record AttachmentBlobBindingD1(string StreamId, string AttachmentId, string CustodianAccountId, string Sha256);
+
+public sealed record BlobRowD1(string StreamId, string Sha256, string AccountId, long ByteSize, long CreatedAt, string? Detail, string ObjectId, string State, string StorageKey, long? UnreferencedSince, int[] WrappedKey);
+
+public sealed record IdRow(string Id);
+
+public sealed record TextRow(string? Value);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -61,6 +69,10 @@ public sealed record SpaceMemberD1(string SpaceId, string MemberId, string? Acco
 [JsonSerializable(typeof(KindCountRow))]
 [JsonSerializable(typeof(MemberRoleRow))]
 [JsonSerializable(typeof(SpaceMemberD1))]
+[JsonSerializable(typeof(AttachmentBlobBindingD1))]
+[JsonSerializable(typeof(BlobRowD1))]
+[JsonSerializable(typeof(IdRow))]
+[JsonSerializable(typeof(TextRow))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -106,6 +118,9 @@ internal static partial class D1Queries
 
     public const string SnapshotRowsAfter = "SELECT \"s\".\"StreamId\", \"s\".\"Kind\", \"s\".\"EntityKey\", \"s\".\"Groups\", \"s\".\"LastSeq\", \"s\".\"MovedTo\", \"s\".\"PurgedAt\", \"s\".\"UpdatedAt\"\nFROM \"SyncEntities\" AS \"s\"\nWHERE \"s\".\"StreamId\" = ?1 AND \"s\".\"Kind\" = ?2 AND \"s\".\"PurgedAt\" IS NULL AND \"s\".\"MovedTo\" IS NULL AND \"s\".\"EntityKey\" > ?3\nORDER BY \"s\".\"EntityKey\"\nLIMIT ?4";
     public static CfD1PreparedStatement SnapshotRowsAfterStatement(CfD1Database db, Guid stream, string kind, string afterKey, int take) => db.Prepare(SnapshotRowsAfter).Bind(stream.ToString("D"), kind, afterKey, (long)take);
+
+    public const string LiveStreamsIn = "SELECT * FROM \"SyncStreams\" WHERE \"Id\" IN (SELECT value FROM json_each(?1)) AND \"DeletedAt\" IS NULL ORDER BY \"Id\"";
+    public static CfD1PreparedStatement LiveStreamsInStatement(CfD1Database db, string streams) => db.Prepare(LiveStreamsIn).Bind(streams);
 
     public const string FindOAuthClient = "SELECT \"o\".\"ClientId\", \"o\".\"CreatedAt\", \"o\".\"DisplayName\", \"o\".\"RedirectUris\", \"o\".\"Scopes\"\nFROM \"OAuthClients\" AS \"o\"\nWHERE \"o\".\"ClientId\" = ?1";
     public static CfD1PreparedStatement FindOAuthClientStatement(CfD1Database db, string clientId) => db.Prepare(FindOAuthClient).Bind(clientId);
@@ -256,6 +271,60 @@ internal static partial class D1Queries
 
     public const string WebWeekAssignmentsOnDay = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'week_assignment' AND \"PurgedAt\" IS NULL AND json_extract(\"Groups\", '$.create.values.WeekPlanId') = ?2 AND json_extract(\"Groups\", '$.placement.values.LocalDate') = ?3 ORDER BY \"EntityKey\"";
     public static CfD1PreparedStatement WebWeekAssignmentsOnDayStatement(CfD1Database db, Guid account, string week, string day) => db.Prepare(WebWeekAssignmentsOnDay).Bind(account.ToString("D"), week, day);
+
+    public const string FindAgentById = "SELECT \"a\".\"Id\", \"a\".\"AddsInWindow\", \"a\".\"ClaimsInWindow\", \"a\".\"ClientId\", \"a\".\"CreatedAt\", \"a\".\"Name\", \"a\".\"OwnerAccountId\", \"a\".\"PausedAt\", \"a\".\"RateWindowStart\", \"a\".\"RemovedAt\"\nFROM \"Agents\" AS \"a\"\nWHERE \"a\".\"Id\" = ?1";
+    public static CfD1PreparedStatement FindAgentByIdStatement(CfD1Database db, Guid id) => db.Prepare(FindAgentById).Bind(id.ToString("D"));
+
+    public const string FindAttachmentBinding = "SELECT \"a\".\"StreamId\", \"a\".\"AttachmentId\", \"a\".\"CustodianAccountId\", \"a\".\"Sha256\"\nFROM \"AttachmentBlobBindings\" AS \"a\"\nWHERE \"a\".\"StreamId\" = ?1 AND \"a\".\"AttachmentId\" = ?2";
+    public static CfD1PreparedStatement FindAttachmentBindingStatement(CfD1Database db, Guid stream, string attachment) => db.Prepare(FindAttachmentBinding).Bind(stream.ToString("D"), attachment);
+
+    public const string FindBlobRow = "SELECT \"b\".\"StreamId\", \"b\".\"Sha256\", \"b\".\"AccountId\", \"b\".\"ByteSize\", \"b\".\"CreatedAt\", \"b\".\"Detail\", \"b\".\"ObjectId\", \"b\".\"State\", \"b\".\"StorageKey\", \"b\".\"UnreferencedSince\", \"b\".\"WrappedKey\"\nFROM \"Blobs\" AS \"b\"\nWHERE \"b\".\"StreamId\" = ?1 AND \"b\".\"Sha256\" = ?2";
+    public static CfD1PreparedStatement FindBlobRowStatement(CfD1Database db, Guid stream, string sha) => db.Prepare(FindBlobRow).Bind(stream.ToString("D"), sha);
+
+    public const string StreamsIn = "SELECT * FROM \"SyncStreams\" WHERE \"Id\" IN (SELECT value FROM json_each(?1)) ORDER BY \"Id\"";
+    public static CfD1PreparedStatement StreamsInStatement(CfD1Database db, string streams) => db.Prepare(StreamsIn).Bind(streams);
+
+    public const string AgentSpaceIds = "SELECT DISTINCT \"SpaceId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement AgentSpaceIdsStatement(CfD1Database db, Guid agent) => db.Prepare(AgentSpaceIds).Bind(agent.ToString("D"));
+
+    public const string LoggedStream = "SELECT \"StreamId\" AS \"Id\" FROM \"SyncChanges\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"ChangeId\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement LoggedStreamStatement(CfD1Database db, string streams, Guid change) => db.Prepare(LoggedStream).Bind(streams, change.ToString("D"));
+
+    public const string ChangeLogged = "SELECT EXISTS (SELECT 1 FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"ChangeId\" = ?2) AS \"Value\"";
+    public static CfD1PreparedStatement ChangeLoggedStatement(CfD1Database db, Guid stream, Guid change) => db.Prepare(ChangeLogged).Bind(stream.ToString("D"), change.ToString("D"));
+
+    public const string EntityStreamsOf = "SELECT DISTINCT \"StreamId\" AS \"Id\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement EntityStreamsOfStatement(CfD1Database db, string streams, string kind, string key) => db.Prepare(EntityStreamsOf).Bind(streams, kind, key);
+
+    public const string SpaceStreamsHolding = "SELECT DISTINCT \"e\".\"StreamId\" AS \"Id\" FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"Kind\" = ?1 AND \"e\".\"EntityKey\" = ?2 AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"e\".\"StreamId\" AND \"s\".\"Kind\" = 2)";
+    public static CfD1PreparedStatement SpaceStreamsHoldingStatement(CfD1Database db, string kind, string key) => db.Prepare(SpaceStreamsHolding).Bind(kind, key);
+
+    public const string SpaceStreamLive = "SELECT EXISTS (SELECT 1 FROM \"SyncStreams\" WHERE \"Id\" = ?1 AND \"Kind\" = 2 AND \"DeletedAt\" IS NULL) AS \"Value\"";
+    public static CfD1PreparedStatement SpaceStreamLiveStatement(CfD1Database db, Guid space) => db.Prepare(SpaceStreamLive).Bind(space.ToString("D"));
+
+    public const string IsLiveRecipient = "SELECT EXISTS (SELECT 1 FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"RemovedAt\" IS NULL AND ((\"MemberKind\" = 1 AND \"Role\" IN (1, 2)) OR (\"MemberKind\" = 2 AND \"Role\" = 4))) AS \"Value\"";
+    public static CfD1PreparedStatement IsLiveRecipientStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(IsLiveRecipient).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string IsLiveAgent = "SELECT EXISTS (SELECT 1 FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL) AS \"Value\"";
+    public static CfD1PreparedStatement IsLiveAgentStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(IsLiveAgent).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string AllowedContainersOf = "SELECT \"AllowedContainers\" AS \"Value\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"RemovedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement AllowedContainersOfStatement(CfD1Database db, Guid space, Guid agent) => db.Prepare(AllowedContainersOf).Bind(space.ToString("D"), agent.ToString("D"));
+
+    public const string StoredGroupsOf = "SELECT \"Groups\" AS \"Value\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement StoredGroupsOfStatement(CfD1Database db, Guid stream, string kind, string key) => db.Prepare(StoredGroupsOf).Bind(stream.ToString("D"), kind, key);
+
+    public const string LiveGroupsOfKind = "SELECT \"Groups\" AS \"Value\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement LiveGroupsOfKindStatement(CfD1Database db, Guid stream, string kind) => db.Prepare(LiveGroupsOfKind).Bind(stream.ToString("D"), kind);
+
+    public const string CleanCalendarCache = "DELETE FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'calendar_cache' AND NOT EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"source\" WHERE \"source\".\"StreamId\" = \"SyncEntities\".\"StreamId\" AND \"source\".\"Kind\" = 'calendar_source' AND \"source\".\"EntityKey\" = \"SyncEntities\".\"EntityKey\" AND \"source\".\"PurgedAt\" IS NULL AND json_extract(\"source\".\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND CAST(json_extract(\"source\".\"Groups\", '$.enabled.values.Enabled') AS TEXT) = '1')";
+    public static CfD1PreparedStatement CleanCalendarCacheStatement(CfD1Database db, Guid account) => db.Prepare(CleanCalendarCache).Bind(account.ToString("D"));
+
+    public const string AdvanceStreamSeq = "UPDATE \"SyncStreams\" SET \"NextSeq\" = CASE WHEN \"NextSeq\" = ?3 THEN ?1 ELSE NULL END WHERE \"Id\" = ?2";
+    public static CfD1PreparedStatement AdvanceStreamSeqStatement(CfD1Database db, long next, Guid stream, long expected) => db.Prepare(AdvanceStreamSeq).Bind(next, stream.ToString("D"), expected);
+
+    public const string UpsertCalendarCache = "INSERT INTO \"SyncEntities\" (\"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"UpdatedAt\") VALUES (?1, 'calendar_cache', ?2, ?3, 0, ?4) ON CONFLICT (\"StreamId\", \"Kind\", \"EntityKey\") DO UPDATE SET \"Groups\" = excluded.\"Groups\", \"UpdatedAt\" = excluded.\"UpdatedAt\" WHERE json_extract(\"SyncEntities\".\"Groups\", '$.FetchedAt') <= json_extract(excluded.\"Groups\", '$.FetchedAt')";
+    public static CfD1PreparedStatement UpsertCalendarCacheStatement(CfD1Database db, Guid account, string source, string json, long now) => db.Prepare(UpsertCalendarCache).Bind(account.ToString("D"), source, json, now);
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

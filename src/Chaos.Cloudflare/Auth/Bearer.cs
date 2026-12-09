@@ -9,11 +9,13 @@ namespace Chaos.Cloudflare.Auth;
 /// </summary>
 internal static class Bearer
 {
-    public static async Task<(OAuthPrincipal? Principal, CfResponse? Refusal)> RequireAsync(CfRouteContext ctx)
+    public static Task<(OAuthPrincipal? Principal, CfResponse? Refusal)> RequireAsync(CfRouteContext ctx) => RequireAsync(ctx.Request, ctx.Env);
+
+    public static async Task<(OAuthPrincipal? Principal, CfResponse? Refusal)> RequireAsync(CfRequest request, CfEnv env)
     {
-        var header = ctx.Request.Headers["authorization"];
+        var header = request.Headers["authorization"];
         var token = header is not null && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header["Bearer ".Length..].Trim() : null;
-        var principal = await new OAuthService(new D1OAuthStore(ctx.Env.GetD1("DB")), TimeProvider.System).AuthenticateAsync(token, default);
+        var principal = await new OAuthService(new D1OAuthStore(env.GetD1("DB")), TimeProvider.System).AuthenticateAsync(token, default);
         if (principal is not null)
         {
             return (principal, null);

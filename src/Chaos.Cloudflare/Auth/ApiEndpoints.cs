@@ -28,32 +28,39 @@ internal static class ApiEndpoints
     /// <summary>The group filters, in the order of <c>MapServiceEndpoints</c>.</summary>
     public static async Task<CfResponse> Guard(CfRouteContext ctx, Func<CfRouteContext, Caller, CfD1Database, Task<CfResponse>> handler)
     {
-        var (principal, refusal) = await Bearer.RequireAsync(ctx);
+        var (caller, refusal) = await AuthorizeAsync(ctx.Request, ctx.Env);
+        return caller is null ? refusal! : await handler(ctx, caller, ctx.Env.GetD1("DB"));
+    }
+
+    /// <summary>Bearer authentication, then <c>ActiveDeviceFilter</c> (a deleted account or revoked device is a 401 problem that says why, and the device's last use is noted).</summary>
+    public static async Task<(Caller? Caller, CfResponse? Refusal)> AuthorizeAsync(CfRequest request, CfEnv env)
+    {
+        var (principal, refusal) = await Bearer.RequireAsync(request, env);
         if (principal is null)
         {
-            return refusal!;
+            return (null, refusal);
         }
 
         if (principal.DeviceId is not { } deviceId)
         {
-            return CfResponse.Text("", 401);
+            return (null, CfResponse.Text("", 401));
         }
 
-        var db = ctx.Env.GetD1("DB");
+        var db = env.GetD1("DB");
         var accountId = principal.AccountId;
         if (await new D1AccountStore(db).FindLiveAsync(accountId, default) is null)
         {
-            return ProblemResults.Problem(401, "This account was deleted.", ConnectEndpoints.AccountDeletedCode);
+            return (null, ProblemResults.Problem(401, "This account was deleted.", ConnectEndpoints.AccountDeletedCode));
         }
 
         if (await ConnectEndpoints.DeviceRefusedAsync(db, accountId, deviceId))
         {
-            return ProblemResults.Problem(401, "This device was removed from the account.", ConnectEndpoints.DeviceRevokedCode);
+            return (null, ProblemResults.Problem(401, "This device was removed from the account.", ConnectEndpoints.DeviceRevokedCode));
         }
 
         var now = Clock.GetUtcNow();
         await D1Queries.TouchDeviceStatement(db, D1Convert.Ms(now), deviceId, D1Convert.Ms(now)).RunAsync();
-        return await handler(ctx, new Caller(accountId, deviceId), db);
+        return (new Caller(accountId, deviceId), null);
     }
 
     private static async Task<T?> Body<T>(CfRouteContext ctx, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) where T : class

@@ -10,7 +10,7 @@ namespace Chaos.Cloudflare;
 [Worker]
 public sealed class Worker : WorkerEntrypoint
 {
-    private static readonly CfRouter Router = McpAuthEndpoints.Map(ApiEndpoints.Map(WebEndpoints.Map(SignInEndpoints.Map(ConnectEndpoints.Map(new CfRouter())))))
+    private static readonly CfRouter Router = Sync.SyncExtrasEndpoints.Map(Sync.SyncPushEndpoints.Map(Sync.SyncReadEndpoints.Map(McpAuthEndpoints.Map(ApiEndpoints.Map(WebEndpoints.Map(SignInEndpoints.Map(ConnectEndpoints.Map(new CfRouter()))))))))
         .Get("/health/live", _ => Health())
         .Get("/health/ready", _ => Health())
         // Last: what no route matched answers as Chaos.Server does, an empty 404 (routes added later go above this one).
