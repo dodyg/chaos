@@ -50,6 +50,10 @@ public sealed record BlobRowD1(string StreamId, string Sha256, string AccountId,
 
 public sealed record TextRow(string? Value);
 
+public sealed record SpaceInviteD1(string Id, long CreatedAt, string CreatedByMemberId, string? Email, long? ExpiresAt, long? LastUsedAt, long? MaxUses, long? RevokedAt, long Role, string SpaceId, int[] TokenHash, long Uses);
+
+public sealed record ActorGroupsRow(string? ActorId, string Groups);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -73,6 +77,8 @@ public sealed record TextRow(string? Value);
 [JsonSerializable(typeof(AttachmentBlobBindingD1))]
 [JsonSerializable(typeof(BlobRowD1))]
 [JsonSerializable(typeof(TextRow))]
+[JsonSerializable(typeof(SpaceInviteD1))]
+[JsonSerializable(typeof(ActorGroupsRow))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -355,6 +361,84 @@ internal static partial class D1Queries
 
     public const string UpsertCalendarCache = "INSERT INTO \"SyncEntities\" (\"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"UpdatedAt\") VALUES (?1, 'calendar_cache', ?2, ?3, 0, ?4) ON CONFLICT (\"StreamId\", \"Kind\", \"EntityKey\") DO UPDATE SET \"Groups\" = excluded.\"Groups\", \"UpdatedAt\" = excluded.\"UpdatedAt\" WHERE json_extract(\"SyncEntities\".\"Groups\", '$.FetchedAt') <= json_extract(excluded.\"Groups\", '$.FetchedAt')";
     public static CfD1PreparedStatement UpsertCalendarCacheStatement(CfD1Database db, Guid account, string source, string json, long now) => db.Prepare(UpsertCalendarCache).Bind(account.ToString("D"), source, json, now);
+
+    public const string SpaceCurrentMember = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"AccountId\" = ?2 AND \"MemberKind\" = 1 AND \"RemovedAt\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"SpaceMembers\".\"SpaceId\" AND \"s\".\"DeletedAt\" IS NULL) LIMIT 1";
+    public static CfD1PreparedStatement SpaceCurrentMemberStatement(CfD1Database db, Guid space, Guid account) => db.Prepare(SpaceCurrentMember).Bind(space.ToString("D"), account.ToString("D"));
+
+    public const string SpaceMembersOf = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 ORDER BY \"JoinedAt\"";
+    public static CfD1PreparedStatement SpaceMembersOfStatement(CfD1Database db, Guid space) => db.Prepare(SpaceMembersOf).Bind(space.ToString("D"));
+
+    public const string SpaceMemberByKey = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement SpaceMemberByKeyStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(SpaceMemberByKey).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string SpaceLiveMemberByKey = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"RemovedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement SpaceLiveMemberByKeyStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(SpaceLiveMemberByKey).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string SpacePersonOfAccount = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?2 AND \"AccountId\" = ?1 AND \"MemberKind\" = 1 AND \"RemovedAt\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement SpacePersonOfAccountStatement(CfD1Database db, Guid account, Guid space) => db.Prepare(SpacePersonOfAccount).Bind(account.ToString("D"), space.ToString("D"));
+
+    public const string SpaceInvitesOf = "SELECT * FROM \"SpaceInvites\" WHERE \"SpaceId\" = ?1 ORDER BY \"CreatedAt\" DESC";
+    public static CfD1PreparedStatement SpaceInvitesOfStatement(CfD1Database db, Guid space) => db.Prepare(SpaceInvitesOf).Bind(space.ToString("D"));
+
+    public const string SpaceInviteByKey = "SELECT * FROM \"SpaceInvites\" WHERE \"SpaceId\" = ?1 AND \"Id\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement SpaceInviteByKeyStatement(CfD1Database db, Guid space, Guid invite) => db.Prepare(SpaceInviteByKey).Bind(space.ToString("D"), invite.ToString("D"));
+
+    public const string SpaceInviteByHash = "SELECT * FROM \"SpaceInvites\" WHERE hex(\"TokenHash\") = ?1 LIMIT 1";
+    public static CfD1PreparedStatement SpaceInviteByHashStatement(CfD1Database db, string hash) => db.Prepare(SpaceInviteByHash).Bind(hash);
+
+    public const string SpaceStreamWhere = "SELECT * FROM \"SyncStreams\" WHERE \"Id\" = ?1 AND (?2 = 0 OR (?2 = 1 AND \"DeletedAt\" IS NULL) OR (?2 = 2 AND \"DeletedAt\" IS NOT NULL))";
+    public static CfD1PreparedStatement SpaceStreamWhereStatement(CfD1Database db, Guid space, long deletion) => db.Prepare(SpaceStreamWhere).Bind(space.ToString("D"), deletion);
+
+    public const string SpaceOwnedCount = "SELECT COUNT(*) AS \"Value\" FROM \"SpaceMembers\" WHERE \"AccountId\" = ?1 AND \"Role\" = 1 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement SpaceOwnedCountStatement(CfD1Database db, Guid account) => db.Prepare(SpaceOwnedCount).Bind(account.ToString("D"));
+
+    public const string SpaceLiveOwnerCount = "SELECT COUNT(*) AS \"Value\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"Role\" = 1 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement SpaceLiveOwnerCountStatement(CfD1Database db, Guid space) => db.Prepare(SpaceLiveOwnerCount).Bind(space.ToString("D"));
+
+    public const string SpaceLivePeopleCount = "SELECT COUNT(*) AS \"Value\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberKind\" = 1 AND \"RemovedAt\" IS NULL";
+    public static CfD1PreparedStatement SpaceLivePeopleCountStatement(CfD1Database db, Guid space) => db.Prepare(SpaceLivePeopleCount).Bind(space.ToString("D"));
+
+    public const string SpaceGitHubLoginTaken = "SELECT EXISTS (SELECT 1 FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" <> ?2 AND \"RemovedAt\" IS NULL AND \"GitHubLogin\" IS NOT NULL AND lower(\"GitHubLogin\") = ?3) AS \"Value\"";
+    public static CfD1PreparedStatement SpaceGitHubLoginTakenStatement(CfD1Database db, Guid space, Guid except, string login) => db.Prepare(SpaceGitHubLoginTaken).Bind(space.ToString("D"), except.ToString("D"), login);
+
+    public const string SpaceOpenInviteCount = "SELECT COUNT(*) AS \"Value\" FROM \"SpaceInvites\" WHERE \"SpaceId\" = ?1 AND \"RevokedAt\" IS NULL AND (\"ExpiresAt\" IS NULL OR \"ExpiresAt\" > ?2) AND (\"MaxUses\" IS NULL OR \"Uses\" < \"MaxUses\")";
+    public static CfD1PreparedStatement SpaceOpenInviteCountStatement(CfD1Database db, Guid space, long now) => db.Prepare(SpaceOpenInviteCount).Bind(space.ToString("D"), now);
+
+    public const string SpaceEmailInvitesSince = "SELECT COUNT(*) AS \"Value\" FROM \"SpaceInvites\" AS \"i\" WHERE \"i\".\"Email\" IS NOT NULL AND \"i\".\"CreatedAt\" >= ?2 AND EXISTS (SELECT 1 FROM \"SpaceMembers\" AS \"m\" WHERE \"m\".\"SpaceId\" = \"i\".\"SpaceId\" AND \"m\".\"MemberId\" = \"i\".\"CreatedByMemberId\" AND \"m\".\"AccountId\" = ?1)";
+    public static CfD1PreparedStatement SpaceEmailInvitesSinceStatement(CfD1Database db, Guid account, long since) => db.Prepare(SpaceEmailInvitesSince).Bind(account.ToString("D"), since);
+
+    public const string SpaceHasLogin = "SELECT EXISTS (SELECT 1 FROM \"AccountLogins\" WHERE \"AccountId\" = ?1 AND \"Email\" = ?2) AS \"Value\"";
+    public static CfD1PreparedStatement SpaceHasLoginStatement(CfD1Database db, Guid account, string email) => db.Prepare(SpaceHasLogin).Bind(account.ToString("D"), email);
+
+    public const string SpaceMembershipVersionOf = "SELECT \"MembershipVersion\" AS \"Value\" FROM \"Accounts\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement SpaceMembershipVersionOfStatement(CfD1Database db, Guid account) => db.Prepare(SpaceMembershipVersionOf).Bind(account.ToString("D"));
+
+    public const string SpaceLiveMemberAccounts = "SELECT \"AccountId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"RemovedAt\" IS NULL AND \"AccountId\" IS NOT NULL";
+    public static CfD1PreparedStatement SpaceLiveMemberAccountsStatement(CfD1Database db, Guid space) => db.Prepare(SpaceLiveMemberAccounts).Bind(space.ToString("D"));
+
+    public const string SpaceUnpurgedKeys = "SELECT \"EntityKey\" AS \"Id\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NULL";
+    public static CfD1PreparedStatement SpaceUnpurgedKeysStatement(CfD1Database db, Guid stream) => db.Prepare(SpaceUnpurgedKeys).Bind(stream.ToString("D"));
+
+    public const string SpaceGroupsOf = "SELECT \"Groups\" AS \"Value\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'space' LIMIT 1";
+    public static CfD1PreparedStatement SpaceGroupsOfStatement(CfD1Database db, Guid space) => db.Prepare(SpaceGroupsOf).Bind(space.ToString("D"));
+
+    public const string SpaceWrites = "SELECT \"ActorId\" AS \"ActorId\", \"Groups\" AS \"Groups\" FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'space' AND \"EntityKey\" = ?2 AND \"Op\" = 'upsert' ORDER BY \"Seq\" DESC";
+    public static CfD1PreparedStatement SpaceWritesStatement(CfD1Database db, Guid space, string key) => db.Prepare(SpaceWrites).Bind(space.ToString("D"), key);
+
+    public const string SpaceLiveContainer = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'container' AND \"EntityKey\" = ?2 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement SpaceLiveContainerStatement(CfD1Database db, Guid stream, string key) => db.Prepare(SpaceLiveContainer).Bind(stream.ToString("D"), key);
+
+    public const string SpaceLiveRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL";
+    public static CfD1PreparedStatement SpaceLiveRowsStatement(CfD1Database db, Guid stream) => db.Prepare(SpaceLiveRows).Bind(stream.ToString("D"));
+
+    public const string SpaceUnpurgedRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NULL";
+    public static CfD1PreparedStatement SpaceUnpurgedRowsStatement(CfD1Database db, Guid stream) => db.Prepare(SpaceUnpurgedRows).Bind(stream.ToString("D"));
+
+    public const string SpaceRevokeInvite = "UPDATE \"SpaceInvites\" SET \"RevokedAt\" = ?1 WHERE \"Id\" = ?2";
+    public static CfD1PreparedStatement SpaceRevokeInviteStatement(CfD1Database db, long now, Guid invite) => db.Prepare(SpaceRevokeInvite).Bind(now, invite.ToString("D"));
+
+    public const string SpaceBumpMembership = "UPDATE \"Accounts\" SET \"MembershipVersion\" = \"MembershipVersion\" + ?1 WHERE \"Id\" = ?2";
+    public static CfD1PreparedStatement SpaceBumpMembershipStatement(CfD1Database db, long by, Guid account) => db.Prepare(SpaceBumpMembership).Bind(by, account.ToString("D"));
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

@@ -60,7 +60,7 @@ internal class D1WebReadStore(CfD1Database db) : IWebReadStore
     public async Task<List<SpaceMember>> MembersAsync(IReadOnlyCollection<Guid> spaceIds, CancellationToken ct) =>
         [.. (await D1Queries.MembersOfSpacesStatement(db, Json(spaceIds)).AllAsync()).DeserializeResults(D1JsonContext.Default.SpaceMemberD1).Select(ToMember)];
 
-    protected static SpaceMember ToMember(SpaceMemberD1 row) => new()
+    internal static SpaceMember ToMember(SpaceMemberD1 row) => new()
     {
         SpaceId = Guid.Parse(row.SpaceId), MemberId = Guid.Parse(row.MemberId), MemberKind = (short)row.MemberKind,
         AccountId = row.AccountId is null ? null : Guid.Parse(row.AccountId), Role = (short)row.Role, DisplayName = row.DisplayName,

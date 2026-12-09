@@ -53,7 +53,7 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
 {
     private readonly D1WebReadStore _read = new(db);
     private readonly Dictionary<(Guid, string, string), TrackedEntity> _entities = [];
-    private readonly Dictionary<Guid, (SyncStream Stream, long Expected)> _streams = [];
+    private readonly Dictionary<Guid, StreamTrack> _streams = [];
     private readonly List<SyncChangeRow> _changes = [];
     private (AgentRow Agent, string Signature)? _agent;
     private readonly Dictionary<(Guid, string), AttachmentBlobBinding?> _bindings = [];
@@ -62,6 +62,18 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
     private readonly List<BlobRow> _addedBlobs = [];
     private bool _cleanCalendar;
     private Guid _cleanCalendarAccount;
+
+    /// <summary>A stream this unit read (or added): where its head started, and the other fields it may change (a space is deleted and restored).</summary>
+    private sealed class StreamTrack(SyncStream stream, bool added)
+    {
+        public SyncStream Stream { get; } = stream;
+        public bool Added { get; } = added;
+        public long Expected { get; } = stream.NextSeq;
+        private string Signature { get; } = Sign(stream);
+        public bool OtherFieldsChanged => Sign(Stream) != Signature;
+
+        private static string Sign(SyncStream s) => $"{s.DeletedAt?.UtcTicks}|{s.PurgeAfter?.UtcTicks}|{s.ChangesPrunedThroughSeq}";
+    }
 
     private sealed class TrackedEntity(SyncEntityRow row, bool added)
     {
@@ -79,7 +91,7 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
     private static bool IsLive(SyncEntityRow row) => row.PurgedAt is null && row.MovedTo is null;
 
     /// <summary>The tracked copy of a committed row (the same object every time), or the row itself when it is new to this unit.</summary>
-    private SyncEntityRow Track(SyncEntityRow committed)
+    internal SyncEntityRow Track(SyncEntityRow committed)
     {
         var key = (committed.AccountId, committed.Kind, committed.EntityKey);
         if (_entities.TryGetValue(key, out var known))
@@ -120,10 +132,23 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
         }
 
         var row = (await D1Queries.FindStreamStatement(db, id).AllAsync()).DeserializeResults(D1JsonContext.Default.SyncStreamD1).Single();
-        var stream = D1SyncReadStore.ToStream(row);
-        _streams[id] = (stream, stream.NextSeq);
-        return stream;
+        return TrackStream(D1SyncReadStore.ToStream(row));
     }
+
+    /// <summary>The tracked copy of a committed stream (the same object every time).</summary>
+    internal SyncStream TrackStream(SyncStream committed)
+    {
+        if (_streams.TryGetValue(committed.Id, out var known))
+        {
+            return known.Stream;
+        }
+
+        _streams[committed.Id] = new StreamTrack(committed, added: false);
+        return committed;
+    }
+
+    /// <summary>A stream this unit creates: inserted first at commit, with whatever head the unit leaves it at.</summary>
+    internal void AddStream(SyncStream stream) => _streams[stream.Id] = new StreamTrack(stream, added: true);
 
     public void AddEntity(SyncEntityRow row) => _entities[(row.AccountId, row.Kind, row.EntityKey)] = new TrackedEntity(row, added: true);
 
@@ -244,15 +269,7 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
         var result = new Dictionary<Guid, SyncStream>();
         foreach (var row in (await D1Queries.StreamsInStatement(db, Json(ids)).AllAsync()).DeserializeResults(D1JsonContext.Default.SyncStreamD1))
         {
-            var id = Guid.Parse(row.Id);
-            if (!_streams.TryGetValue(id, out var known))
-            {
-                var stream = D1SyncReadStore.ToStream(row);
-                known = (stream, stream.NextSeq);
-                _streams[id] = known;
-            }
-
-            result[id] = known.Stream;
+            result[Guid.Parse(row.Id)] = TrackStream(D1SyncReadStore.ToStream(row));
         }
 
         return result;
@@ -316,14 +333,37 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
     public async Task CommitAsync(CancellationToken ct)
     {
         var statements = new List<CfD1PreparedStatement>();
-        foreach (var (id, (stream, expected)) in _streams.OrderBy(pair => pair.Key))
+        AddStreamStatements(statements);
+        AddRowStatements(statements);
+        await Commit(db, statements);
+    }
+
+    /// <summary>The streams' statements: new ones inserted, moved heads guarded, other changed fields written.</summary>
+    internal void AddStreamStatements(List<CfD1PreparedStatement> statements)
+    {
+        foreach (var (id, track) in _streams.OrderBy(pair => pair.Key))
         {
-            if (stream.NextSeq != expected)
+            if (track.Added)
             {
-                statements.Add(D1Queries.AdvanceStreamSeqStatement(db, stream.NextSeq, id, expected));
+                statements.Add(D1Queries.InsertSyncStreamStatement(db, track.Stream));
+                continue;
+            }
+
+            if (track.Stream.NextSeq != track.Expected)
+            {
+                statements.Add(D1Queries.AdvanceStreamSeqStatement(db, track.Stream.NextSeq, id, track.Expected));
+            }
+
+            if (track.OtherFieldsChanged)
+            {
+                statements.Add(D1Queries.UpdateSyncStreamStatement(db, track.Stream));
             }
         }
+    }
 
+    /// <summary>Everything else this unit staged (rows, changes, agent counters, bindings, blobs), after the streams.</summary>
+    internal void AddRowStatements(List<CfD1PreparedStatement> statements)
+    {
         foreach (var tracked in _entities.Values.Where(t => t.Changed))
         {
             statements.Add(tracked.Added ? D1Queries.InsertSyncEntityRowStatement(db, tracked.Row) : D1Queries.UpdateSyncEntityRowStatement(db, tracked.Row));
@@ -342,7 +382,10 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
         {
             statements.Add(D1Queries.CleanCalendarCacheStatement(db, _cleanCalendarAccount));
         }
+    }
 
+    internal static async Task Commit(CfD1Database db, List<CfD1PreparedStatement> statements)
+    {
         if (statements.Count == 0)
         {
             return;
