@@ -41,6 +41,10 @@ internal static class WebReadEndpoints
                 ? Ok(await model.StandardViewAsync(scope, view, offset, default), ServerJsonContext.Default.WebStandardViewPage)
                 : NotFound))
         .Get("/v1/web/appearance", ctx => Scoped(ctx, async (model, scope) => Ok(await model.AppearanceAsync(scope.Account, default), ServerJsonContext.Default.WebAppearance)))
+        .Get("/v1/web/feeds", ctx => FeedsDropped(ctx, write: false))
+        .Get("/v1/web/feeds/:id/articles", ctx => FeedsDropped(ctx, write: false))
+        .Post("/v1/web/feeds/follow", ctx => FeedsDropped(ctx, write: true))
+        .Post("/v1/web/feeds/:id/unfollow", ctx => FeedsDropped(ctx, write: true))
         .Get("/v1/web/lists", ctx => Scoped(ctx, async (model, scope) => Ok(await model.ListsAsync(scope, default), ServerJsonContext.Default.WebLists)))
         .Get("/v1/web/views", ctx => Scoped(ctx, async (model, scope) => Ok(await model.SavedViewsAsync(scope, default), WebReadJsonContext.Default.IReadOnlyListWebSavedView)))
         .Get("/v1/web/views/:id", ctx => Scoped(ctx, async (model, scope) =>
@@ -87,6 +91,15 @@ internal static class WebReadEndpoints
     /// <summary>The <c>offset</c> query value (default 0), or null when it is not a number.</summary>
     private static int? Offset(CfRouteContext ctx) =>
         ctx.Request.Query.GetValueOrDefault("offset") is not { Length: > 0 } text ? 0 : int.TryParse(text, out var offset) ? offset : null;
+
+    /// <summary>Feeds are not offered on the Worker (CLOUDFLARE.md 1.4): reading RSS and Atom needs System.Xml, which NetWasm cannot load. A signed-in person is told so.</summary>
+    private static async Task<CfResponse> FeedsDropped(CfRouteContext ctx, bool write)
+    {
+        var (caller, refusal) = await WebSessions.RequireAsync(ctx, Clock, write);
+        return caller is null
+            ? refusal!
+            : WebSessions.Finish(ProblemResults.Problem(501, "Feeds are not available on this service.", "feeds-unavailable"), caller);
+    }
 
     private static async Task<CfResponse> Scoped(CfRouteContext ctx, Func<WebReadModel, ReadScope, Task<CfResponse>> handler)
     {

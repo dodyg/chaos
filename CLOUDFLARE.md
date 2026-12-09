@@ -1458,6 +1458,17 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
 - **Steps:** the calendar-cache upload and expiry. The four feed endpoints answer `501` (section 1.4).
 - **Exit:** the calendar-cache conformance tests pass on both, and the four feed endpoints return `501` with a problem-details body that names the feature.
 
+- **Progress (CF14, local):**
+  - The calendar-cache upload (`POST /v1/sync/calendar-cache`, `Sync/SyncExtrasEndpoints.cs` over Core's
+    `CalendarCacheService` and `D1CalendarCacheStore`) and the cache cleanup in a push were already in place from CF8, and
+    its conformance tests pass. This package added the four feed endpoints, which answer `501` with a problem
+    (`feeds-unavailable`, "Feeds are not available on this service.") for a signed-in web session; without a session
+    they answer `401` as the rest of `/v1/web` does.
+  - `FeedTests` in the conformance project accepts either a served feed list (Chaos.Server) or the `501` (Worker); the Worker
+    run answered `501`.
+  - Not done: the calendar cache has no expiry job of its own; stale rows go when the source is deleted (push cleanup),
+    and a time-based sweep belongs to the CF15 cron.
+
 ### CF15. Environments, deployment, operations
 
 - **Dependencies:** CF5–CF14, and D-CF7.
