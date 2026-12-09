@@ -656,7 +656,7 @@ public sealed class SyncPushEngine(ISyncPushStore store, IStreamNotifier notifie
             }
 
             var allowedJson = await db.AllowedContainersAsync(streamId, agentId, ct);
-            var lists = allowedJson is null ? null : JsonSerializer.Deserialize<string[]>(allowedJson);
+            var lists = allowedJson is null ? null : JsonSerializer.Deserialize(allowedJson, StoredJson.Default.StringArray);
             var me = agentId.ToString("D");
 
             foreach (var group in change.Groups.Keys)
@@ -1080,7 +1080,7 @@ public sealed class SyncPushEngine(ISyncPushStore store, IStreamNotifier notifie
             {
                 AccountId = streamId, Seq = seq, ChangeId = changeId, Kind = change.Kind, EntityKey = change.EntityKey,
                 Op = op, Groups = groupsJson, OriginDevice = deviceId, ActorId = actorId,
-                PreviousGroups = previous is { Count: > 0 } ? JsonSerializer.Serialize(previous) : null, CreatedAt = now,
+                PreviousGroups = previous is { Count: > 0 } ? SyncJson.WriteReplaced(previous) : null, CreatedAt = now,
             });
 
 

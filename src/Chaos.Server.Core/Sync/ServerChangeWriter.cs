@@ -152,7 +152,7 @@ public sealed class ServerChangeWriter(ISyncStreamStore store, TimeProvider cloc
             Kind = change.Kind, EntityKey = change.EntityKey, Op = "upsert",
             Groups = SyncJson.WriteGroups(merge.Winners), OriginDevice = null, ActorId = actorId,
             PreviousGroups = merge.Replaced.Count == 0 ? null
-                : System.Text.Json.JsonSerializer.Serialize(merge.Replaced),
+                : SyncJson.WriteReplaced(merge.Replaced),
             CreatedAt = now,
         });
     }

@@ -757,7 +757,7 @@ public sealed class SpaceService(
                     AccountId = accountId, Seq = accountStream.NextSeq++,
                     ChangeId = kind == "container" && key == root.EntityKey ? request.MoveId : Guid.NewGuid(),
                     Kind = kind, EntityKey = key, Op = "moved",
-                    Groups = JsonSerializer.Serialize(new { to = spaceId }), ActorId = current.MemberId, CreatedAt = now,
+                    Groups = JsonSerializer.Serialize(new Dictionary<string, Guid> { ["to"] = spaceId }, StoredJson.Default.DictionaryStringGuid), ActorId = current.MemberId, CreatedAt = now,
                 });
             }
             db.AddAudit(new AuditEvent { AccountId = accountId, DeviceId = deviceId, Kind = AuditKinds.Move, At = now });

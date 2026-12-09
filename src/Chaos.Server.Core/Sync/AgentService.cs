@@ -231,7 +231,7 @@ public sealed class AgentService(
                     return SpaceOperation<MemberDto>.Refuse("container-not-found", "Choose lists of this space.");
                 }
 
-                allowed = JsonSerializer.Serialize(distinct);
+                allowed = JsonSerializer.Serialize(distinct, StoredJson.Default.StringArray);
             }
 
             var now = clock.GetUtcNow();
@@ -525,7 +525,7 @@ public sealed class AgentService(
                 return new("agents-disabled", null, null);
             }
 
-            if (member.AllowedContainers is { } listsJson && JsonSerializer.Deserialize<string[]>(listsJson) is { Length: > 0 } lists
+            if (member.AllowedContainers is { } listsJson && JsonSerializer.Deserialize(listsJson, StoredJson.Default.StringArray) is { Length: > 0 } lists
                 && (stored.GetValueOrDefault("place")?.Values.Values.GetValueOrDefault("ContainerId")?.ToString() is not { } container
                     || !lists.Contains(container, StringComparer.OrdinalIgnoreCase)))
             {
@@ -1130,7 +1130,7 @@ public sealed class AgentService(
         ToDto(agent, await db.LiveAgentMembershipsAsync([agent.Id], ct));
 
     private static AgentDto ToDto(AgentRow agent, IEnumerable<SpaceMember> memberships) => new(agent.Id, agent.Name, agent.CreatedAt, agent.PausedAt,
-        [.. memberships.Select(m => new AgentMembershipDto(m.SpaceId, m.JoinedAt, m.AllowedContainers is { } json ? JsonSerializer.Deserialize<Guid[]>(json) : null))]);
+        [.. memberships.Select(m => new AgentMembershipDto(m.SpaceId, m.JoinedAt, m.AllowedContainers is { } json ? JsonSerializer.Deserialize(json, StoredJson.Default.GuidArray) : null))]);
 
     /// <summary>Removes the agent from every space it is a member of, inside the caller's transaction; the claims go first.</summary>
     private async Task<List<Guid>> LeaveSpacesAsync(IAgentSession db, AgentRow agent, DateTimeOffset now, CancellationToken ct)

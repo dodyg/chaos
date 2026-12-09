@@ -15,16 +15,14 @@ namespace Chaos.Server.Web;
 internal sealed class WebRecurrence(IWebWriteStore db, WebReadModel read, IHlcSource clocks)
 {
     private const string ScheduleFormat = "yyyy-MM-dd'T'HH:mm:ss";
-    private static readonly JsonSerializerOptions SnapshotJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
-    private sealed record Snapshot<T>(int V, T Payload);
-    private sealed record Template(TaskFields Task, IReadOnlyList<Child> Subtasks, IReadOnlyList<string>? TagIds,
+    internal sealed record Snapshot<T>(int V, T Payload);
+    internal sealed record Template(TaskFields Task, IReadOnlyList<Child> Subtasks, IReadOnlyList<string>? TagIds,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? SubtaskTagIds, IReadOnlyList<Reminder>? ReminderRules);
-    private sealed record TaskFields(string Title, string Notes, TaskPriority Priority, int? EstimateMinutes, CapacityCategory CapacityCategory,
+    internal sealed record TaskFields(string Title, string Notes, TaskPriority Priority, int? EstimateMinutes, CapacityCategory CapacityCategory,
         DateOnly? PlannedDate, TimeOnly? PlannedTime, string? PlannedZoneId, DateOnly? DueDate, TimeOnly? DueTime, string? DueZoneId,
         TaskAssignMode AssignMode);
-    private sealed record Child(string Id, string Title, string Notes, long Position);
-    private sealed record Reminder(string Id, string ProfileId, int Anchor, int? OffsetMinutes, int? InsistentMinutes, bool Enabled);
+    internal sealed record Child(string Id, string Title, string Notes, long Position);
+    internal sealed record Reminder(string Id, string ProfileId, int Anchor, int? OffsetMinutes, int? InsistentMinutes, bool Enabled);
 
     public async Task<PreparedPush> AdvanceAsync(ReadScope scope, Guid stream, WebTask task, WebEntity entity,
         DateTimeOffset now, CancellationToken ct)
@@ -47,8 +45,8 @@ internal sealed class WebRecurrence(IWebWriteStore db, WebReadModel read, IHlcSo
 
         try
         {
-            var rule = ReadSnapshot<RecurrenceRule>(series.Text("rule", "RuleJson"));
-            var template = ReadSnapshot<Template>(series.Text("rule", "TemplateJson"));
+            var rule = ReadSnapshot(series.Text("rule", "RuleJson"), RecurrenceJson.Default.SnapshotRecurrenceRule);
+            var template = ReadSnapshot(series.Text("rule", "TemplateJson"), RecurrenceJson.Default.SnapshotTemplate);
             if (rule is null || template?.Task is null || template.Subtasks is null || string.IsNullOrWhiteSpace(template.Task.Title))
                 return new([], "recurrence-unavailable");
             rule.Validate();
@@ -62,7 +60,7 @@ internal sealed class WebRecurrence(IWebWriteStore db, WebReadModel read, IHlcSo
             var occurrenceId = existing?.EntityKey ?? Key(NameBasedId.Names.Occurrence(seriesId, nominal));
             var taskId = Key(NameBasedId.Names.OccurrenceTask(seriesId, nominal));
             var rotationJson = series.Text("rotation", "RotationJson");
-            var rotation = string.IsNullOrWhiteSpace(rotationJson) ? null : JsonSerializer.Deserialize<Rotation>(rotationJson, SnapshotJson);
+            var rotation = string.IsNullOrWhiteSpace(rotationJson) ? null : JsonSerializer.Deserialize(rotationJson, RecurrenceJson.Default.Rotation);
             rotation?.Validate();
             var rotationIndex = rotation?.NextIndex(checked((int?)current.Number("create", "RotationIndex")));
             await AddSuccessorAsync(batch, scope, stream, task, entity, series, template, rule, next.Value, nominal, seriesId,
@@ -187,6 +185,6 @@ internal sealed class WebRecurrence(IWebWriteStore db, WebReadModel read, IHlcSo
     private static string Key(string input) => NameBasedId.Create(input).ToString("D");
     private static string? TimeText(TimeOnly? time) => time?.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
-    private static T? ReadSnapshot<T>(string? json) where T : class =>
-        json is not null && JsonSerializer.Deserialize<Snapshot<T>>(json, SnapshotJson) is { V: 1 } snapshot ? snapshot.Payload : null;
+    private static T? ReadSnapshot<T>(string? json, System.Text.Json.Serialization.Metadata.JsonTypeInfo<Snapshot<T>> info) where T : class =>
+        json is not null && JsonSerializer.Deserialize(json, info) is { V: 1 } snapshot ? snapshot.Payload : null;
 }

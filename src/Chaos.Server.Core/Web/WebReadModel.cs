@@ -197,7 +197,7 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
         var caches = (await store.EntitiesAsync([account.Id], "calendar_cache", true, ct)).ToDictionary(row => row.EntityKey);
         return [.. sources.Select(source => new MeetingCache(source.EntityKey, source.Entity.Text("look", "Color"),
             source.Entity.Number("busy", "CountsAsBusy") == 1,
-            caches.TryGetValue(source.EntityKey, out var row) ? JsonSerializer.Deserialize<CalendarCacheSnapshot>(row.Groups) : null))];
+            caches.TryGetValue(source.EntityKey, out var row) ? JsonSerializer.Deserialize(row.Groups, StoredJson.Default.CalendarCacheSnapshot) : null))];
     }
 
     /// <summary>The task with its diary, assignees and My Day membership, or null when the caller cannot read it or its list.</summary>

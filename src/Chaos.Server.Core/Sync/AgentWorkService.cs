@@ -74,7 +74,7 @@ public sealed class AgentWorkService(IAgentWorkReads reads, IAgentPush push, Age
                 continue;
             }
 
-            var allowed = member.AllowedContainers is null ? null : JsonSerializer.Deserialize<string[]>(member.AllowedContainers);
+            var allowed = member.AllowedContainers is null ? null : JsonSerializer.Deserialize(member.AllowedContainers, StoredJson.Default.StringArray);
             var lists = new List<ListReach>();
             var rows = await reads.ContainersAsync(member.SpaceId, ct);
             foreach (var row in rows)

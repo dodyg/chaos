@@ -29,7 +29,7 @@ public sealed class CalendarCacheService(ICalendarCacheStore store, TimeProvider
             if (groups.GetValueOrDefault("deleted")?.Values.Values.GetValueOrDefault("DeletedAtUtc") is not null
                 || groups.GetValueOrDefault("enabled")?.Values.Values.GetValueOrDefault("Enabled") is not long enabled || enabled != 1)
                 return CalendarCacheOutcome.SourceGone;
-            var json = JsonSerializer.Serialize(cache);
+            var json = JsonSerializer.Serialize(cache, StoredJson.Default.CalendarCacheSnapshot);
             if (Encoding.UTF8.GetByteCount(json) > SyncProtocol.MaxPushBytes) return CalendarCacheOutcome.TooLarge;
             await session.UpsertCacheAsync(accountId, cache.SourceId, json, clock.GetUtcNow(), ct);
             await session.CommitAsync(ct);
