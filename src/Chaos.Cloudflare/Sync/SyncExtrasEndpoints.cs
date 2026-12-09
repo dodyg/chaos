@@ -44,10 +44,7 @@ internal static class SyncExtrasEndpoints
         };
     }
 
-    /// <summary>
-    /// "I have this open": the same checks as Chaos.Server (state, kind, entity, membership), then 204. Who has what open is kept by the
-    /// realtime layer (CF9, D-CF4), so for now a valid report is accepted and not recorded.
-    /// </summary>
+    /// <summary>"I have this open" (or closed): the same checks as Chaos.Server (state, kind, entity, membership), then the presence object records it.</summary>
     private static async Task<CfResponse> Presence(CfRouteContext ctx, SyncReadEndpoints.SyncCaller who, SharpFlare.Bindings.CfD1Database db, bool report)
     {
         PresenceRequest? request;
@@ -93,7 +90,15 @@ internal static class SyncExtrasEndpoints
             return CfResponse.Text("", 204);
         }
 
+        var env = ctx.Env;
         var membership = await WebReadEndpoints.Memberships.GetAsync(new D1WebReadStore(db), who.AccountId, default);
-        return membership.Roles.ContainsKey(request.SpaceId) ? CfResponse.Text("", 204) : ProblemResults.Problem(403, "You are not a member of this space.", SyncRejection.NotMember);
+        if (!membership.Roles.ContainsKey(request.SpaceId))
+        {
+            return ProblemResults.Problem(403, "You are not a member of this space.", SyncRejection.NotMember);
+        }
+
+        await (report ? Realtime.PresenceDurableObject.Report(env, who.AccountId, request.SpaceId, request.EntityKind, request.State!, request.EntityId)
+            : Realtime.PresenceDurableObject.Leave(env, who.AccountId, request.SpaceId, request.EntityKind, request.EntityId));
+        return CfResponse.Text("", 204);
     }
 }

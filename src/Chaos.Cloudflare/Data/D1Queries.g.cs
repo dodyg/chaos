@@ -305,6 +305,12 @@ internal static partial class D1Queries
     public const string IsLiveRecipient = "SELECT EXISTS (SELECT 1 FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"RemovedAt\" IS NULL AND ((\"MemberKind\" = 1 AND \"Role\" IN (1, 2)) OR (\"MemberKind\" = 2 AND \"Role\" = 4))) AS \"Value\"";
     public static CfD1PreparedStatement IsLiveRecipientStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(IsLiveRecipient).Bind(space.ToString("D"), member.ToString("D"));
 
+    public const string PersonAccountsOfSpace = "SELECT \"AccountId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberKind\" = 1 AND \"RemovedAt\" IS NULL AND \"AccountId\" IS NOT NULL";
+    public static CfD1PreparedStatement PersonAccountsOfSpaceStatement(CfD1Database db, Guid space) => db.Prepare(PersonAccountsOfSpace).Bind(space.ToString("D"));
+
+    public const string WebDeviceActive = "SELECT EXISTS (SELECT 1 FROM \"Devices\" AS \"d\" WHERE \"d\".\"Id\" = ?1 AND \"d\".\"AccountId\" = ?2 AND \"d\".\"Platform\" = ?3 AND \"d\".\"RevokedAt\" IS NULL AND EXISTS (SELECT 1 FROM \"Accounts\" AS \"a\" WHERE \"a\".\"Id\" = \"d\".\"AccountId\" AND \"a\".\"DeletedAt\" IS NULL)) AS \"Value\"";
+    public static CfD1PreparedStatement WebDeviceActiveStatement(CfD1Database db, Guid device, Guid account, string platform) => db.Prepare(WebDeviceActive).Bind(device.ToString("D"), account.ToString("D"), platform);
+
     public const string IsLiveAgent = "SELECT EXISTS (SELECT 1 FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL) AS \"Value\"";
     public static CfD1PreparedStatement IsLiveAgentStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(IsLiveAgent).Bind(space.ToString("D"), member.ToString("D"));
 

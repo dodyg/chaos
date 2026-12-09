@@ -3,9 +3,9 @@
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2026-01-01",
   "minify": true,
-  "build": { "command": "dotnet build Chaos.Cloudflare.csproj -c Release -m:1" },
-  "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" } ] },
-  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] } ],
+  "build": { "command": "dotnet build Chaos.Cloudflare.csproj -c Release -m:1 && node patch-shim.mjs" },
+  "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
   "observability": { "enabled": false },
   "d1_databases": [
     { "binding": "DB", "database_name": "chaos", "database_id": "local-dev-only", "migrations_dir": "migrations" }

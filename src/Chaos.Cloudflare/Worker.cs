@@ -10,7 +10,7 @@ namespace Chaos.Cloudflare;
 [Worker]
 public sealed class Worker : WorkerEntrypoint
 {
-    private static readonly CfRouter Router = Sync.SyncExtrasEndpoints.Map(Sync.SyncPushEndpoints.Map(Sync.SyncReadEndpoints.Map(McpAuthEndpoints.Map(ApiEndpoints.Map(WebEndpoints.Map(SignInEndpoints.Map(ConnectEndpoints.Map(new CfRouter()))))))))
+    private static readonly CfRouter Router = Realtime.EventEndpoints.Map(Sync.SyncExtrasEndpoints.Map(Sync.SyncPushEndpoints.Map(Sync.SyncReadEndpoints.Map(McpAuthEndpoints.Map(ApiEndpoints.Map(WebEndpoints.Map(SignInEndpoints.Map(ConnectEndpoints.Map(new CfRouter())))))))))
         .Get("/health/live", _ => Health())
         .Get("/health/ready", _ => Health())
         // Last: what no route matched answers as Chaos.Server does, an empty 404 (routes added later go above this one).
@@ -19,7 +19,8 @@ public sealed class Worker : WorkerEntrypoint
     public override async Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext ctx)
     {
         var response = await Router.RunAsync(request, env, ctx);
-        return SecurityHeaders.Apply(response, request.Path);
+        // An event stream comes from its Durable Object with its headers set and cannot be changed here.
+        return request.Path.EndsWith("/events", StringComparison.Ordinal) && response.Status == 200 ? response : SecurityHeaders.Apply(response, request.Path);
     }
 
     /// <summary>Same body and caching as ASP.NET Core's health checks (the headers come from <see cref="SecurityHeaders"/>).</summary>

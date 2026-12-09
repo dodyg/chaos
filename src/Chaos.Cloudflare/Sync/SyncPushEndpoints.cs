@@ -16,6 +16,9 @@ internal static class SyncPushEndpoints
     private static readonly SyncKindCatalog Kinds = new();
     private static readonly SyncOptions Options = new();
 
+    /// <summary>How often an open event stream gets a keep-alive line (<c>Sync:EventKeepAlive</c>).</summary>
+    internal static TimeSpan EventKeepAlive => Options.EventKeepAlive;
+
     public static CfRouter Map(CfRouter router) => router
         .Post("/v1/sync/push", ctx => ApiEndpoints.Guard(ctx, (c, caller, db) => SyncReadEndpoints.Identified(c, caller, SyncProtocol.Version1, who => Push(c, who, SyncProtocol.Version1))))
         .Post("/v2/sync/push", ctx => ApiEndpoints.Guard(ctx, (c, caller, db) => SyncReadEndpoints.Identified(c, caller, SyncProtocol.Version2, who => Push(c, who, SyncProtocol.Version2))));
@@ -78,12 +81,13 @@ internal static class SyncPushEndpoints
         var body = await request.TextAsync();
         return Encoding.UTF8.GetByteCount(body) > SyncProtocol.MaxPushBytes
             ? ProblemResults.Problem(413, "A push may be at most 4 MiB.", "too-large")
-            : await Execute(env.GetD1("DB"), who, protocolVersion, body);
+            : await Execute(env, who, protocolVersion, body);
     }
 
     /// <summary>The push itself: parse, merge through the engine, answer. Runs inside the Durable Object.</summary>
-    public static async Task<CfResponse> Execute(SharpFlare.Bindings.CfD1Database db, SyncReadEndpoints.SyncCaller who, int protocolVersion, string body)
+    public static async Task<CfResponse> Execute(CfEnv env, SyncReadEndpoints.SyncCaller who, int protocolVersion, string body)
     {
+        var db = env.GetD1("DB");
         IReadOnlyList<IncomingChange> changes;
         try
         {
@@ -99,7 +103,7 @@ internal static class SyncPushEndpoints
             return ProblemResults.Problem(413, $"A push may carry at most {SyncProtocol.MaxPushChanges} changes.", "too-many");
         }
 
-        var engine = new SyncPushEngine(new D1SyncPushStore(db), new NoStreamNotifier(), TimeProvider.System, Options, Kinds, WebReadEndpoints.Memberships);
+        var engine = new SyncPushEngine(new D1SyncPushStore(db), new Realtime.HubNotifier(env, db), TimeProvider.System, Options, Kinds, WebReadEndpoints.Memberships);
         (PushOutcome? Outcome, string? Refusal) result;
         try
         {

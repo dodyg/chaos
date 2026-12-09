@@ -73,6 +73,9 @@ public sealed class PresenceService(TimeProvider clock, IPresencePublisher publi
         }
     }
 
+    /// <summary>True while any entity still has someone reported, so a host that sweeps on a timer knows when to stop.</summary>
+    public bool HasRooms => !_rooms.IsEmpty;
+
     public IReadOnlyList<Guid> Members(PresenceKey key)
     {
         if (!_rooms.TryGetValue(key, out var room)) return [];

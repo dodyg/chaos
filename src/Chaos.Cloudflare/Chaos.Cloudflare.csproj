@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Registered in the generated shim by patch-shim.mjs (SharpFlare 0.1.0 does not do it). -->
+    <NetWasmJavaScriptModule Include="stream.mjs" Module="chaos.stream" />
     <ProjectReference Include="..\Chaos.Server.Core\Chaos.Server.Core.csproj" />
   </ItemGroup>
 

@@ -1342,6 +1342,8 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     backends.
   - The PWA refreshes live in the browser.
 
+**Progress note 2026-12-09 (CF9: realtime events).** `/v1/sync/events`, `/v2/sync/events` and `/v1/web/events` are served through `AccountHubDO` (one per account), using the S4 technique: `stream.mjs` owns a `ReadableStream`, C# writes to it by id, and `patch-shim.mjs` (run by the wrangler build command after `dotnet build`) registers the module in SharpFlare's shim. The Worker authenticates and validates (v2 `stream` membership 403, web device 409), then calls the hub by URL; the hub writes the same lines as `SyncEvents`/`WebEvents` (initial seq or heads plus membership, `{"seq"}`/`{"stream","seq"}`/`{"membership"}`/presence lines, web ticks), keep-alive every `EventKeepAlive` (25 s) from a Durable Object alarm, which also ends a web stream whose device was revoked. After a push commits, `HubNotifier` (also `IMembershipNotifier`, ready for CF11) publishes the stream head to every person in the space's account hubs. `/v2/presence` now records through one `PresenceDO` running Core's `PresenceService` (45 s lifetime, 5 s sweep by alarm). Conformance against the Worker: 75 of 144 (was 69); all event tests pass, including the PWA tick. Not done: the two presence tests need spaces (CF11); the 2 s cross-device exit check was only covered by the conformance event tests, not timed; the deployed 5-minute hold (S4.5, S10); the web stream does not refresh the session cookie.
+
 ### CF10. PWA writes
 
 - **Dependencies:** CF8, CF9.
