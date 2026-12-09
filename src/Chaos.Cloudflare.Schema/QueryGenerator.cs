@@ -16,7 +16,10 @@ public sealed class LongValue
 public sealed class QueryDef
 {
     public required string Name { get; init; }
-    public required IQueryable Query { get; init; }
+    public IQueryable? Query { get; init; }
+
+    /// <summary>For a statement LINQ cannot express (a guarded UPDATE): D1 SQL with <c>?1, ?2, ...</c> in parameter order. Exactly one of Query and RawSql is set.</summary>
+    public string? RawSql { get; init; }
 
     /// <summary>The C# parameters of the generated method, in declaration order: <c>Guid</c>, <c>string</c>, <c>long</c>, <c>int</c>, or a nullable of these.</summary>
     public required (string Name, string Type)[] Parameters { get; init; }
@@ -49,6 +52,7 @@ public static class QueryGenerator
     public static IReadOnlyList<QueryDef> Definitions(D1SchemaContext db) =>
     [
         .. StreamQueries.Define(db),
+        .. OAuthQueries.Define(db),
     ];
 
     /// <summary>Every generated query as (name, D1 SQL, number of parameters), to prepare against a real SQLite in tests.</summary>
@@ -85,6 +89,11 @@ public static class QueryGenerator
         var records = new List<string>();
         foreach (var def in defs)
         {
+            if (def.RawSql is not null)
+            {
+                continue;
+            }
+
             var (name, columns) = Shape(def, model);
             if (records.Contains(name))
             {
@@ -129,7 +138,22 @@ public static class QueryGenerator
 
     private static void Resolve(QueryDef def)
     {
-        var raw = def.Query.ToQueryString();
+        if (def.RawSql is not null)
+        {
+            def.Sql = def.RawSql;
+            def.ParameterOrder.AddRange(def.Parameters.Select(p => p.Name));
+            for (var i = 1; i <= def.Parameters.Length; i++)
+            {
+                if (!def.Sql.Contains("?" + i, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"Query {def.Name} does not use ?{i}.");
+                }
+            }
+
+            return;
+        }
+
+        var raw = def.Query!.ToQueryString();
         if (Environment.GetEnvironmentVariable("D1_DEBUG") == "1") Console.Error.WriteLine(def.Name + ": " + raw);
         var body = string.Join("\n", raw.Replace("\r\n", "\n").Split('\n')
             .Where(l => !l.TrimStart().StartsWith("--", StringComparison.Ordinal) && !l.TrimStart().StartsWith(".param", StringComparison.Ordinal))).Trim();

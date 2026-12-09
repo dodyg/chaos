@@ -16,12 +16,21 @@ public sealed record ValueRow(long Value);
 
 public sealed record SyncChangeRowD1(string StreamId, long Seq, string? ActorId, string ChangeId, long CreatedAt, string EntityKey, string Groups, string Kind, string Op, string? OriginDevice, string? PreviousGroups);
 
+public sealed record OAuthClientRowD1(string ClientId, long CreatedAt, string DisplayName, string RedirectUris, string Scopes);
+
+public sealed record OAuthAuthorizationRowD1(string Id, string AccountId, string? AgentId, string ClientId, string CodeChallenge, long CodeExpiresAt, string? CodeHash, long CreatedAt, string? DeviceId, string RedirectUri, long? RevokedAt, string Scopes);
+
+public sealed record OAuthTokenRowD1(string TokenHash, string AuthorizationId, long CreatedAt, long ExpiresAt, string Kind, long? RedeemedAt);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
 [JsonSerializable(typeof(FlagRow))]
 [JsonSerializable(typeof(ValueRow))]
 [JsonSerializable(typeof(SyncChangeRowD1))]
+[JsonSerializable(typeof(OAuthClientRowD1))]
+[JsonSerializable(typeof(OAuthAuthorizationRowD1))]
+[JsonSerializable(typeof(OAuthTokenRowD1))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -67,6 +76,27 @@ internal static partial class D1Queries
 
     public const string SnapshotRowsAfter = "SELECT \"s\".\"StreamId\", \"s\".\"Kind\", \"s\".\"EntityKey\", \"s\".\"Groups\", \"s\".\"LastSeq\", \"s\".\"MovedTo\", \"s\".\"PurgedAt\", \"s\".\"UpdatedAt\"\nFROM \"SyncEntities\" AS \"s\"\nWHERE \"s\".\"StreamId\" = ?1 AND \"s\".\"Kind\" = ?2 AND \"s\".\"PurgedAt\" IS NULL AND \"s\".\"MovedTo\" IS NULL AND \"s\".\"EntityKey\" > ?3\nORDER BY \"s\".\"EntityKey\"\nLIMIT ?4";
     public static CfD1PreparedStatement SnapshotRowsAfterStatement(CfD1Database db, Guid stream, string kind, string afterKey, int take) => db.Prepare(SnapshotRowsAfter).Bind(stream.ToString("D"), kind, afterKey, (long)take);
+
+    public const string FindOAuthClient = "SELECT \"o\".\"ClientId\", \"o\".\"CreatedAt\", \"o\".\"DisplayName\", \"o\".\"RedirectUris\", \"o\".\"Scopes\"\nFROM \"OAuthClients\" AS \"o\"\nWHERE \"o\".\"ClientId\" = ?1";
+    public static CfD1PreparedStatement FindOAuthClientStatement(CfD1Database db, string clientId) => db.Prepare(FindOAuthClient).Bind(clientId);
+
+    public const string FindOAuthGrant = "SELECT \"o\".\"Id\", \"o\".\"AccountId\", \"o\".\"AgentId\", \"o\".\"ClientId\", \"o\".\"CodeChallenge\", \"o\".\"CodeExpiresAt\", \"o\".\"CodeHash\", \"o\".\"CreatedAt\", \"o\".\"DeviceId\", \"o\".\"RedirectUri\", \"o\".\"RevokedAt\", \"o\".\"Scopes\"\nFROM \"OAuthAuthorizations\" AS \"o\"\nWHERE \"o\".\"Id\" = ?1";
+    public static CfD1PreparedStatement FindOAuthGrantStatement(CfD1Database db, Guid id) => db.Prepare(FindOAuthGrant).Bind(id.ToString("D"));
+
+    public const string FindOAuthGrantByCodeHash = "SELECT \"o\".\"Id\", \"o\".\"AccountId\", \"o\".\"AgentId\", \"o\".\"ClientId\", \"o\".\"CodeChallenge\", \"o\".\"CodeExpiresAt\", \"o\".\"CodeHash\", \"o\".\"CreatedAt\", \"o\".\"DeviceId\", \"o\".\"RedirectUri\", \"o\".\"RevokedAt\", \"o\".\"Scopes\"\nFROM \"OAuthAuthorizations\" AS \"o\"\nWHERE \"o\".\"CodeHash\" = ?1";
+    public static CfD1PreparedStatement FindOAuthGrantByCodeHashStatement(CfD1Database db, string codeHash) => db.Prepare(FindOAuthGrantByCodeHash).Bind(codeHash);
+
+    public const string FindOAuthToken = "SELECT \"o\".\"TokenHash\", \"o\".\"AuthorizationId\", \"o\".\"CreatedAt\", \"o\".\"ExpiresAt\", \"o\".\"Kind\", \"o\".\"RedeemedAt\"\nFROM \"OAuthTokens\" AS \"o\"\nWHERE \"o\".\"TokenHash\" = ?1";
+    public static CfD1PreparedStatement FindOAuthTokenStatement(CfD1Database db, string tokenHash) => db.Prepare(FindOAuthToken).Bind(tokenHash);
+
+    public const string RedeemOAuthCode = "UPDATE \"OAuthAuthorizations\" SET \"CodeHash\" = NULL WHERE \"Id\" = ?1 AND \"CodeHash\" = ?2";
+    public static CfD1PreparedStatement RedeemOAuthCodeStatement(CfD1Database db, Guid id, string codeHash) => db.Prepare(RedeemOAuthCode).Bind(id.ToString("D"), codeHash);
+
+    public const string RedeemOAuthRefresh = "UPDATE \"OAuthTokens\" SET \"RedeemedAt\" = ?1 WHERE \"TokenHash\" = ?2 AND \"RedeemedAt\" IS NULL";
+    public static CfD1PreparedStatement RedeemOAuthRefreshStatement(CfD1Database db, long now, string tokenHash) => db.Prepare(RedeemOAuthRefresh).Bind(now, tokenHash);
+
+    public const string RevokeOAuthGrant = "UPDATE \"OAuthAuthorizations\" SET \"RevokedAt\" = ?1 WHERE \"Id\" = ?2 AND \"RevokedAt\" IS NULL";
+    public static CfD1PreparedStatement RevokeOAuthGrantStatement(CfD1Database db, long now, Guid id) => db.Prepare(RevokeOAuthGrant).Bind(now, id.ToString("D"));
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);
