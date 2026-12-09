@@ -77,6 +77,33 @@ public static class SyncJson
         writer.WriteEndObject();
     }
 
+    /// <summary>The replaced groups kept for revert, as stored: group → <c>{"Values":{column:value}}</c>.</summary>
+    public static string WriteReplaced(IReadOnlyDictionary<string, SyncGroupValues> replaced)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            foreach (var (name, group) in replaced)
+            {
+                writer.WriteStartObject(name);
+                writer.WriteStartObject("Values");
+                foreach (var (column, value) in group.Values)
+                {
+                    writer.WritePropertyName(column);
+                    WriteValue(writer, value);
+                }
+
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
     /// <summary>Writes one change, with the service's sequence number when it came from the change log.</summary>
     public static void WriteChange(Utf8JsonWriter writer, string changeId, string kind, string key, SyncOp op, IReadOnlyDictionary<string, SyncGroupState> groups, long? seq = null, Guid? actorId = null)
     {

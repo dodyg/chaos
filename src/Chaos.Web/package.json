@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
+    "build:cloudflare": "node scripts/build-cloudflare.mjs",
     "test": "tsx --test src/*.test.jsx src/*.test.js",
     "lint": "eslint .",
     "format": "prettier --write .",

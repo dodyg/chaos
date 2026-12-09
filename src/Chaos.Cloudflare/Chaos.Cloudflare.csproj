@@ -1,0 +1,15 @@
+<Project Sdk="SharpFlare.Sdk">
+
+  <!-- The Chaos Worker (CLOUDFLARE.md CF5): the same HTTP API as Chaos.Server on Cloudflare Workers. Built by eng/verify-cloudflare.ps1, not part of Chaos.slnx. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-netwasm</TargetFramework>
+    <RootNamespace>Chaos.Cloudflare</RootNamespace>
+    <!-- The SharpFlare SDK adds its package with a version of its own. -->
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Chaos.Server.Core\Chaos.Server.Core.csproj" />
+  </ItemGroup>
+
+</Project>

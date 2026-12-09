@@ -19,7 +19,7 @@ internal static class WebEvents
 {
     internal static IResult Stream(HttpContext http, Guid device, ChaosDbContext db, SyncBroadcaster broadcaster, IOptions<SyncOptions> options)
     {
-        var caller = WebCaller.From(http.User);
+        var caller = WebCallers.From(http.User);
         if (device != caller.DeviceId) return Results.Conflict();
         http.Response.Headers["X-Accel-Buffering"] = "no";
         http.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();

@@ -88,8 +88,8 @@ public sealed class StreamMigrationTests(PostgresServer postgres)
         await Assert.That(part.StreamId).IsEqualTo(account);
         await Assert.That(part.PartIndex).IsEqualTo(0);
         await Assert.That(part.ByteSize).IsEqualTo(4);
-        var service = new BlobService(db, store, new EicarScanner(), new FileKeyWrapper(Path.Combine(directory, "master.key"), createIfMissing: true),
-            options, Options.Create(new LimitsOptions()), TimeProvider.System, NullLogger<BlobService>.Instance);
+        var service = new BlobService(new EfBlobMetaStore(db), store, new EicarScanner(), new FileKeyWrapper(Path.Combine(directory, "master.key"), createIfMissing: true),
+            options.Value, new LimitsOptions(), TimeProvider.System, new LoggerChaosLog(NullLogger<LoggerChaosLog>.Instance));
         await Assert.That(await service.PutPartAsync(account, account, hash, 1, new MemoryStream(bytes, 4, 4, writable: false), CancellationToken.None))
             .IsEqualTo(BlobFailure.None);
         var complete = await service.CompleteAsync(account, Guid.NewGuid(), account, hash, null, CancellationToken.None);

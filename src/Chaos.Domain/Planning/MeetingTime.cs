@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 namespace Chaos.Domain.Planning;
 
 /// <summary>
@@ -21,7 +22,7 @@ public static class MeetingTime
     /// Overlaps count once, a meeting across midnight counts on both days for its share, a busy
     /// all-day meeting fills the day, and a daylight-saving day is as long as it really is.
     /// </summary>
-    public static int BusyMinutes(DateOnly day, IEnumerable<MeetingInterval> intervals, TimeZoneInfo zone)
+    public static int BusyMinutes(DateOnly day, IEnumerable<MeetingInterval> intervals, ChaosZone zone)
     {
         var (start, end) = DayBounds(day, zone);
         return BusyBetween(start, end, day, intervals);
@@ -32,7 +33,7 @@ public static class MeetingTime
     /// today, no more than the time between now and the end of the day minus the meetings still to come.
     /// Never below zero.
     /// </summary>
-    public static int FreeMinutes(DateOnly day, DateTimeOffset now, int availableMinutes, IEnumerable<MeetingInterval> intervals, TimeZoneInfo zone)
+    public static int FreeMinutes(DateOnly day, DateTimeOffset now, int availableMinutes, IEnumerable<MeetingInterval> intervals, ChaosZone zone)
     {
         var list = intervals as IReadOnlyCollection<MeetingInterval> ?? [.. intervals];
         var (start, end) = DayBounds(day, zone);
@@ -51,10 +52,10 @@ public static class MeetingTime
     }
 
     /// <summary>The local day's start and end as UTC instants (the end is the next local midnight).</summary>
-    public static (DateTimeOffset Start, DateTimeOffset End) DayBounds(DateOnly day, TimeZoneInfo zone) =>
+    public static (DateTimeOffset Start, DateTimeOffset End) DayBounds(DateOnly day, ChaosZone zone) =>
         (StartOfDay(day, zone), StartOfDay(day.AddDays(1), zone));
 
-    private static DateTimeOffset StartOfDay(DateOnly day, TimeZoneInfo zone)
+    private static DateTimeOffset StartOfDay(DateOnly day, ChaosZone zone)
     {
         var local = day.ToDateTime(TimeOnly.MinValue);
         // A day can start inside a skipped hour; step forward to the first valid local time.

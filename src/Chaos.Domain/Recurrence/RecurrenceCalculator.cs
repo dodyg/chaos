@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using Chaos.Domain.Validation;
 
 namespace Chaos.Domain.Recurrence;
@@ -8,7 +9,7 @@ public static class RecurrenceCalculator
     public static DateTime? NextOccurrence(RecurrenceRule rule, DateTime previous, DateTimeOffset completedAt, long actionableCount)
     {
         if (rule.EndKind == RecurrenceEndKind.Count && actionableCount >= rule.Count) return null;
-        var local = TimeZoneInfo.ConvertTime(completedAt, TimeZoneInfo.FindSystemTimeZoneById(rule.ZoneId)).DateTime;
+        var local = ChaosZone.ConvertTime(completedAt, ChaosZone.FindById(rule.ZoneId)).DateTime;
         if (rule.UntilDate is { } until && until < DateOnly.FromDateTime(local)) return null;
         return rule.Mode == RecurrenceMode.FixedSchedule
             ? NextFixed(rule, previous, local, rule.UntilDate ?? DateOnly.MaxValue)

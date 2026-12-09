@@ -1,0 +1,17 @@
+{
+  "name": "chaos",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": true,
+  "build": { "command": "dotnet build Chaos.Cloudflare.csproj -c Release -m:1" },
+  "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] } ],
+  "observability": { "enabled": false },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "chaos", "database_id": "local-dev-only", "migrations_dir": "migrations" }
+  ],
+  "assets": {
+    "directory": "public",
+    "run_worker_first": ["/v1/*", "/v2/*", "/signin*", "/connect/*", "/mcp*", "/invite/*", "/.well-known/*", "/health/*"]
+  }
+}

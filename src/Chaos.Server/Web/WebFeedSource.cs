@@ -7,7 +7,6 @@ using HtmlUtils = Rocket.Syndication.Parsing.HtmlUtils;
 
 namespace Chaos.Server.Web;
 
-internal sealed record WebFeedArticle(string Id, string Title, string? Link, DateTimeOffset? PublishedAt, string? Excerpt);
 
 /// <summary>Reads publisher data on demand. The transport can connect only to public addresses.</summary>
 internal sealed class WebFeedSource(IFeedFetcher fetcher, IFeedParser parser)
@@ -55,8 +54,7 @@ internal sealed class WebFeedSource(IFeedFetcher fetcher, IFeedParser parser)
     private static string? Link(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && IsFeedAddress(uri)
         ? uri.AbsoluteUri : null;
 
-    internal static bool IsFeedAddress(Uri uri) => uri.Scheme is "http" or "https" && uri.IsDefaultPort
-        && uri.UserInfo.Length == 0 && uri.Host.Length > 0;
+    internal static bool IsFeedAddress(Uri uri) => WebFeedAddress.IsFeedAddress(uri);
 
     private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
     {

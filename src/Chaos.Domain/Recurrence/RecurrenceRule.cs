@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using Chaos.Domain.Validation;
 
 namespace Chaos.Domain.Recurrence;
@@ -32,7 +33,7 @@ public sealed record RecurrenceRule(
             throw new DomainValidationException("The recurrence interval must be between 1 and 999.");
         if (AnchorTime is { } time && time.Ticks % TimeSpan.TicksPerSecond != 0)
             throw new DomainValidationException("Recurrence times must use whole seconds.");
-        try { _ = TimeZoneInfo.FindSystemTimeZoneById(ZoneId); }
+        try { _ = ChaosZone.FindById(ZoneId); }
         catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
         { throw new DomainValidationException("Choose a valid recurrence time zone."); }
         if (Weekdays is null || Weekdays.Any(day => !Enum.IsDefined(day)) || Weekdays.Distinct().Count() != Weekdays.Count)

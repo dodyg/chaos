@@ -1,0 +1,16 @@
+{
+  "name": "chaos-spike",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": true,
+  "build": {
+    "command": "dotnet build ChaosSpike.csproj -c Release -m:1"
+  },
+  // S6b uses a LOCAL-ONLY database: the id below is made up and is never created in Cloudflare. Always use --local with it.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "chaos-spike-db-s6", "database_id": "00000000-0000-0000-0000-000000000006", "migrations_dir": "migrations" }
+  ],
+  "vars": {
+    "ENVIRONMENT": "development"
+  }
+}

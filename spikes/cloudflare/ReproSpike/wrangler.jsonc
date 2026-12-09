@@ -1,0 +1,7 @@
+{
+  "name": "chaos-spike-repro",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": false,
+  "build": { "command": "dotnet build ReproSpike.csproj -c Release -m:1" }
+}

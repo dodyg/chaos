@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ChaosAllowEfCore>true</ChaosAllowEfCore>
+    <RootNamespace>SchemaProbe</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The real row types, unchanged. -->
+    <Compile Include="../../../src/Chaos.Server.Core/Data/Rows/Rows.cs" />
+    <Compile Include="../shared/S6/Seed.cs" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Chaos.Server.Api;
 using Chaos.Server.Auth;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Microsoft.EntityFrameworkCore;
 using Chaos.Sync;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -22,10 +23,12 @@ public static class SyncEndpoints
                 "Sync:ChangeLogHorizon, Sync:HorizonJobInterval and Sync:EventKeepAlive must be greater than zero.")
             .ValidateOnStart();
         services.AddSingleton<SyncBroadcaster>();
+        services.AddSingleton<IPresencePublisher, BroadcasterPresencePublisher>();
         services.AddSingleton<PresenceService>();
         services.AddHostedService<PresenceSweepService>();
         services.TryAddSingleton<SyncKindCatalog>();
         services.AddScoped<SyncService>();
+        services.AddScoped<ICalendarCacheStore, EfCalendarCacheStore>();
         services.AddScoped<CalendarCacheService>();
         services.AddHostedService<SyncHorizonService>();
         services.AddHostedService<SyncNotificationListener>();
@@ -40,9 +43,27 @@ public static class SyncEndpoints
         services.AddSingleton<SpaceMembershipCache>();
         services.AddScoped<ServerChangeWriter>();
         services.AddSingleton<InviteAcceptanceLimiter>();
-        services.AddScoped<SpaceService>();
+        services.AddScoped<IStreamNotifier, EfStreamNotifier>();
+        services.AddScoped<IMembershipNotifier, EfMembershipNotifier>();
+        services.AddScoped<ISpaceStore, EfSpaceStore>();
+        services.AddScoped<ISpaceAgents>(provider => provider.GetRequiredService<AgentService>());
+        services.AddScoped(provider => new SpaceService(provider.GetRequiredService<ISpaceStore>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ServerChangeWriter>(),
+            provider.GetRequiredService<SpaceMembershipCache>(), provider.GetRequiredService<IStreamNotifier>(),
+            provider.GetRequiredService<IMembershipNotifier>(), provider.GetRequiredService<IEmailSender>(),
+            provider.GetRequiredService<IOptions<SharingOptions>>().Value, provider.GetRequiredService<IChaosLog>(),
+            provider.GetRequiredService<ISpaceAgents>()));
         services.AddHostedService<SpacePurgeService>();
-        services.AddScoped<AgentService>();
+        services.AddScoped<IAgentStore, EfAgentStore>();
+        services.AddScoped(provider => new AgentService(provider.GetRequiredService<IAgentStore>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ServerChangeWriter>(),
+            provider.GetRequiredService<SpaceMembershipCache>(), provider.GetRequiredService<IStreamNotifier>(),
+            provider.GetRequiredService<IOptions<SharingOptions>>().Value));
+        services.AddScoped<IAgentWorkReads, EfAgentWorkReads>();
+        services.AddScoped<IAgentPush>(provider => provider.GetRequiredService<SyncService>());
+        services.AddScoped(provider => new AgentWorkService(provider.GetRequiredService<IAgentWorkReads>(),
+            provider.GetRequiredService<IAgentPush>(), provider.GetRequiredService<AgentService>(),
+            provider.GetRequiredService<ServerChangeWriter>(), provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<AgentTools>();
         services.AddHostedService<ClaimExpiryService>();
         return services;
@@ -70,7 +91,6 @@ public static class SyncEndpoints
         v2.MapDelete("/presence", LeavePresence);
     }
 
-    internal sealed record PresenceRequest(Guid SpaceId, string EntityKind, string EntityId, string? State);
 
     /// <summary>PLAN3 9.9: "I have this open." Members only; a Personal entity is never recorded or sent.</summary>
     private static async Task<IResult> ReportPresence(HttpContext http, ClaimsPrincipal user, PresenceRequest request, ChaosDbContext db,
@@ -95,7 +115,7 @@ public static class SyncEndpoints
         var membership = await memberships.GetAsync(db, caller.AccountId, ct);
         if (!membership.Roles.ContainsKey(request.SpaceId))
             return ApiErrors.Problem(SyncRejection.NotMember, "You are not a member of this space.", StatusCodes.Status403Forbidden);
-        apply(new PresenceKey(request.SpaceId, request.EntityKind, request.EntityId), caller.AccountId, await PresenceService.AudienceAsync(db, request.SpaceId, ct));
+        apply(new PresenceKey(request.SpaceId, request.EntityKind, request.EntityId), caller.AccountId, await new EfPresenceAudience(db).AudienceAsync(request.SpaceId, ct));
         return Results.NoContent();
     }
 
@@ -150,15 +170,7 @@ public static class SyncEndpoints
                 .Select(a => a.MembershipVersion).FirstAsync(ct);
             var rows = await sync.StreamsAsync(caller.AccountId, ct);
             memberships.Invalidate(caller.AccountId);
-            return Results.Ok(new
-            {
-                membershipVersion = version,
-                streams = rows.Select(row => new
-                {
-                    id = row.Id, kind = row.Kind, spaceId = row.SpaceId, role = row.Role,
-                    head = row.Head, pruned = row.Pruned,
-                }),
-            });
+            return Results.Ok(new SyncStreamsResponse(version, [.. rows]));
         }
     }
 
@@ -231,14 +243,11 @@ public static class SyncEndpoints
             return ApiErrors.Problem(DesktopClient.AccountDeletedCode, "This account was deleted.", StatusCodes.Status401Unauthorized);
         }
 
-        return Results.Ok(new
-        {
-            accepted = protocolVersion == SyncProtocol.Version1
-                ? (object)outcome.Accepted
-                : outcome.Accepted.Select(id => new { changeId = id, stream = outcome.Streams!.GetValueOrDefault(id) }).ToArray(),
-            rejected = outcome.Rejected.Select(r => new { changeId = r.ChangeId, reason = r.Reason }),
-            serverHlc = outcome.ServerHlc,
-        });
+        return protocolVersion == SyncProtocol.Version1
+            ? Results.Ok(new PushResponseV1(outcome.Accepted, outcome.Rejected, outcome.ServerHlc))
+            : Results.Ok(new PushResponseV2(
+                [.. outcome.Accepted.Select(id => new PushAcceptedV2(id, outcome.Streams!.GetValueOrDefault(id)))],
+                outcome.Rejected, outcome.ServerHlc));
     }
 
     private static async Task<IResult> Pull(HttpContext http, ClaimsPrincipal user, SyncService sync, long? after, int? limit, CancellationToken ct)

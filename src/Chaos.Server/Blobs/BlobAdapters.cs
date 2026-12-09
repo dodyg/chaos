@@ -5,32 +5,6 @@ using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Blobs;
 
-/// <summary>Blob settings (<c>Blob</c> section, <c>Blob__*</c> in the container host).</summary>
-public sealed class BlobOptions
-{
-    public const string Section = "Blob";
-
-    /// <summary>Where the file store keeps objects. Required outside development.</summary>
-    public string? Directory { get; set; }
-
-    /// <summary>An S3-compatible bucket (Less3 in local development). Used instead of <see cref="Directory"/> when <c>Blob:S3:ServiceUrl</c> is set.</summary>
-    public S3Options S3 { get; set; } = new();
-
-    /// <summary>Most bytes in one blob (PLAN2 D5: 100 MiB).</summary>
-    public long MaxBlobBytes { get; set; } = 100L * 1024 * 1024;
-
-    /// <summary>The size of one uploaded part.</summary>
-    public int PartSize { get; set; } = 1024 * 1024;
-
-    /// <summary>How long an unreferenced blob is kept (PLAN2 §9.2: 7 days).</summary>
-    public TimeSpan UnreferencedGrace { get; set; } = TimeSpan.FromDays(7);
-
-    /// <summary>How long an upload may sit unfinished before its parts are discarded.</summary>
-    public TimeSpan UploadExpiry { get; set; } = TimeSpan.FromDays(1);
-
-    public TimeSpan JobInterval { get; set; } = TimeSpan.FromHours(1);
-}
-
 /// <summary>Key vault settings (<c>KeyVault</c> section). The file wrapper reads the master key from <see cref="MasterKeyPath"/>.</summary>
 public sealed class KeyVaultOptions
 {

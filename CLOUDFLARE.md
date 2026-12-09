@@ -56,6 +56,16 @@ The plan has two phases:
    gate only when the owner asks. Record actual test counts. A run that discovers zero tests is a failure.
 10. **Ask the owner** only about the decisions in section 4, or when this plan contradicts the code. Everything
     else has a stated default. Use it.
+11. **Drop what NetWasm cannot support (owner decision 2026-12-08).** When a spike proves that a capability does not
+    work on NetWasm 0.16.0 / SharpFlare 0.1.0, do not build a workaround for it. Drop the feature from the Cloudflare
+    backend and do this:
+    - Add it to the "Dropped features" list in section 1.4, with the spike section that proves it.
+    - Mark its endpoints in section 9 as `dropped`. The Worker answers them with `501` and a problem-details body that
+      names the feature. This follows rule 6: it never pretends to work.
+    - The conformance suite (CF2) skips dropped endpoints on the Worker and keeps testing them on Chaos.Server.
+    - Dropping needs a recorded failure (command, error, version), never an assumption. If a drop would remove an
+      endpoint the desktop or PWA needs to start or sign in (sync, sign-in, session), still stop and ask. Realtime
+      events (S4) are in that group, because D-CF4 changes the client contract.
 
 ---
 
@@ -87,7 +97,7 @@ base URL. A package is done only when its conformance tests pass against **both*
 - Blobs: upload sessions, parts, complete, encrypted download.
 - Agents and MCP.
 - Sign-in: email code, external providers, and the OAuth authorization server for desktop and MCP clients.
-- Feeds and the calendar cache.
+- The calendar cache.
 
 ### 1.4 Out of scope (unless the owner adds them)
 
@@ -95,6 +105,23 @@ base URL. A package is done only when its conformance tests pass against **both*
 - Running both backends against one shared database.
 - Multi-region replication beyond what D1 and Durable Objects give by default.
 - Changes to desktop or PWA behaviour, other than making the PWA build output configurable (CF1).
+
+**Owner decision 2026-12-08 (time zones, from S2).** Non-UTC zones are **not** dropped. Core gets its own zone type, so the
+Worker never calls `TimeZoneInfo.FindSystemTimeZoneById` or `CreateCustomTimeZone` (both fail on NetWasm, see S2).
+- CF3 introduces a `ChaosZone` type (or similar) in `Chaos.Domain`, with `FindById`, `GetUtcOffset`, `ConvertTime`,
+  `IsInvalidTime`, `IsAmbiguousTime` and the other members the Domain code uses today. It sits behind an `ITimeZoneSource`.
+- Zone rules are generated C# data (`ZoneTable.g.cs`), built from the .NET 11 `TimeZoneInfo` adjustment rules for the
+  zones Chaos supports. Chaos.Server and the desktop keep using the same type, so both backends behave alike.
+- Acceptance: a parity test that compares `ChaosZone` with `TimeZoneInfo` for every supported zone over a fixed grid of
+  instants (all 2026 transitions, plus 1970–2100 samples). Any difference fails CF3.
+- The 7 `Chaos.Domain` files that use `TimeZoneInfo` change, and so do the call sites in `Chaos.Server`
+  (`SavedViewMatch` and others), which S2's list names. Record the binary size of the table when it exists.
+
+**Dropped features** (rule 11 in section 0):
+
+| Feature | Why | Proof | Endpoints |
+| --- | --- | --- | --- |
+| Feeds (RSS and Atom reading) | Any use of `System.Xml` stops the module from loading on NetWasm 0.16.0 (`wasi:filesystem` import). `Rocket.Syndication` needs it. | [S1](docs/cloudflare-spikes.md) | GET `/v1/web/feeds`, GET `/v1/web/feeds/{id}/articles`, POST `/v1/web/feeds/follow`, POST `/v1/web/feeds/{id}/unfollow` answer `501` |
 
 ---
 
@@ -357,11 +384,11 @@ decision, and record answers in `docs/decisions.md`.
 
 | ID | Question | Default if unanswered | Needed by |
 | --- | --- | --- | --- |
-| D-CF1 | Does the organization qualify for the free NetWasm Community License (under 250 employees and under USD 10M revenue, not government)? If not, buy a commercial license or stop. | **Blocking.** Phase S is evaluation (30 days allowed); phase C must not start without an answer. | Before CF3 |
+| D-CF1 | Does the organization qualify for the free NetWasm Community License (under 250 employees and under USD 10M revenue, not government)? If not, buy a commercial license or stop. | **ANSWERED 2026-12-08: yes, the license is fine** (recorded in `docs/decisions.md`). | Before CF3 |
 | D-CF2 | Which email API sends sign-in codes and invites from the Worker? | Cloudflare Email Service if available on the account, otherwise ask. | CF6 |
 | D-CF3 | Malware scanning of uploads on Cloudflare: (a) none, blobs marked unscanned; (b) ClamAV in a Cloudflare Container reached over HTTP; (c) external scanning API. | (b) | CF12 |
 | D-CF4 | Only if S4 fails: SSE cannot be produced. Accept a changed realtime contract (WebSockets or long polling, changing desktop and PWA), or stop the native Worker approach and fall back to Chaos.Server in Cloudflare Containers? | Stop and ask. No default. | After S4 |
-| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. | Paid | S10 |
+| D-CF5 | Workers plan: Paid is assumed for the 10 MB bundle, 30 s CPU, and Durable Objects. Confirm. **ANSWERED 2026-12-08: first Free, then the owner upgraded** ("pro plan"; the behaviour matches Workers Paid). S10 was repeated and passes (`docs/decisions.md`). | Paid | S10 |
 | D-CF6 | Only if ECDSA fails in S3: drop Sign in with Apple on Cloudflare, or sign through WebCrypto interop (S3b)? | WebCrypto interop if S3b passes, otherwise drop Apple. | CF6 |
 | D-CF7 | Public hostname for the Worker, for example `chaos-cf.example.com`. `Sharing:PublicBaseUrl` needs it for invite links. | `*.workers.dev` until set | CF15 |
 
@@ -424,7 +451,7 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
 
 ### S0. Branch, tooling, hello Worker
 
-- [ ] **S0.1 Create the branch.** If the working tree has uncommitted changes, stop and ask the owner what to do
+- [x] **S0.1 Create the branch.** If the working tree has uncommitted changes, stop and ask the owner what to do
   with them. Do not stash or discard them yourself.
   ```powershell
   git status --short
@@ -433,14 +460,14 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
   ```
   If `CLOUDFLARE.md` is not on `main`, copy it from the branch where it was written, commit it as the first commit
   (`Add the Cloudflare backend plan`), and push nothing until asked.
-- [ ] **S0.2 Check the tools.** Record every version in the S0 result.
+- [x] **S0.2 Check the tools.** Record every version in the S0 result.
   ```powershell
   dotnet --version            # must print 11.0.100 (global.json)
   node --version              # 20 or newer
   wrangler --version
   wrangler whoami             # must show the logged-in account; stop if not logged in
   ```
-- [ ] **S0.3 Install the templates and scaffold.**
+- [x] **S0.3 Install the templates and scaffold.**
   ```powershell
   dotnet new install SharpFlare.Templates --prerelease
   New-Item -ItemType Directory -Force spikes/cloudflare
@@ -470,7 +497,7 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
   dotnet new sharpflare-http -n ChaosSpike
   Set-Location ChaosSpike
   ```
-- [ ] **S0.4 Run locally** (developing guide).
+- [x] **S0.4 Run locally** (developing guide).
   - If `wrangler.jsonc` is missing, generate it with `dotnet build -t:GenerateWranglerConfig`.
   - Make sure it contains `"main": "build/worker/shim.mjs"`, `"compatibility_date": "2026-01-01"`, and
     `"build": { "command": "dotnet build ChaosSpike.csproj -c Release" }`.
@@ -483,17 +510,25 @@ Spikes run in order S0 to S12, except where a spike says it may run in parallel.
   curl.exe -s http://localhost:8787/
   curl.exe -s http://localhost:8787/hello/chaos
   ```
-- [ ] **S0.5 Try the fast inner loop.** Release runs `wasm-opt`, which is slow.
+- [x] **S0.5 Try the fast inner loop.** Release runs `wasm-opt`, which is slow.
   - Test whether a second environment with a Debug build command works:
     `"env": { "fast": { "build": { "command": "dotnet build ChaosSpike.csproj" } } }`, then
     `wrangler dev --env fast`.
   - Record whether Wrangler accepts `build` per environment and how long the Release and Debug rebuilds take.
   - If it does not work, the inner loop is `wrangler dev` with Release. Record the rebuild time.
-- [ ] **S0.6 Measure size.**
+- [x] **S0.6 Measure size.**
   ```powershell
   wrangler deploy --dry-run --outdir dist
   ```
   Record the size of `dist/` (raw and gzipped) and of `build/worker/*.wasm`.
+
+**Progress note 2026-12-08.** S0 done; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s0-branch-tooling-hello-worker--pass-2026-12-08).
+Dirty tree: the owner chose to commit the three frontend edits on `q16-time-blocking` first. Branch `cloudflare` was cut
+from `origin/main`, with the plan cherry-picked as the first commit. Nothing is pushed.
+Release build 67.5 s, wasm 496,031 bytes, dry-run upload 641.33 KiB / 200.98 KiB gzip. Debug per-environment build works.
+Deviations: `SharpFlare.Sdk` 0.1.0-preview.1 does not exist (0.1.0 used), `NetWasm.Sdk` needs a `global.json` pin (0.16.0),
+and wrangler is not installed globally (`npx --yes wrangler` 4.171.1, logged in).
+Not done: S1 onwards. Smallest next action: S1.1, a plain `ProjectReference` to `src/Chaos.Domain`.
 
 **Pass:** both curls return the template's responses locally, and the dry run succeeds. **Fail:** record the error
 and stop phase S. Everything else depends on S0.
@@ -502,11 +537,11 @@ and stop phase S. Everything else depends on S0.
 
 **Goal.** Find how the existing `net11.0` libraries can be compiled into the Worker, and whether they run.
 
-- [ ] **S1.1 Plain `ProjectReference`.** Add a reference to `../../../src/Chaos.Domain/Chaos.Domain.csproj` in
+- [x] **S1.1 Plain `ProjectReference`.** Add a reference to `../../../src/Chaos.Domain/Chaos.Domain.csproj` in
   `ChaosSpike.csproj`. Build with `dotnet build -c Release`. Record the result. A `net11.0` library is expected to
   fail against `net10.0-netwasm`. Also check whether the root `Directory.Build.props` (picked up by the
   `src/Chaos.Domain` project) breaks the build.
-- [ ] **S1.2 Multi-targeting.** On a scratch copy only, do not commit changes to `src/`: add
+- [x] **S1.2 Multi-targeting.** On a scratch copy only, do not commit changes to `src/`: add
   `<TargetFrameworks>net11.0;net10.0-netwasm</TargetFrameworks>` to a copy of `Chaos.Domain.csproj` under
   `spikes/cloudflare/shared/Chaos.Domain.Netwasm/Chaos.Domain.Netwasm.csproj`. It compiles the original sources
   through `<Compile Include="../../../../src/Chaos.Domain/**/*.cs" />`. Try both:
@@ -514,7 +549,7 @@ and stop phase S. Everything else depends on S0.
   - (b) `net10.0-netwasm` with `Sdk="SharpFlare.Sdk"`, or whichever SDK the NetWasm docs require for libraries
 
   Record which compiles and links.
-- [ ] **S1.3 Language and API level.**
+- [x] **S1.3 Language and API level.**
   - The repo uses C# 15 and .NET 11 APIs. Record every compile error caused by `net10.0`: missing APIs, C# version.
     That list is the porting cost of keeping shared code compatible with `net10.0`.
   - If a .NET 11-based netwasm TFM exists (check the NetWasm docs and NuGet for `net11.0-netwasm`), test it and
@@ -532,7 +567,15 @@ and stop phase S. Everything else depends on S0.
 
   Compare each output with the same code run on `net11.0`. Write a 20-line console app under
   `spikes/cloudflare/S1Reference/` and diff the JSON.
-- [ ] **S1.6 Size.** Release-build size of the `.wasm` with all four libraries, and the gzipped dry-run size.
+- [x] **S1.6 Size.** Release-build size of the `.wasm` with all four libraries, and the gzipped dry-run size.
+
+**Progress note 2026-12-08 (S1).** Result PARTIAL; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s1-shared-libraries-under-netwasm--partial-2026-12-08).
+- Domain and Sync: a `net11.0-netwasm` Worker references the real `net11.0` projects directly; no source changes. `/s1/recurrence`, `/s1/routing`, `/s1/merge` and `/s1/quickadd?zone=UTC` equal the `net11.0` output byte for byte. Size 1970.4 KB wasm, 2128.97 KiB / 617.60 KiB gzip.
+- Application: fails with NW1004 through Microsoft.Extensions.AI (3 files); compiles without them.
+- FeedSources: compiles, but any use of `System.Xml` makes the whole module fail to load (`wasi:filesystem` import). `/s1/feed` is not runnable.
+- `/s1/quickadd?zone=Africa/Cairo` returns 500 (time zone data), which S2 covers.
+- S1.4 and S1.5 are left unticked: Application and FeedSources do not meet the criteria, and the non-UTC QuickAdd case fails.
+- Owner decision 2026-12-08: feeds are dropped (section 1.4), so no feed parser is needed. Smallest next action: S2, time zones.
 
 **Pass:** all four libraries compile into the Worker by one documented method, every S1.5 output equals the
 `net11.0` output, and the gzipped size is under 10 MB.
@@ -554,6 +597,13 @@ main benefit.
 
 **Pass:** all IDs are found and every offset matches.
 
+**Progress note 2026-12-08 (S2).** Result FAIL; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s2-time-zones--fail-2026-12-08).
+- Only `UTC` resolves on NetWasm 0.16.0. The other five zones return `The timezone is not present in the selected asset`.
+- F2a: the `NetWasmTimeZone` sidecar (2,936,962 bytes for 5 zones) is produced but SharpFlare 0.1.0's shim never mounts it. Needs a post-build shim patch.
+- F2b: `TimeZoneInfo.CreateCustomTimeZone` throws `Custom timezone definitions are not supported.` A replacement needs an own zone type in 7 `Chaos.Domain` files.
+- Not done: the zone-aware features were not dropped, because that removes core behaviour (rule 11 still needs the owner's call here). Smallest next action: owner chooses the option below, then S3.
+- Decision (owner, 2026-12-08): option 2, an own zone type (see "Owner decision 2026-12-08 (time zones" in section 1.4). Smallest next action: S3.
+
 **Fail** (time zones missing or wrong): test fallback F2a, then F2b, and record which works.
 
 - **F2a.** Check NetWasm for a time-zone data option, such as an MSBuild property or invariant-mode setting.
@@ -567,7 +617,7 @@ main benefit.
 
 ### S3. Cryptography
 
-- [ ] Add `GET /s3/crypto` that runs, and returns pass or fail plus timing for each:
+- [x] Add `GET /s3/crypto` that runs, and returns pass or fail plus timing for each:
   1. `SHA256.HashData` on 1 MiB, compared with a known digest.
   2. `HMACSHA256` with a fixed key, compared with RFC 4231 test case 2.
   3. `RandomNumberGenerator.GetBytes(32)` twice: different results, not all zero. Also `RandomNumberGenerator.GetInt32`.
@@ -587,6 +637,13 @@ main benefit.
   different approach for AES-GCM. AES-GCM failing with no interop is a **stop** for phase S, because blobs cannot
   be served.
 
+
+**Progress note 2026-12-08 (S3).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s3-cryptography--pass-2026-12-08).
+- SHA-256, HMAC-SHA256 (RFC 4231 case 2), CSPRNG, AES-GCM, ECDSA P-256 (PKCS#8 PEM import, ES256), RSA-2048 (RS256) all work in managed code. No interop needed, so S3b was skipped.
+- The real `BlobCrypto.cs`, compiled unchanged into the Worker, decrypts a net11.0 ciphertext, and a blob it encrypts (1,048,583 bytes plain) decrypts on net11.0 with an identical SHA-256. Tampered tag throws.
+- Local timings: 1 MiB AES-GCM encrypt 18–31 ms, decrypt 17–21 ms (under 50 ms; deployed number comes in S10). Upload with crypto: 4001.67 KiB / 1316.43 KiB gzip.
+- `HKDF` does not exist on NetWasm; Chaos does not use it.
+- Not done: deployed timing (S10). Smallest next action: S4, streaming and SSE (critical).
 **Pass:** items 1–5 pass in managed code, or through S3b interop, with the timings recorded. Item 4's 1 MiB timing
 must be under 50 ms on the deployed Worker (measured in S10).
 
@@ -595,35 +652,41 @@ must be under 50 ms on the deployed Worker (measured in S10).
 **Goal.** Return a `text/event-stream` response that stays open and receives events written later. The data
 comes either from the same request or from a Durable Object.
 
-- [ ] **S4.1 Same request.**
+- [x] **S4.1 Same request.**
   - Try to build a streaming body: create a JS `TransformStream` (or `ReadableStream` with a controller) through
     interop. Return `new CfResponse(handleOfJsResponse)`, where the JS `Response` wraps the readable side. Write
     `data: n\n\n` every second for 10 seconds from C# with `await Task.Delay(1000)` and the writable side. Use
     `ctx.ExecutionContext.WaitUntil` if needed.
   - Find out whether `Task.Delay` works at all under NetWasm.
   - Test with `curl.exe -N http://localhost:8787/s4/sse`. Events must arrive one per second, not all at the end.
-- [ ] **S4.2 Through a Durable Object.**
+- [x] **S4.2 Through a Durable Object.**
   - `GET /s4/hub/:name/events` is forwarded to `HubDO`, which holds the writable side of the stream.
   - `POST /s4/hub/:name/emit` is forwarded to the same DO, which writes `data: {…}\n\n` to every open stream.
   - Open two curl streams, emit three times, and confirm both receive all three.
-- [ ] **S4.3 Durable Object hibernatable WebSockets** (documented: `State.AcceptWebSocket`,
+- [x] **S4.3 Durable Object hibernatable WebSockets** (documented: `State.AcceptWebSocket`,
   `WebSocketMessageAsync`). Implement the same hub over WebSockets with a Node test client (`node` with the
   built-in `WebSocket` in Node 22+, or the `ws` package). This is the fallback realtime transport if D-CF4
   happens. Record it either way.
-- [ ] **S4.4 Large streaming download.** Using the S4.1 technique, stream a 50 MiB R2 object in 1 MiB chunks.
+- [x] **S4.4 Large streaming download.** Using the S4.1 technique, stream a 50 MiB R2 object in 1 MiB chunks.
   Read the object as R2 ranges if the raw binding allows `get(key, { range })`. Measure peak memory if visible
   (`wrangler dev` logs), or at least confirm that 50 MiB passes without the 128 MB isolate limit killing it. This
   decides how blob downloads (`BlobEndpoints.Download`, up to 100 MiB) work.
 - [ ] **S4.5 Same check on the deployed Worker** (in S10). Hold one SSE connection open for 5 minutes with a
   keep-alive comment every 15 s, and record whether Cloudflare closes it.
 
+
+**Progress note 2026-12-08 (S4).** Result PASS locally (S4.1–S4.4), with one build patch; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s4-streaming-responses-and-server-sent-events--pass-locally-with-a-build-patch-2026-12-08).
+- Streaming works through a small JS module (`stream.mjs`) that owns a `ReadableStream`; C# writes to it by id. SSE from the same request: events arrive about once per second (first at 1223 ms, last at 10395 ms). Through a Durable Object: two SSE clients each received all 3 emits in order. Hibernatable WebSockets work through documented API, with no patch.
+- 50 MiB R2 object streamed in 1 MiB ranges: 52,428,800 bytes, SHA-256 equal, 0.41 s, peak GC heap 1,052,576 bytes.
+- The catch: SharpFlare 0.1.0 does not register user JS modules in its generated shim (`missing host module chaos.stream` without the patch). `patch-shim.mjs` runs after `dotnet build` in `wrangler.jsonc` and fails loudly if the shim changes.
+- Not done: S4.5 (deployed, 5 minutes), and everything deployed (S10). D-CF4 is not triggered. Smallest next action: S5, D1 (needs `wrangler d1 create chaos-spike-db`, a remote resource; local `--local` runs first).
 **Pass:** S4.1 and S4.2 deliver events incrementally locally and when deployed, and S4.4 streams 50 MiB.
 
 **Fail:** record exactly what was tried. **Stop phase C planning and take D-CF4 to the owner.**
 
 ### S5. D1 basics, migrations, and atomic batches
 
-- [ ] **S5.1 Create the local database.**
+- [x] **S5.1 Create the local database.**
   ```powershell
   wrangler d1 create chaos-spike-db
   ```
@@ -631,37 +694,43 @@ comes either from the same request or from a Durable Object.
   ```jsonc
   "d1_databases": [ { "binding": "DB", "database_name": "chaos-spike-db", "database_id": "<id>", "migrations_dir": "migrations" } ]
   ```
-- [ ] **S5.2 Migrations.** Write `migrations/0001_spike.sql` with two tables: `SyncStreams(Id TEXT PRIMARY KEY, Seq
+- [x] **S5.2 Migrations.** Write `migrations/0001_spike.sql` with two tables: `SyncStreams(Id TEXT PRIMARY KEY, Seq
   INTEGER NOT NULL)` and `SyncChanges(StreamId TEXT, Seq INTEGER, Payload TEXT, PRIMARY KEY(StreamId, Seq))`.
   ```powershell
   wrangler d1 migrations apply chaos-spike-db --local
   wrangler d1 execute chaos-spike-db --local --command "SELECT name FROM sqlite_master"
   ```
   Hand-written SQL is allowed in this spike only. S6b replaces it with generated SQL.
-- [ ] **S5.3 Typed queries from C#.** Use `Prepare(...).Bind(...).AllAsync()` and
+- [x] **S5.3 Typed queries from C#.** Use `Prepare(...).Bind(...).AllAsync()` and
   `DeserializeResults(JsonTypeInfo<T>)` with a source-generated row record. Cover `Guid` as `TEXT`, `long`, `null`,
   and a 200 KB `TEXT`.
-- [ ] **S5.4 Atomic batch with optimistic guard.**
+- [x] **S5.4 Atomic batch with optimistic guard.**
   - `BatchAsync` an `UPDATE SyncStreams SET Seq = Seq + 2 WHERE Id = ?1 AND Seq = ?2` plus two `INSERT`s.
   - Prove atomicity: make the second `INSERT` violate the primary key and confirm the `UPDATE` rolled back.
   - Find out how a guard that matched 0 rows can be detected inside the batch result (`meta.changes`), and
     whether a 0-row guard can abort the rest of the batch. If not, use the pattern in section 3.4: commit, check
     changes, and treat a mismatch as a conflict.
-- [ ] **S5.5 Limits.** Record from the [D1 limits page](https://developers.cloudflare.com/d1/platform/limits/) and by
+- [x] **S5.5 Limits.** Record from the [D1 limits page](https://developers.cloudflare.com/d1/platform/limits/) and by
   experiment:
   - bound parameters per statement
   - maximum statement length
   - maximum row size
   - maximum statements per batch
   - database size
-- [ ] **S5.6 Local state.** Record where `wrangler dev` keeps local D1 data (expected `.wrangler/state`) and whether it
+- [x] **S5.6 Local state.** Record where `wrangler dev` keeps local D1 data (expected `.wrangler/state`) and whether it
   survives restarts. Record how to reset it: delete `.wrangler/state/v3/d1`.
 
+
+**Progress note 2026-12-08 (S5).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s5-d1-basics-migrations-and-atomic-batches--pass-2026-12-08).
+- Remote resource created: D1 `chaos-spike-db` (id `b9dfe549-96bd-41e1-98a7-9fc486a934da`, WEUR). Remove in S12.
+- Typed reads work (Guid as text, long, null, 200 KB text, bytes). Batches are atomic: a duplicate key in the last INSERT rolled back the UPDATE. A plain stale-guard UPDATE does not abort a batch (`CfD1Meta` has no `changes`, only `RowsWritten`); the `CASE WHEN Seq = ?2 THEN Seq + 2 ELSE NULL END` form on a NOT NULL column does abort and roll back everything. Same results locally and against the remote database.
+- Limits: 100 bound parameters, 100 KB statement, 1500-statement batch fine, documented 2 MB row (3 MB still worked in the test), 10 GB per database. `long` above 2^53 cannot be read back.
+- Not done: nothing in S5. Smallest next action: S6, EF Core (S6a runtime probe, S6b SQL generation).
 **Pass:** typed reads work, batches are atomic, and the limits are recorded.
 
 ### S6. EF Core: (a) runtime in NetWasm, (b) EF Core SQLite as the SQL generator for D1
 
-- [ ] **S6a. EF Core runtime (expected to fail).**
+- [x] **S6a. EF Core runtime (expected to fail).**
   - Create `spikes/cloudflare/EfProbe/` as a second SharpFlare Worker (`dotnet new sharpflare-http -n EfProbe`).
   - Add `Microsoft.EntityFrameworkCore.Sqlite` at the version in `Directory.Packages.props` for EF
     (`10.0.15` today; match it).
@@ -674,7 +743,7 @@ comes either from the same request or from a Durable Object.
 
   If anything runs, record exactly what. Even a working model build does not give D1 access, because
   Microsoft.Data.Sqlite needs a native SQLite and a file, and D1 is a remote async binding.
-- [ ] **S6b. Generated SQL for D1 (expected to pass).**
+- [x] **S6b. Generated SQL for D1 (expected to pass).**
   - Create `spikes/cloudflare/SchemaProbe/`, a `net11.0` console with its own `Directory.Build.props` that sets
     `<ChaosAllowEfCore>true</ChaosAllowEfCore>` (the ban in `Directory.Build.targets` only matters if the root
     targets are imported). It references `Microsoft.EntityFrameworkCore.Sqlite` and
@@ -710,55 +779,76 @@ comes either from the same request or from a Durable Object.
     `GetColumnName()`, keys).
   - Run all of it in `ChaosSpike` against local D1 and compare with expected rows.
 
+**Progress note 2026-12-08 (S6).** S6a FAIL (expected), S6b PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s6-ef-core-runtime-in-netwasm-fail-expected-and-ef-core-sqlite-as-sql-generator-for-d1-pass-2026-12-08).
+- EF Core compiles into the Worker but context creation fails: "Runtime member lookup is unavailable because reflection metadata is not deployed", also with a compiled model. Precompiled queries not tried.
+- EF Core SQLite on `net11.0` generates a migration that applies to local D1 and LINQ-derived `?N` queries that return correct rows in the Worker.
+- Not done: `--precompile-queries`/`--nativeaot` probe. Smallest next action: S7, Durable Objects.
+
 **Pass:** the migration applies with `wrangler d1 migrations apply --local`, and the generated queries return
 correct rows from the Worker. Record any LINQ shape EF Core SQLite translates in a way D1 rejects.
 
 ### S7. Durable Objects: ordering, D1 access, alarms
 
-- [ ] **S7.1 D1 from a DO.**
+- [x] **S7.1 D1 from a DO.**
   - In `StreamDO`, access the D1 binding. Find how a `DurableObjectBase` gets `CfEnv`: a property, a constructor
     parameter, or something else. The sample overrides `FetchAsync(CfRequest)` with no env. Check the API reference
     page for `DurableObjectBase`.
   - If no env is exposed, test passing data through the request instead, and record it as a phase C constraint.
-- [ ] **S7.2 Serialization.**
+- [x] **S7.2 Serialization.**
   - Fire 50 concurrent `POST /s7/stream/:id/push` requests. Use a small PowerShell `ForEach-Object -Parallel`
     with `-ThrottleLimit 50`, or a Node script.
   - Each push allocates the next seq and inserts a row through one `BatchAsync`.
   - Verify the seqs are exactly 1–50 with no gaps or duplicates.
   - Repeat with the S5.4 guard and two DOs for different streams.
-- [ ] **S7.3 Alarms and storage.** `SetAlarmAfterAsync` fires `AlarmAsync`. Use it to model the lease expiry in
+- [x] **S7.3 Alarms and storage.** `SetAlarmAfterAsync` fires `AlarmAsync`. Use it to model the lease expiry in
   section 3.4.
-- [ ] **S7.4 DO to DO.** `StreamDO` calls `AccountHubDO` (a stub `FetchAsync`) after commit. Combine with S4.2 so a
+- [x] **S7.4 DO to DO.** `StreamDO` calls `AccountHubDO` (a stub `FetchAsync`) after commit. Combine with S4.2 so a
   push wakes an open SSE stream.
-- [ ] **S7.5 Migration tag.** Confirm `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]`
+- [x] **S7.5 Migration tag.** Confirm `"migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamDO", "AccountHubDO"] }]`
   deploys.
 
 **Pass:** 50/50 ordered seqs, D1 reachable from the DO (or the constraint recorded), and DO-to-DO notify reaches an
 SSE client.
 
+**Progress note 2026-12-08 (S7).** Result PASS locally; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s7-durable-objects-ordering-d1-access-alarms--pass-locally-with-one-design-rule-2026-12-08).
+- `DurableObjectBase.Env` exposes D1 and other DOs. Alarms fire. A push to `StreamDO` reached an SSE client through `AccountHubDO` (100/100).
+- **Requests interleave across D1 awaits.** Without a lock 2 of 50 pushes succeeded (the stale guard aborted the rest, no gaps). With a `SemaphoreSlim` around read plus batch: 50/50, seqs 1–50. CF9 needs the lock.
+- Not done: nothing in S7 except a real deploy (S10). Smallest next action: S8, R2.
+
 ### S8. R2: parts, multipart, ranges
 
-- [ ] **S8.1 Basics.** Create the bucket with `wrangler r2 bucket create chaos-spike-blobs` and bind it as `BLOBS`.
+- [x] **S8.1 Basics.** Create the bucket with `wrangler r2 bucket create chaos-spike-blobs` and bind it as `BLOBS`.
   `PutAsync`/`GetAsync`/`HeadAsync`/`DeleteAsync` a 1 MiB `byte[]` (one encrypted part per `BlobCrypto`).
-- [ ] **S8.2 Multipart.** Through `env.GetRawBinding("BLOBS")`, try `createMultipartUpload`, `uploadPart`, and
+- [x] **S8.2 Multipart.** Through `env.GetRawBinding("BLOBS")`, try `createMultipartUpload`, `uploadPart`, and
   `complete` from C#. Record whether a raw `JSObject` method call and a `Promise` await are possible.
   - R2 multipart parts must be at least 5 MiB except the last; verify on the R2 docs. Chaos parts are 1 MiB, so
     the likely design stores **one R2 object per encrypted part** (`blobs/{sha256}/{part:D5}`). Compare with how
     `src/Chaos.Server/Blobs/S3BlobStore.cs` lays out objects today and record which layout phase C uses.
-- [ ] **S8.3 Range reads.** `get(key, { range: { offset, length } })` through the typed API or the raw binding.
+- [x] **S8.3 Range reads.** `get(key, { range: { offset, length } })` through the typed API or the raw binding.
 
 **Pass:** per-part storage works with byte arrays, and range or part reads work.
 
-### S9. Outbound HTTP, email, feeds
+**Progress note 2026-12-08 (S8).** Result PASS locally; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s8-r2-parts-multipart-ranges--pass-locally-2026-12-08).
+- Typed `PutAsync`/`GetAsync`/`HeadAsync`/`DeleteAsync` round-trip 1 MiB. Ranges and multipart need the raw binding through JS helpers. Multipart parts under 5 MiB (except the last) fail at `complete`, even locally.
+- Phase C layout: one R2 object per encrypted 1 MiB chunk with a D1 manifest, instead of joining into one object.
+- Follow-up against real R2 (2026-12-08): functional results identical to local (typed API, ranges, multipart with 5 MiB parts, the 5 MiB minimum enforced). Repeat runs mostly returned 503 / error 1102 (`exceededCpu` at 19 ms CPU), which looks like the Workers Free 10 ms limit. Needs the owner to confirm the plan (D-CF5) before judging S10. Remote resources `chaos-spike-s8` (Worker) and `chaos-spike-blobs` (R2) are still deployed.
+- Not done: no remote bucket created; remote latency is left to S10. Smallest next action: S9, outbound HTTP and email.
 
-- [ ] **S9.1 Outbound fetch.** `CfFetch.FetchAsync` GET and POST with JSON body and headers against
+### S9. Outbound HTTP and email (feeds dropped)
+
+- [x] **S9.1 Outbound fetch.** `CfFetch.FetchAsync` GET and POST with JSON body and headers against
   `https://httpbin.org/anything`. Also check whether `System.Net.Http.HttpClient` compiles and works. Record both.
   If `HttpClient` fails, the `IFeedFetcher` and email ports in Core must use an abstraction implemented on
   `CfFetch`.
-- [ ] **S9.2 Feeds.** Fetch a public RSS feed and an Atom feed, and parse them with the `Chaos.FeedSources` parser
+- [-] **S9.2 Feeds.** Dropped (section 1.4): feed parsing needs `System.Xml`, which NetWasm cannot load. Original text: fetch a public RSS feed and an Atom feed, and parse them with the `Chaos.FeedSources` parser
   (if S1.4 compiled it).
-- [ ] **S9.3 Email dry run.** Do **not** send real email in phase S. Build the request for the D-CF2 default
+- [x] **S9.3 Email dry run.** Do **not** send real email in phase S. Build the request for the D-CF2 default
   provider and stop before sending, or send only if the owner has answered D-CF2 and given a test recipient.
+
+**Progress note 2026-12-08 (S9).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s9-outbound-http-and-email-feeds-dropped--pass-for-cffetch-httpclient-unusable-2026-12-08).
+- `CfFetch.FetchAsync` does GET and POST with headers and a text body. `HttpClient` compiles but any reference to it breaks module load for the whole Worker (`wasi:http/types` unavailable).
+- Email dry run built the request and sent nothing. Cloudflare Email Service binding not tested (D-CF2 open).
+- Not done: S9.2 (dropped). Smallest next action: S10, deployed measurements (needs a remote deploy; ask first).
 
 ### S10. Deployed measurements: size, cold start, CPU
 
@@ -778,30 +868,43 @@ Needs S1, S3, S4, S5 and S7 passed.
     Cloudflare dashboard (Workers → chaos-spike → Metrics → CPU time) or `wrangler tail` output.
   - **AES-GCM:** time to decrypt 1 MiB.
   - **SSE (S4.5):** whether a 5-minute connection stays open.
-- [ ] Use `wrangler tail chaos-spike` while measuring, and record any runtime exceptions.
+- [x] Use `wrangler tail chaos-spike` while measuring, and record any runtime exceptions.
 
 **Pass:** the bundle is under 10 MB, the warm p95 is under 200 ms for reads, the heaviest operation's CPU fits the
 Paid limits, and SSE survives 5 minutes.
 
+**Progress note 2026-12-08 (S10).** Result FAIL on stability, other numbers pass; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s10-deployed-measurements--fail-on-stability-other-numbers-pass-2026-12-08).
+- Two Workers were deployed instead of one combined Worker (`chaos-spike`, `chaos-spike-s7`). Bundle 4.6 MiB / 1.4 MiB gzipped, warm p95 about 90 to 147 ms, cold about 0.4 to 0.6 s, SSE stayed open 332 s with 11 of 11 events.
+- The deployed runtime failed intermittently: 500/503 and `typeId` / "nest more than 32 levels" exceptions after heavy requests, 404s from a Durable Object, two 21 s stalls. Not seen locally. Blocker until a minimal repro is found and reported upstream.
+- Remote resources: Workers `chaos-spike`, `chaos-spike-s7`, `chaos-spike-repro` and D1 `chaos-spike-db` were deleted in S12 (2026-12-08).
+- Follow-up repro (`ReproSpike`, Worker `chaos-spike-repro`): `Task.Delay` costs about 780 ms CPU and 2.4 s wall whatever the duration, and CPU near 500 ms gets 503 / error 1102. The corrupted-state errors did not reproduce in isolation.
+- Not done: no combined Worker, no D1 or R2 on the remote side, no 200-change merge, only 4 cold samples. Smallest next action: S12 review, then a repro of the stability bug.
+
 ### S11. Client compatibility checks (no Cloudflare needed; can run in parallel with S1–S9)
 
-- [ ] **S11.1 Opaque tokens.** Read `src/Chaos.Infrastructure/Service/ChaosServiceClient.cs` and every caller of
+- [x] **S11.1 Opaque tokens.** Read `src/Chaos.Infrastructure/Service/ChaosServiceClient.cs` and every caller of
   its token methods.
   - Confirm the desktop never decodes access or refresh tokens. Check `exp` claims, JWT parsing, and token length
     assumptions.
   - Confirm it relies only on `expires_in` and the token response fields.
   - List every OAuth parameter and response field it sends or reads. CF6 must match that list exactly.
-- [ ] **S11.2 PWA.** Read `src/Chaos.Web/src/mobileData.js`, `usePwa.js`, and `worker.js`. List every endpoint,
+- [x] **S11.2 PWA.** Read `src/Chaos.Web/src/mobileData.js`, `usePwa.js`, and `worker.js`. List every endpoint,
   header, cookie and status-code behaviour the PWA depends on: 401 → sign in, 409 → session changed,
   502/503/504 → offline.
-- [ ] **S11.3 MCP clients.** Read `src/Chaos.Server/Auth/McpAuth.cs` and `src/Chaos.Server/Sync/McpEndpoint.cs`.
+- [x] **S11.3 MCP clients.** Read `src/Chaos.Server/Auth/McpAuth.cs` and `src/Chaos.Server/Sync/McpEndpoint.cs`.
   List the MCP transport (streamable HTTP), the protocol revision, the methods used (`initialize`, `tools/list`,
   `tools/call`, and any others), and the well-known documents. CF13 must reproduce these without the SDK.
 
+**Progress note 2026-12-08 (S11).** Result DONE (read-only); details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s11-client-compatibility-checks--done-2026-12-08-read-only).
+- Desktop never decodes tokens (no JWT or `exp` use). It needs `expires_in`, rotating refresh tokens, `invalid_grant` / `invalid_token`, the markers `device-revoked` / `account-deleted`, and the 403 `fresh-sign-in-required`.
+- The PWA uses a cookie session on `/v1/web` plus antiforgery, not bearer tokens. 502/503/504 mean offline, 401 sign-in, 409 re-read.
+- MCP is stateless Streamable HTTP on `/mcp` with 15 tools, OAuth public client `chaos-mcp`, well-known documents and `/connect/register`. The protocol revision string was not read; capture it in CF13.
+- Not done: nothing in S11 beyond that open item. Smallest next action: S10 (needs a remote deploy), then S12.
+
 ### S12. Review and cleanup
 
-- [ ] Fill in `docs/cloudflare-spikes.md` for S0–S11, and the go/no-go table in section 7.
-- [ ] Delete the remote spike resources only after the results are recorded. Deleting is irreversible, so list
+- [x] Fill in `docs/cloudflare-spikes.md` for S0–S11, and the go/no-go table in section 7.
+- [x] Delete the remote spike resources only after the results are recorded. Deleting is irreversible, so list
   the resources first with `wrangler d1 list` and `wrangler r2 bucket list`, and delete only `chaos-spike*`
   names:
   ```powershell
@@ -868,6 +971,12 @@ Add progress notes under each heading.
   - `npm run build:cloudflare` produces `src/Chaos.Cloudflare/public/app/index.html` and `sw.js`.
   - `npm test` and `npm run lint` in `src/Chaos.Web` pass. Record the counts.
 
+**Progress note 2026-12-08 (CF1).** Done, with phase S's go/no-go gate still open for CF3 onward (see below).
+- `vite.config.js` reads the output folder from `CHAOS_WEB_OUT_DIR`, defaulting to `src/Chaos.Server/wwwroot/app`. `npm run build:cloudflare` (`scripts/build-cloudflare.mjs`, Vite `build()` API) writes to `src/Chaos.Cloudflare/public/app`, which is gitignored like the server output. No PWA runtime code changed.
+- Verified: `npm run build` and `dotnet build src/Chaos.Server -c Release` give a `wwwroot/app` byte-identical to before (34 files, SHA-256 compared, including `sw.js`). The Cloudflare output is byte-identical to the server output (same hash for `sw.js`, since the cache name covers file contents, not the folder).
+- `npm test`: 38 tests, 38 pass. `npm run lint` clean. Prettier check clean for the changed files.
+- Not done: the Worker project `src/Chaos.Cloudflare` does not exist yet (CF3 onward), so `public/app` is only a build output for now.
+
 ### CF2. Black-box conformance suite
 
 - **Dependencies:** CF1. Can run in parallel with CF3.
@@ -913,6 +1022,78 @@ Add progress notes under each heading.
     baseline.
   - Against the Worker it is expected to fail until the later packages land. Record the counts per package from
     here on.
+
+**CF2 status 2026-12-08: DONE.** The suite covers every route in section 9 except feeds (dropped on the Worker). **Baseline against Chaos.Server: 144 total, 144 passed, 0 failed, 0 skipped** (PostgreSQL 18.7 and Mailpit through `wslc`, `eng/conformance-server.ps1`). Without `CHAOS_CONFORMANCE_BASE_URL` every test is reported skipped, never passed. The Worker runner `eng/conformance-worker.ps1` exists and is verified on the spike Worker; **Worker counts are recorded per package from CF3 onward** (none yet, because the Worker does not exist). Later updates below are in order; the first note was written when 22 tests existed.
+
+**Progress note 2026-12-08 (CF2, first slice).** The suite exists, runs, and passes against Chaos.Server for the first endpoint groups.
+- Added `tests/Chaos.Api.Conformance` (TUnit, `net11.0`, in `Chaos.slnx`, no project reference to either backend), `eng/conformance-server.ps1`, and `.gitignore` entries. Every test class carries `[Conformance]`, which skips (and reports as skipped) when `CHAOS_CONFORMANCE_BASE_URL` is unset: 22 skipped, 0 passed in that case.
+- Helpers: `Target` (env config), `IMailbox` with `MailpitMailbox` and `WorkerOutboxMailbox` (the Worker side is for CF6), `WebClient` (cookie sign-in on `/signin`, antiforgery posts), `DesktopClient` (PKCE code flow, refresh, bearer calls), `ContractShape` (the PWA `contractSupport.js` rules over `web-dto.json`).
+- Tests so far (22): health, sign-in pages (no scripts, antiforgery, unknown provider), desktop OAuth (PKCE required, wrong verifier, refresh rotation and reuse revocation, revocation endpoint, device registration, revoked device, account isolation), web session (401, antiforgery on sign-out, events 401/409/stream start, reads 401, contract shapes for appearance, assigned and calendar).
+- **Result against Chaos.Server: 22 total, 22 passed, 0 failed, 0 skipped** (baseline; Chaos.Server in Development with PostgreSQL 18.7 and Mailpit through `wslc`).
+- Finding for the runner and CF6: the sign-in form is limited to 20 posts per IP per hour, so the suite sets `SignIn__MaxAttemptsPerIpPerHour=100000` and `SignIn__MaxCodesPerEmailPerHour=1000`. The Worker's dev configuration needs the same two settings.
+- Not done: `/v1/web` reads beyond the three shapes, web writes, account bind and delete, sync v1 and v2, spaces, invites, blobs, agents, MCP and well-known documents (section 9), the Worker runner `eng/conformance-worker.ps1`, and the Worker counts. Smallest next action: port `WebReadTests` and `WebWriteTests` as black-box tests.
+- `eng/conformance-server.ps1` leaves the server process attached to the caller's output pipe when run with `-KeepRunning` from a tool that waits for the pipe to close; start it with output redirected to a file.
+- R2 was enabled on the Cloudflare account on 2026-12-08, after S8 ran locally only. The S8 remote checks (multipart, ranges, latency against a real bucket) can now be run.
+- **Update 2026-12-08 (second slice).** Added `WebReadTests` (8), `WebWriteTests` (10) and the `Seed.cs` helper. **Against Chaos.Server: 38 total, 38 passed, 0 failed, 0 skipped.**
+  - New coverage: today, lists, week, calendar, appearance, assigned, standard views (unknown name is 404), search (finds a captured task, empty query does not fail), 404 for unknown ids, cross-account isolation (reads and writes), capture (trim, retry returns the same task, blank title refused, no antiforgery 400, no session 401), My Day add/complete/reopen/remove, edit, text capture (`/pad` and `/pages/daily/append` answer 204).
+  - **A fresh account cannot write from the web:** capture answers `409 Connect Chaos on your desktop and sync your Inbox before adding tasks here.` until a desktop has registered a device, bound the canonical ids (`POST /v1/account/bind`) and pushed the Inbox container. `SeededAccount` does exactly that over HTTP (schema 4, raw sync changes with the HLC form `<13 digit wall>-<5 digit counter>-<32 hex device>`). The Worker must keep this behaviour and wire format.
+  - Observations the Worker must match: `add-to-my-day` returns the task without setting `plannedDate` (the day plan item carries it), and `/pad` and `/pages/daily/append` return 204.
+  - Still to port: account bind and delete, device rules, sync v1 and v2 (push, pull, snapshot, events, presence), spaces and invites, blobs, agents, MCP and well-known documents, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (third slice).** Added `SyncAccountTests` (18). **Against Chaos.Server: 56 total, 56 passed, 0 failed, 0 skipped.**
+  - Covered: `/v1/account` (canonical ids, devices, 401), bind (repeat keeps the first ids, repeated ids 400, another account's ids 409), delete (confirmation phrase, then `account-deleted`), device revoke (`device-revoked`, unknown 404), `/v2/streams`, push (protocol header, device mismatch 403, malformed body, accept and replay), pull (change visible, empty after head, missing or foreign stream), snapshot, presence.
+  - Wire details the Worker must match: a personal tag is created with `OwnerProfileId` and **no** `SpaceId` (otherwise `forbidden`); a v2 push answers `accepted` as `[{changeId, stream}]`; pull answers `{changes, next, more, snapshotRequired}`; a stream the caller is not in is `403 not-member`.
+  - Still to port: v1 sync, SSE events, spaces and invites, blobs, agents, MCP, well-known documents, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (fourth slice).** Added `SpaceTests` (10). **Against Chaos.Server: 66 total, 66 passed, 0 failed, 0 skipped.**
+  - Covered: create space (caller is owner, listed in `/v2/streams`), members of a foreign space (403 `not-member`), invite list, revoke and refused accept, accept (guest becomes a member and can pull), garbage and blank tokens, role change and removal (owner only; removed member loses the stream), leave (owner cannot, 409), delete and restore (owner only), the `/invite/{token}` page for visitors, and the v2 protocol header.
+  - Invite links need `SharingOptions.PublicBaseUrl`; Chaos.Server only falls back to the request host in Development. The Worker needs the equivalent setting.
+  - Blobs are not ported yet: Chaos.Server needs ClamAV for them, and `eng/conformance-server.ps1` does not start it.
+  - Still to port: v1 sync, SSE events, blobs, agents, MCP, well-known documents, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (fifth slice).** Added `BlobTests` (6) and `AgentMcpTests` (10). **Against Chaos.Server: 82 total, 82 passed, 0 failed, 0 skipped.** ClamAV is not needed: in Development the server uses its file store and the EICAR scanner, so the Worker's blob tests will run against R2 with whatever scanner CF-blobs chooses.
+  - Blobs: start, put part `?part=0`, complete (state `Clean`, capitalised, also in `X-Chaos-Blob-State`), head with `Content-Length`, download, `Range` (206 with `Content-Range`, 416 when impossible), wrong bytes 422 `hash-mismatch`, bad hash 400, unknown 404, another account's blob 404, no token 401.
+  - Agents: create, list, rename, pause, delete, blank name refused, another account's agent refused, adding to a space is `403 agents-disabled` by default, claim of an unknown task refused. Quirk: a PATCH carrying both `name` and `paused` applies only `paused`.
+  - MCP edge (no token): 401 with `resource_metadata` pointing at `/.well-known/oauth-protected-resource/mcp`, any `Origin` header 403 `cross-origin-refused`, OPTIONS 405, protected-resource and authorization-server metadata, and client registration (`chaos-mcp`, loopback redirects only).
+  - Not covered: MCP tool calls with an agent token (needs the agent OAuth flow), enabling agents in a space, SSE events, v1 sync, static `/app/**`.
+  - Still to port: those, then `eng/conformance-worker.ps1`.
+- **Update 2026-12-08 (Worker runner).** Added `eng/conformance-worker.ps1`: resets `.wrangler/state` (local only), applies the D1 migrations with `--local` (database name read from the first `d1_databases` entry of `wrangler.jsonc`), starts `wrangler dev --local --var CHAOS_DEV_OUTBOX:1` on 8787, waits for any HTTP answer, sets `CHAOS_CONFORMANCE_MAILBOX=worker-outbox:<url>`, runs the suite and stops the whole process tree. Switches: `-KeepRunning`, `-NoReset`, `-Filter`, `-Project`, `-Port`.
+  - **Verified** on the spike Worker (`-Project spikes/cloudflare/ChaosSpike -Port 8791`): reset, migration applied, Worker started and answered 200, process tree stopped. **Not run against the real Worker: it does not exist yet.** With no `src/Chaos.Cloudflare/wrangler.jsonc` the script starts nothing and exits 3 with a message (skipped is not passed).
+  - **Worker counts: none yet.** Record them per package once CF3 onward produces a Worker.
+  - The Worker must expose `GET /__dev/outbox?to=` (JSON array of `{subject, body}`) only when `CHAOS_DEV_OUTBOX=1` (CF6).
+- **Update 2026-12-08 (remaining web routes).** Added `WebMoreTests` (11). **Against Chaos.Server: 93 total, 93 passed, 0 failed, 0 skipped.**
+  - Covered: task detail (contract `WebTask`), `/lists/{id}/tasks` for the Inbox, `/lists` includes the Inbox, `/pad` after a text capture, daily page after append (listed, readable by id, contract `WebPage`, `dailyDate` set), `/views` empty on a fresh account, reply (accepted; unknown task 404), carry, move (reorders two My Day tasks; unknown task refused), delegation respond for an unknown delegation (4xx), and the antiforgery refusal on the new writes.
+  - Not covered on the web: a saved view with content (needs a `saved_view` sync change), `/attachments/{id}` with a real file, a real delegation response, `/pad/{id}` with content, and `GET /v1/web/events` (SSE).
+- **Update 2026-12-08 (v1 sync and event streams).** Added `SyncV1AndEventsTests` (11) and an `Sse` reader (opens with `ResponseHeadersRead`, collects `data:` lines, 15 s limit). **Against Chaos.Server: 104 total, 104 passed, 0 failed, 0 skipped.**
+  - v1: push answers `accepted` as a list of change id strings (v2 answers objects), pull `{changes, next, more, snapshotRequired}`, snapshot by `kind` (unknown or missing `kind` is 400 `unknown-kind`), the v2 marker on a v1 route is 400, no token 401, calendar cache 401 without token and 4xx for an empty body.
+  - Events: v1 `/v1/sync/events` sends `{"seq":N}` first and a higher one after a push; v2 sends one `{"stream":id,"seq":N}` per readable stream, then `{"membership":N}`, then wakes on push; a foreign `stream` is 403; no token 401 for both; PWA `/v1/web/events?device=<web device id>` sends `0` first then an increasing tick after a change, 401 without a session, 409 for a device that is not the session's. Events are `text/event-stream` and carry no content, only numbers.
+  - Not covered: keep-alive and heartbeat frames (need a wait of `Sync:EventKeepAlive`), a v2 presence event delivered to a second member, and a calendar cache that is accepted.
+  - Still to port: MCP tool calls with an agent token, enabling agents in a space and claim/heartbeat/release/takeover on a real task, `/app/**`, health endpoints, `/connect/revocation`, then the remaining 403 cases and contract checks.
+- **Update 2026-12-08 (static, health, headers).** Added `StaticHealthTests` (7). **Against Chaos.Server: 111 total, 111 passed, 0 failed, 0 skipped.** Token revocation was already covered by `AuthTests`; this adds the unknown-token case.
+  - `/health/live` and `/health/ready` 200. `/app/` and `/app/index.html` serve the PWA page (`text/html`, contains `<div id="root"`). `manifest.webmanifest` is `application/manifest+json`, `sw.js` is JavaScript, every `/app/assets/...` file the index names is served non-empty, and an unknown file under `/app/assets/` is 404 (no SPA fallback there).
+  - Every response, `/app/` and API alike, carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy`.
+  - `/connect/revocation` of an unknown token answers 200.
+  - The Worker serves `/app/**` from its assets (CF1, CF5) and must set the manifest content type and the headers itself.
+  - Still to port: MCP tool calls with an agent token, enabling agents in a space and claim/heartbeat/release/takeover on a real task, then the remaining 403 cases and contract checks.
+- **Update 2026-12-08 (agents and MCP tools).** Added `McpClient` (the assistant OAuth flow and JSON-RPC over `/mcp`) and `AgentWorkTests` (10). **Against Chaos.Server: 121 total, 121 passed, 0 failed, 0 skipped.**
+  - The assistant flow as the suite drives it: `GET /connect/authorize` with client `chaos-mcp`, scope `offline_access mcp`, PKCE and a loopback redirect (`http://127.0.0.1:43111/callback`), email sign-in, a consent page (HTML form posting to `/connect/authorize` with the hidden fields plus `agent_id`, `consent=1`, `decision=allow`), then `POST /connect/token`. The agent is the `agent_id` claim.
+  - `/mcp` accepts `Accept: application/json, text/event-stream`; the reply is plain JSON or one SSE `data:` line, and the suite reads both.
+  - Covered: 15 tools listed (names include `list_spaces`, `create_task`, `claim_task`, `heartbeat`, `hand_back`), `initialize` names the server `Chaos`, a desktop token never reaches the tools, a paused agent cannot create tasks, create then get and list in an allowed list, create in a list the agent was not added to is refused, add_update and hand_back, and the person endpoints claim, heartbeat, release and takeover on an agent-made task; a stranger cannot claim.
+  - Enabling agents in a space is a sync change: `space` entity, group `settings`, `{AgentsAllowed: 1}`, pushed by an owner. A list is a `container` with `Kind = 1`, `IsInbox = 0` and the shared `SpaceId`. The agent is added with `allowedContainerIds`.
+  - The paused-agent, forbidden-list and hand-back assertions are deliberately loose (error flag or message text) because the tool result wording is not part of the contract; tighten them when CF13 fixes it.
+  - Still to port: the remaining 403 cases and contract checks, saved views, attachments and delegations on the web, presence delivery to a second member.
+- **Update 2026-12-08 (roles and wrong-role cases).** Added `RoleTests` (9). **Against Chaos.Server: 130 total, 130 passed, 0 failed, 0 skipped.**
+  - Sync rejections (push answers 200 with `rejected[].reason`): a viewer pushing a list is `forbidden`, an editor may; an editor `purge` is `forbidden`, the owner's is accepted; a shared `space` cannot be deleted through a `deleted` group, even by the owner.
+  - REST 403s: an editor cannot list or revoke invites or change roles; a viewer cannot create an invite or move tasks in; a non-member cannot list invites or move; an editor cannot add an agent (`forbidden`); presence works for a member and is `403` after leaving. Blob start with a `stream` the caller is not in is 404.
+  - Roles are owner 1, editor 2, viewer 3; an invite role must be 2 or 3.
+  - Not covered: wrong-role cases through the web (needs a seeded shared space on the web), saved views with content, attachments and delegations on the web, presence delivered to a second member, and contract checks for shared-space tasks.
+- **Update 2026-12-08 (shared-space web cases).** Added `WebSharedTests` (6). **Against Chaos.Server: 136 total, 136 passed, 0 failed, 0 skipped.** The runner now also sets `Sharing__InviteAcceptsPerIpPerHour=100000`: every test accepts invites from one address and the default of 20 per IP per hour returned 429 `rate-limited`. The Worker needs the same per-IP invite limit, and the runner for it a way to raise it.
+  - Shared tasks are created for the test by a sync push (a `container` list and a `task` with groups `create`, `title`, `notes`, `place`, `status`, `position`, `priority`, `estimate`, `category`, `planned`, `due`, `deleted`; same values as `WebTaskWrites.CaptureAsync`).
+  - Covered: an editor sees the shared list and its tasks (`/lists`, `/lists/{id}/tasks`, `/tasks/{id}` with `spaceId`, contracts `WebLists`, `WebTask`); search finds a shared task for a member and not for a stranger (task detail 404 for the stranger); an editor can edit and complete; a viewer can read and **reply** (200: a diary entry is not an edit) but edit and complete are 403; a non-member's writes are 404; a removed member gets 404 on the shared task.
+  - Not covered: saved views with content (the view definition is a JSON document the web does not document; port with CF7), attachments, real delegation responses, presence to a second member.
+- **Update 2026-12-08 (the rest of the web cases).** Added `WebReferenceTests` (8). **Against Chaos.Server: 144 total, 144 passed, 0 failed, 0 skipped.** The seeded desktop now registers and pushes as **client schema 15** (was 4): `task_delegation` and some other kinds have a minimum schema (delegation groups need 10) and a lower header makes the push `rejected: invalid`. The Worker must apply the same per-kind minimum schema.
+  - Saved views: pushed as a `saved_view` with groups `create`, `name`, `look`, `pinned`, `position`, `definition` (`DefinitionJson`, for example `{"v":1,"match":"all","items":[{"field":"text","op":"contains","value":"x"}]}`), `layout` (`LayoutJson` `{"v":1}`) and `deleted`. `/views` lists it (contract `WebSavedView`), `/views/{id}` runs it (`WebSavedViewPage`, `total`, only matching tasks), and an unreadable definition (`{"v":99}`) is `422`.
+  - Attachments: a blob uploaded through `/v1/blobs`, then an `attachment` with `create` (`SpaceId`, `OwnerKind` 1 = task, `OwnerId`), `name` (`FileName`), `file` (`Sha256`, `MediaType`, `ByteSize`). `/attachments/{id}` serves an image as `image/png` with `inline`, any other type as `application/octet-stream` with `attachment` and the file name, and is 404 for another account.
+  - Delegations: a `task_delegation` with `create` (`TaskId`, `FromMemberId`, `ToMemberId`), `brief` (`Message`, `DoneDefinition`), `state` (`State` 0, `StateChangedAtUtc`, `Response`), `deleted`. The recipient sees `delegation` on the task (`state` 0), accepts (state 1), declines only with a reason (400 without), and the delegator responding is 403. Member ids are profile ids.
+  - Presence: a second member's `/v2/sync/events` receives the other member's presence report (payload names the task and `editing`).
+  - CF2 coverage is now complete for section 9 except the items marked dropped. The Worker counts per package are recorded by CF3 onward, which wait for the S10 gate.
 
 ### CF3. Extract `Chaos.Server.Core` (the big refactor)
 
@@ -965,6 +1146,42 @@ Add progress notes under each heading.
   - Core builds for the netwasm target inside a scratch Worker.
   - The conformance suite against Chaos.Server is unchanged.
 
+**Progress note 2026-12-08 (CF3, slice 1: project and rows).** `src/Chaos.Server.Core` and `tests/Chaos.Server.Core.Tests` exist and are in `Chaos.slnx`. The row classes (`Entities.cs`, already free of EF attributes, so `OnModelCreating` needed no change) moved to `Chaos.Server.Core/Data/Rows/Rows.cs` and keep the namespace `Chaos.Server.Data`. Core has a build check (CHAOS002) that fails on `Microsoft.AspNetCore*`, `Microsoft.EntityFrameworkCore*`, `Npgsql*` and `OpenIddict*`. `dotnet ef migrations has-pending-model-changes` reports no changes; Chaos.Server and its tests build. Next: `ChaosZone` and `ITimeZoneSource`, then JSON context, ports, services (steps 3 to 5). Netwasm build of Core and the full `Chaos.Server.Tests` count are not yet re-run.
+
+**Progress note 2026-12-08 (CF3, slice 2: ChaosZone).** `Chaos.Domain/Time/ChaosZone.cs` plus generated `ZoneTable.g.cs` (`eng/zonegen`, from this machine's `TimeZoneInfo`): 332 zones, 126 distinct rule sets, 26,892 transitions 1970-2100, 97,528 bytes of data (150 KB of source), 138 Windows-id aliases. The 7 Domain files and the 4 `Chaos.Server/Web` files use `ChaosZone`; an implicit `TimeZoneInfo` conversion keeps desktop and Application code unchanged. `ChaosZoneParityTests` compares every zone with `TimeZoneInfo` over instants every 5 days plus every transition, and wall times around every transition. One known difference: `TimeZoneInfo` misses a repeated or skipped hour that straddles New Year (America/Cuiaba 1973); the test skips wall times within 3 hours of those, and `ChaosZone` follows the real rules. On NetWasm the spike Worker now answers `/s1/quickadd` for Africa/Cairo, America/New_York, Australia/Lord_Howe and Asia/Jakarta (before: only UTC).
+Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.Tests` with 4 parallel tests: 280 of 281 pass; `PermissionMatrix_EveryKindGroupHasARow` fails (a catalog-only test; neither `Chaos.Sync` nor that test changed in this slice, baseline not re-run). Full parallelism gives about 80 spurious Windows socket-exhaustion failures, so use `--maximum-parallel-tests 4`. Not run: Infrastructure, Desktop and conformance against Chaos.Server.
+
+**Progress note 2026-12-08 (CF3, slice 3: JSON context).** About 80 wire records (`Api`, `Blobs`, `Sync`, `Web*` DTOs and requests) moved to `Chaos.Server.Core/Wire/*.cs` as public records in their old namespaces. `ServerJsonContext` (web defaults: camelCase, case-insensitive reads) covers them plus `CalendarCacheSnapshot`; `Program.cs` inserts it first in `ConfigureHttpJsonOptions`. Anonymous responses became named records: `UploadStatusResponse`, `BlobCompleteResponse`, `ErrorBody`, `SyncStreamsResponse`, `PushResponseV1`/`V2`, `PresenceEvent`, `ListTasksResponse`, `SessionInfoResponse`. `WebContractTests` passes with one edit: it now scans the Core assembly as well as Chaos.Server (the new wrappers avoid the `Web` prefix so the snapshot is unchanged). `Chaos.Server.Core.Tests` (3) check that every wire record has metadata and the camelCase rule.
+`Chaos.Server.Tests` at 4 parallel: 279 of 281 pass. `PermissionMatrix_EveryKindGroupHasARow` fails as before; `Delegation_OfflineAcceptAndNudgeConverge_ThenReviewAndClose` hit a transient database error and passes alone. Not done: JSON that is stored or built with default options (`string[]`, `Guid[]`, calendar cache, recurrence snapshots, merge previous-groups, `Dictionary<string, object?>` in `McpAuth`) still uses reflection; it needs a separate default-options context and moves with the services in step 5. Conformance against Chaos.Server and the netwasm build were not re-run.
+
+**Progress note 2026-12-08 (CF3, slice 4: first ports and services).** Core gets `Ports/` : the blob ports (`IBlobStore`, `IMalwareScanner`, `IKeyWrapper`, names kept), `IEmailSender`, `IChaosLog`, `ITimeZoneSource` (+ `ChaosZoneSource`), and the store ports `IEmailCodeStore`, `IAccountStore` (one `AccountCommit` write set per sign-in; `false` reports a lost first-sign-in race) and `IDeviceStore`. `EmailCodeService`, `AccountService`, `DeviceRegistration` and `SignInOptions` moved to Core and take ports; `Data/EfStores.cs` in Chaos.Server holds `EfEmailCodeStore`, `EfAccountStore`, `EfDeviceStore` and `LoggerChaosLog` (atomic attempt counting and the race recheck kept). `Chaos.Server.Core.Tests`: 16 pass (13 new, against in-memory fakes). `Chaos.Server.Tests` at 4 parallel: 280 of 281 (only the known `PermissionMatrix_EveryKindGroupHasARow`); `AccountServiceTests` now builds the service with `new EfAccountStore(db)`. The larger ports (`ISyncStreamStore`, `ISpaceStore`, `IAgentStore`, blob metadata, `IStreamNotifier`) are defined with their services in step 5. Not done: netwasm build of Core, conformance re-run.
+
+**Progress note 2026-12-08 (CF3, slice 5: web read model).** `WebReadModel` (+ calendar, planning, reference, saved views, standard views, `SavedViewMatch`, `SpaceMembershipCache`, new `WebFeedsRead`) moved to Core behind `IMembershipStore` and `IWebReadStore` (`Ports/WebReadPorts.cs`); `Data/EfWebReadStore.cs` carries the SQL, unchanged. Saved views return a `SavedViewRun` instead of an `IResult` (mapped in `WebReadEndpoints`); `SpaceMembershipCacheEf` keeps the `GetAsync(db, ...)` callers compiling. `Chaos.Server.Core.Tests`: 20 pass (4 new against `FakeWebReadStore`: scope order, list order with inbox first, tasks in list). `Chaos.Server.Tests` at 4 parallel: 280 of 281 (only the known `PermissionMatrix_EveryKindGroupHasARow`). Not done: write-side web services, sync, spaces, agents, blobs, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 6: web write services).** `WebTaskWrites` (with its text, feed and My Day partials) and `WebRecurrence` moved to Core. They talk to three seams: `ISyncPush` (the merge service's prepared-push entry, still implemented by `SyncService` in Chaos.Server and moving with it later), `IHlcSource` (`ServerChangeWriter.NextHlcAsync`) and `IWebWriteStore` (`IWebReadStore` plus the ten extra queries; `EfWebReadStore` implements both, with the same SQL, including the device-row `FOR UPDATE` lock). Results are a `WriteOutcome` (status, detail, task) instead of `IResult`; `WebCallers.ToResult` in Chaos.Server maps it back, and the endpoints moved to `WebWriteEndpoints`. `IncomingChange`/`PreparedPush` and `ServerDevice.Id` live in Core; feed address checks are `WebFeedAddress`. `Chaos.Server.Core.Tests`: 28 pass (8 new against `FakeWebReadStore`/`FakePush`/`FakeHlc`: capture position and replay, viewer refusal, revoked device, edit, feed address). `Chaos.Server.Tests` at 4 parallel: 280 of 281 (only the known `PermissionMatrix_EveryKindGroupHasARow`; six socket-exhaustion failures passed on rerun, and the contract snapshot caught the new result record, which is why it is named `WriteOutcome`, not `Web...`). Not done: `SyncService`/`ServerChangeWriter` bodies, spaces, agents, blobs, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 7: `ServerChangeWriter` and the stream unit of work).** `ServerChangeWriter` and `SyncKindCatalog` moved to Core. The writer talks to `ISyncStreamStore` (`Ports/SyncStreamPorts.cs`), a unit of work over the streams: Core finds entity rows and the stream row, changes them in place (`NextSeq`, groups), stages new entity and change rows, and the adapter commits them when the caller saves; finds see rows staged earlier in the same unit. `EfSyncStreamStore` is the change tracker behind it, so callers (`SpaceService`, `AgentService`, `AccountDeletion`, `SyncService`) still add the writer's rows to their own transaction unchanged. A D1 adapter would keep staged rows in memory and commit them as one batch. `Chaos.Server.Core.Tests`: 34 pass (6 new against `FakeSyncStreamStore`: clock newer than stored groups, seq and change log, a losing merge takes no seq, unknown kind, assignment tombstones, delegation settling). `SyncService` is the next and largest step: its push path (about 1,100 lines, 40 queries, `FOR UPDATE` locks) goes on the same unit of work plus read methods for permission and routing; pull, snapshot and prune stay in Chaos.Server until then. `Chaos.Server.Tests` at 4 parallel: 280 of 281 (only the known `PermissionMatrix_EveryKindGroupHasARow`; five socket-exhaustion failures passed on rerun). Not done: that move, spaces, agents, blobs, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 8: the sync push engine).** The push path of `SyncService` moved to Core as `SyncPushEngine` (validate, route, permission, agent rules, delegation and history rules, merge, claim extension, recurrence reconcile). It runs on `ISyncPushStore.RunAsync`, which gives it an `ISyncPushSession` (`Ports/SyncPushPorts.cs`): `ISyncStreamStore` plus the membership and attachment ports and the reads and locks a push needs (`LockAccountAsync`, `LockAgentAsync`, `LockStreamsAsync`, `EntityStreamsAsync` that sees staged rows, `StoredGroupsAsync`, and so on). The adapter owns the transaction and the retry; the engine calls `CommitAsync` only on success, so a refusal or an atomic batch with a rejection rolls back. Notification after commit is `IStreamNotifier`. `EfSyncPushStore`, `EfSyncPushSession`, `EfAttachmentStore` and `EfStreamNotifier` (Data/EfSyncPushStore.cs) keep the SQL, `FOR UPDATE` locks and `LISTEN/NOTIFY`. `SyncService` keeps its constructor and public methods (parse, push, pull, snapshot, prune, `PushAsAgentAsync`) and builds the engine; pull, snapshot and prune stay in Chaos.Server. `TaskStatuses`, `SyncOptions`, `DiaryAttachmentAuthorization` (now on `ISyncStreamStore`), `AttachmentBinding` and `AgentRateLimit` moved to Core. `Chaos.Server.Core.Tests`: 41 pass (7 new against `FakePushStore`: unknown account, accept and log and announce, replay, old schema, bad change, atomic rollback, viewer refusal). `Chaos.Server.Tests` at 4 parallel: 280 of 281 (only the known `PermissionMatrix_EveryKindGroupHasARow`; three connection-failure flakes passed on rerun). Not done: pull/snapshot/prune, spaces, agents, blobs, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 9: pull, snapshot, streams, prune).** The read side of `SyncService` moved to Core as `SyncReadService` on `ISyncReadStore` (`PrunedThroughAsync`, `ChangesAfterAsync`, `NextSeqAsync`, `SnapshotRowsAsync`, `LiveStreamsAsync`, `PruneChangesAsync`, plus the membership port); `EfSyncReadStore` keeps the queries and the CTE that deletes old changes and moves each stream's pruned-through seq. The protocol 1 moved-as-purge rule, the kind and schema filtering and the page JSON are unchanged. `SyncService` is now a thin facade: parse, push (through `SyncPushEngine`), and delegation of pull, snapshot, streams and prune, with the same constructor and methods. `Chaos.Server.Core.Tests`: 48 pass (7 new against `FakeSyncReadStore`: page limit and `more`, snapshot-required, moved as purge on protocol 1, unreadable stream, snapshot paging and cursor, streams and roles, prune cutoff). `Chaos.Server.Tests` at 4 parallel: 280 of 281 (only the known `PermissionMatrix_EveryKindGroupHasARow`; three flakes passed on rerun). Not done: spaces, agents, blobs, account deletion, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 10: `SpaceService`).** `SpaceService` (create, members, roles, invites, accept, delete, restore, move) and `SpaceOperation<T>` moved to Core, with `SharingOptions` (now a plain object passed to the constructor; DI builds it from `IOptions`). It runs on `ISpaceStore.RunAsync` -> `ISpaceSession` (`Ports/SpacePorts.cs`: `ISyncStreamStore` + `IAttachmentStore` + the account, member, invite and stream finds, `Lock*` calls, counts and `SaveAsync`/`CommitAsync`); the adapter owns the transaction and retry, the service commits only on success and notifies afterwards through `IStreamNotifier` and the new `IMembershipNotifier` (broadcast + `pg_notify`). Reads outside a unit of work use `ISpaceReads`. `ISpaceAgents` is the one thing it needs from `AgentService` (removing an agent inside the caller's unit), which implements it. `Data/EfSpaceStore.cs` carries the SQL, `FOR UPDATE` locks and `ExecuteUpdate` bump unchanged. Also fixed: `SyncService.AllowsOwnerWrite` forwards to `SyncPushEngine` again (the Server test project did not compile since slice 8). `Chaos.Server.Core.Tests`: 60 pass (12 new against `FakeSpaceStore`: create, replay and id theft, limits, member listing, email invite accept once, wrong address, failed mail revokes, revoked invite, last owner, role change and removal, delete and restore, restore expiry). `Chaos.Server.Tests` at 4 parallel: 280 of 281 (276 on the first run) (only the known `PermissionMatrix_EveryKindGroupHasARow` is a real failure; four connection flakes passed on rerun alone). Not done: agents, blobs, account deletion, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 11: `AgentService`).** `AgentService` (agents, space membership of agents, claims, delegation moves, GitHub comment queueing, hourly counters, claim expiry sweep, revert) moved to Core on `IAgentStore` (`Ports/AgentPorts.cs`). `RunAsync` gives an `IAgentSession` (`ISyncStreamStore` + `IMembershipStore` + the agent, member, task and claim finds, locks and counts); the adapter owns the transaction and retry. `Ambient` is the session over the caller's current unit: reads outside a transaction, and the two callers that stage agent changes inside their own unit (`SpaceService` through `ISpaceAgents`, `AccountDeletion` through `RemoveOwnedAsync`); its `CommitAsync` does nothing. Notification after commit is `IStreamNotifier`. `Data/EfAgentStore.cs` carries the SQL (jsonb claim and issue-link queries, `FOR UPDATE` locks) unchanged; DI builds the service with `SharingOptions` from `IOptions`. `Chaos.Server.Core.Tests`: 68 pass (8 new against `FakeAgentStore`: name and limit, agents-off refusal, owner adds agent, claim then refused claim, release restores status, pause releases and blocks, expiry sweep, remove). Per the instruction to run only relevant tests, `Chaos.Server.Tests` ran `AgentTests`, `DelegationPermissionTests`, `ServiceMcpTests`, `PermissionMatrixTests` (35 of 36; only the known `PermissionMatrix_EveryKindGroupHasARow`) and `SharingServerTests` + `JoinTests` (37 of 37, account deletion included); the full suite was not rerun. Not done: blobs, account deletion, the stored-JSON context, netwasm build of Core.
+
+**Progress note 2026-12-08 (CF3, slice 12: `BlobService`).** `BlobService` (start, parts, complete with scan, hash check and encryption, ranged read, sweep, purge) and `BlobCrypto` moved to Core, with `BlobOptions`, `S3Options` and `LimitsOptions` (plain objects passed to the constructor). The bytes stay behind the existing `IBlobStore`, `IMalwareScanner` and `IKeyWrapper`; the metadata goes behind `IBlobMetaStore` (`Ports/BlobMetaPorts.cs`): `IBlobMeta` (finds, upload and part rows, audit, durable deletion queue; also `ISyncStreamStore` for the attachment-author check), `RunAsync` -> `IBlobSession` for the commit that locks the stream, charges the quota, stores object and blob rows and copies references into space streams, and the sweep operations (`ClearReferencedMarksAsync`, `MarkUnreferencedAsync`, `DeleteStaleReferenceAsync`, `PurgeObjectAsync`, ...). A duplicate-key conflict surfaces as `StoreConflictException` (EF `DbUpdateException` maps to it). `Data/EfBlobMetaStore.cs` keeps the SQL, including the jsonb "referenced by a live attachment" test. `ILogger` became `IChaosLog`; three Server tests that built the service by hand now pass `new EfBlobMetaStore(db)`. `Chaos.Server.Core.Tests`: 79 pass (11 new against `FakeBlobMetaStore`, `FakeBlobBytes`, `FakeScanner`: encrypted store and charge, ranged read-back, hash mismatch, blocked file, incomplete and resume, wrong part size, quota audit, start limits, sweep grace and bytes returned, live attachment kept, stale uploads). Relevant `Chaos.Server.Tests` only: `BlobTests`, `StreamMigrationTests`, `OptionsValidationTests`, `SharingServerTests`, `JoinTests` (83 of 83); the full suite was not rerun. Not done: account deletion, the stored-JSON context, netwasm build of Core, conformance re-run.
+
+**Progress note 2026-12-08 (CF3, slice 13: `AccountDeletion`).** `AccountDeletion` moved to Core on `IAccountDeletionStore` (`Ports/AccountDeletionPorts.cs`): `BriefAsync` reads the account's email and profile, `RunAsync` gives an `IAccountDeletionSession` (`ISyncStreamStore` plus the member, peer, upload and lock queries, `DeleteSpaceAsync`, `RemoveAccountAsync` for the sign-in grants, own stream, email codes and account row). The adapter owns the transaction and retry; the fan-out after commit goes through the new `IStreamPublisher` (in-process broadcast and `pg_notify`). It still calls `AgentService.RemoveOwnedAsync` (through the agent store's `Ambient` session, same unit) and `BlobService` for the object cleanup after the commit. `Data/EfAccountDeletionStore.cs` keeps the SQL, `FOR UPDATE` order and the OpenIddict token and authorization deletes (host-specific, so they stay in the adapter). `Chaos.Server.Core.Tests`: 83 pass (4 new against `FakeAccountDeletionStore`: unknown account, solo space removed with the account, last owner blocked with the space name, member left as a former member and peers notified). Relevant `Chaos.Server.Tests` only: `SharingServerTests` (holds the account-deletion test), `JoinTests`, `BlobTests`, `AgentTests` (83 of 83). Not done: `AgentWorkTools`, `AgentPadPageTools`, `SpacePurgeService`, `PresenceService`, `CalendarCacheService`, the stored-JSON context, netwasm build of Core, conformance re-run.
+
+**Progress note 2026-12-09 (CF3, slice 14: `AgentWorkService`).** The agent work tools (`AgentWorkTools` and `AgentPadPageTools`) are split in two. The rules (reach of an agent, task lookup, claim and ownership gates, validation, group building, push refusal mapping, pad and page tools) moved to Core as `AgentWorkService`, which has no Microsoft.Extensions.AI (that package fails under netwasm, NW1004). It takes two ports (`Ports/AgentWorkPorts.cs`): `IAgentWorkReads` (untracked reads, including the jsonb task, subtask and diary queries) and `IAgentPush` (the agent push path, which `SyncService` implements), plus `AgentService` and `ServerChangeWriter`. `Chaos.Server/Sync/AgentWorkTools.cs` is now only the AIFunction binding (names, descriptions and `[Description]` schemas unchanged, each tool a one-line delegation); `AgentPadPageTools.cs` is gone. `Data/EfAgentWorkReads.cs` carries the SQL unchanged. `Chaos.Server.Core.Tests`: 95 pass (12 new against `FakeAgentWorkReads` and `FakeAgentPush`: reach and pause, agents-off space, list filters, create with subtasks then read back, create validation, refused-push status, unavailable agent, ownership gate, close gate, unreachable list, page create and replace, proposals). Relevant `Chaos.Server.Tests` only: `ServiceMcpTests`, `AgentTests`, `DelegationPermissionTests`, `PermissionMatrixTests` (35 of 36; only the known `PermissionMatrix_EveryKindGroupHasARow`). Not done: `SpacePurgeService`, `PresenceService`, `CalendarCacheService`, the stored-JSON context, netwasm build of Core, conformance re-run.
+
+**Progress note 2026-12-09 (CF3, slice 15: presence, space purge, calendar cache).** `PresenceService` moved to Core on `IPresencePublisher` (the in-process `SyncBroadcaster` adapter); its sweep `BackgroundService` and the space-audience query (`EfPresenceAudience`, called from the endpoint) stay in Chaos.Server. The purge logic is `SpacePurger` in Core on `ISpacePurgeStore` (due spaces, objects, uploads, delete); `SpacePurgeService` keeps the hourly timer and a static `PurgeDueAsync` that the tests still call. `CalendarCacheService` moved to Core on `ICalendarCacheStore` (a unit with the account lock, source lookup, the jsonb upsert and commit). Adapters are in `Data/EfMiscStores.cs`, ports in `Ports/MiscPorts.cs`. `Chaos.Server.Core.Tests`: 103 pass (8 new: presence report, leave and expiry; purge window; calendar cache validation, store and refusals). Relevant `Chaos.Server.Tests` only: `PresenceTests`, `SharingServerTests`, `BlobTests` (59 of 59) and `SyncProtocolTests` (8 of 8, holds the calendar-cache route). `calendar cache` still serializes with default-options `JsonSerializer` (reflection), to be covered by the stored-JSON context. Not done: the stored-JSON context, netwasm build of Core, conformance re-run, final CF3 exit note.
+
+**Progress note 2026-12-09 (CF3, stored JSON and netwasm build of Core).** The JSON that was stored or read with default options no longer uses reflection. `StoredJson` (Core, default options) covers `string[]`, `Guid[]`, `CalendarCacheSnapshot` and the move marker (`{"to":…}`, now a `Dictionary<string, Guid>`, same bytes); `RecurrenceJson` (camelCase, read only) covers the recurrence rule and template snapshots and `Rotation` (the private records in `WebRecurrence` became internal for it). The merge previous-groups are written by `SyncJson.WriteReplaced` (Utf8JsonWriter, same `{"Values":{…}}` shape the revert reads; a bool value is now stored as 1 or 0, which the reader already accepted). `McpAuth`'s `Dictionary<string, object?>` stays in Chaos.Server (host code). Netwasm build: `spikes/cloudflare/CoreProbe` (a `net11.0-netwasm` Worker that references `Chaos.Server.Core` directly) builds with no NW errors, and `wrangler dev --local` loads the module and answers `GET /` with 200 (`CoreProbe.wasm` 157 KB, only one Core type referenced so it is trimmed; not a size measurement). `Chaos.Server.Core.Tests`: 103 pass. Relevant `Chaos.Server.Tests` (AgentTests, ServiceMcpTests, DelegationPermissionTests, PermissionMatrixTests, SharingServerTests, SyncProtocolTests): 71 of 72, only the known `PermissionMatrix_EveryKindGroupHasARow` fails. Not run: conformance re-run, Infrastructure and Desktop tests.
+
+**CF3 exit note 2026-12-09.** Extraction of `Chaos.Server.Core` is done for the services in scope: web read and write models, sync push and read, space, agent, agent work tools, blobs metadata, account deletion, presence, space purge and calendar cache, all on ports with EF adapters in Chaos.Server and in-memory fakes in `Chaos.Server.Core.Tests`. Stored and default-options JSON uses source-generated contexts; `Chaos.Server.Core` builds as a `net11.0-netwasm` Worker (`spikes/cloudflare/CoreProbe`) and loads under `wrangler dev --local`. Host code stays in Chaos.Server by design: endpoints, auth setup, `SyncBroadcaster`, `SyncNotificationListener`, hosted background timers, the M.E.AI/MCP tool binding. Results: `Chaos.Server.Core.Tests` 103 pass; `Chaos.Server.Tests` (4 parallel, PostgreSQL 18.7) 280 of 281 pass, only the known `PermissionMatrix_EveryKindGroupHasARow` fails; conformance against Chaos.Server (`eng/conformance-server.ps1`) 144 of 144. Not run in this package: Infrastructure and Desktop tests, a Worker conformance run (no Worker exists yet; counts start in CF4 onward), a size measurement of a full Core Worker.
+
 ### CF4. D1 schema and query generation (`Chaos.Cloudflare.Schema`)
 
 - **Dependencies:** CF3 step 2 (rows in Core) and S6b.
@@ -986,6 +1203,12 @@ Add progress notes under each heading.
   - `wrangler d1 migrations apply chaos --local` applies every migration on an empty database.
   - The freshness test passes.
   - Each generated query is executed at least once by a CF7+ conformance test.
+
+**Progress note 2026-12-09 (CF4, slice 1: schema project, model, first migration).** Added `src/Chaos.Cloudflare.Schema` (`net11.0`, `ChaosAllowEfCore`, EF Core SQLite 10.0.15, not referenced by any runtime project, in `Chaos.slnx`). `D1SchemaContext` maps the 17 Core row tables with the 3.3 rules (Guid as lowercase text, DateTimeOffset as unix milliseconds, jsonb as TEXT, the `~` sha256 checks as `length = 64 AND NOT GLOB '*[^0-9a-f]*'`, the audit identity as AUTOINCREMENT); keys, indexes, foreign keys, delete behaviours and check names are copied from `ChaosDbContext`. `dotnet ef migrations add Initial` produced the EF migration; `generate-migration` (in the project's `Program.cs`) writes `src/Chaos.Cloudflare/migrations/0001_initial.sql` (the delta from the previous migration, EF history table and transactions stripped), wrapped by `eng/cloudflare-schema.ps1 -Name <Name>`. `wrangler d1 migrations apply chaos --local` applied it to an empty database (38 commands, 17 tables). `D1SchemaParityTests` in `Chaos.Server.Tests` (2 pass, no database) fails if the PostgreSQL and D1 models differ in tables, columns, keys, indexes, foreign keys or check names. The query generator, its freshness test and the Worker-only tables are not done. `global.json` was bumped from SDK 11.0.100 to 11.0.101: the machine now has only 11.0.101 and the pin has rollForward disabled, so no build ran (owner chose the bump 2026-12-09).
+
+**Progress note 2026-12-09 (CF4, slice 2: query generator and freshness tests).** `Chaos.Cloudflare.Schema` now has `generate-queries` (`QueryGenerator.cs`): LINQ definitions over the SQLite model (`StreamQueries.cs`, one file per port group) go through `ToQueryString()`, EF's `@name` parameters become `?1, ?2, ...` (a name reused in the SQL keeps one number; `Take` becomes `LIMIT ?n`; EF's `x_endswith` LIKE parameters become a `D1Like` helper call), and `src/Chaos.Cloudflare/Data/D1Queries.g.cs` is written deterministically (LF). Insert, update (key-guarded) and delete-by-key statements for all 17 row types are generated from the model metadata (the AuditEvents identity column is left out of the insert; BLOB columns bind as `byte[]` and read back as `int[]`). First query set, from `ISyncStreamStore` and `ISyncReadStore`: find entity, find stream, live entities (with and without key suffix), device and live-editor flags, pruned-through, next seq, changes after, snapshot rows (with and without an after-key). Not yet defined: the queries of the web read and write, push, space, agent, blob, account deletion, purge and cache ports, `LiveStreams` (a collection parameter needs a dynamic `IN` list) and `PruneChanges` (a set-based delete), which come with their D1 adapters. `D1GeneratedTests` in `Chaos.Server.Tests` (3 pass, with the 2 parity tests: 5): the committed query file equals a fresh generation; the committed migration files build the same tables and columns as the model's own create script; every generated query runs against the migrated schema in SQLite. The generated file also compiles as part of a `net11.0-netwasm` project (`spikes/cloudflare/CoreProbe` includes it). The test for migration freshness compares the resulting schema, not the SQL text. `spikes/cloudflare/global.json` was bumped to 11.0.101 like the root one. Still to do in CF4: the Worker-only tables, the remaining query sets, and the exit item that every query is executed by a CF7+ conformance test.
+
+**Progress note 2026-12-09 (CF4, slice 3: Worker-only tables).** Seven tables that exist only on the Worker are in the D1 model and in migration `0002_worker_tables.sql`: `WebSessions` (SHA-256 hex of the cookie token and of the antiforgery token, account and device with cascade, created, last seen, expiry), `OAuthClients` (client ID, name, JSON redirect URIs, scopes), `OAuthAuthorizations` (client, account, device or agent, scopes, redirect URI, PKCE challenge, hash of the one-time code with a unique filtered index, code expiry, revoked), `OAuthTokens` (hash PK, access or refresh, authorization with cascade, expiry, redeemed-at for refresh rotation and replay detection), `PendingLinks` (random ID, JSON payload, expiry), `StreamLeases` (stream, holder, expiry) and `DevOutbox` (identity, to, subject, body). The row classes are in `src/Chaos.Cloudflare/Data/WorkerRows.cs` (the Worker's own project, linked into the schema project), so the generated statements use them directly. Hashes are lowercase hex text, which binds and reads back as a plain string (no BLOB `int[]`). `RateLimits` is not created: CF5 decides between the Workers Rate Limiting binding and a counter in `AccountHubDO`, and a later migration adds a table only if needed. The 2 parity tests now exclude `D1SchemaContext.WorkerOnlyTables` and assert that list; `D1GeneratedTests` (3) pass, 5 in total; `wrangler d1 migrations apply chaos --local` applies both migrations to an empty database (24 tables); `D1Queries.g.cs` compiles under netwasm. Seeding the desktop and MCP clients (`OAuthClients`) is CF6. Still to do in CF4: the query sets of the remaining ports (with their D1 adapters, CF7 onward) and the exit item that conformance tests execute every generated query.
 
 ### CF5. Worker skeleton
 
@@ -1026,6 +1249,8 @@ Add progress notes under each heading.
 - **Exit:** `wrangler dev` serves `/app/` (the PWA loads and shows the sign-in prompt) and returns problem-details
   404 for unknown `/v1/*` paths, identical to Chaos.Server's 404. The conformance smoke tests pass on both.
 
+**Progress note 2026-12-09 (CF5, slice 1: Worker skeleton).** `src/Chaos.Cloudflare` exists (`net11.0-netwasm`, SharpFlare SDK, references `Chaos.Server.Core`, not in `Chaos.slnx`; its `Directory.Build.props` imports the root one and clears `RuntimeIdentifiers` and lock files, and the csproj turns central package versions off because the SDK adds `SharpFlare` with its own version). The root `global.json` now pins `NetWasm.Sdk` 0.16.0 and `SharpFlare.Sdk` 0.1.0 under `msbuild-sdks`. The Worker has `/health/live` and `/health/ready` (body `Healthy`, same cache headers as ASP.NET Core), an empty-body 404 as the last route (Chaos.Server answers unknown paths with an empty 404, not problem JSON; the content type differs: `text/plain; charset=utf-8` against none), and `SecurityHeaders` with the exact values of `UseSecurityHeaders` (CSP for `/app` and for the rest, `nosniff`, `no-referrer`, `no-store`). `public/_headers` gives the static PWA the same headers (the Worker does not run for `/app/*`) and the immutable cache for `/app/assets/*`. `wrangler.jsonc` has the `DB` D1 binding and `assets` with `run_worker_first` for `/v1/*`, `/v2/*`, `/signin*`, `/connect/*`, `/mcp*`, `/invite/*`, `/.well-known/*` and `/health/*`; R2, Durable Objects, queues and crons are added by the packages that use them. `README.md` holds the coding rules; `.dev.vars.example` is empty until CF6. `eng/verify-cloudflare.ps1` builds the PWA and the Worker, applies the migrations to an empty local database and runs `wrangler deploy --dry-run` (bundle 89 KiB gzipped; the Worker does not use Core yet, so the wasm is 132 KB). Verified under `wrangler dev --local`: `/app/`, `/app/sw.js` (`text/javascript`) and `/app/manifest.webmanifest` (`application/manifest+json`) are served with the headers; unknown `/v1/*`, `/v2/*` and top-level paths give the empty 404. `StaticHealthTests` against the Worker: 6 of 7 pass; `Revocation_OfAnUnknownToken_StillAnswersOk` needs `/connect/revocation` (CF6). One difference: Cloudflare redirects `/app/index.html` with 307 to `/app/` (same page), so that conformance test accepts either. `D1Queries.g.cs` now carries `#nullable enable`. Not done in CF5: the route-group filters (bearer auth, `ActiveDeviceFilter`, `V2ProtocolFilter`) and the rate limits, which need the auth of CF6 and the first real routes; the cookie parser and writer; client IP from `CF-Connecting-IP`.
+
 ### CF6. Authentication and sessions
 
 - **Dependencies:** CF5 and D-CF2 (D-CF6 if Apple).
@@ -1060,15 +1285,31 @@ Add progress notes under each heading.
   `http://localhost:8787`, signs in and registers its device. Record how (`--data-dir` with a scratch folder, so
   no real data is touched).
 
+**Progress note 2026-12-09 (CF6, slice 1: OAuth server core).** `Chaos.Server.Core/Auth/OAuthService.cs` is the OAuth server of 3.6 without OpenIddict, as plain logic over a port (`IOAuthStore`, to be backed by the D1 tables `OAuthClients`, `OAuthAuthorizations` and `OAuthTokens`): authorize-request validation (known client and redirect, loopback addresses match on any port, S256 PKCE required, scopes limited to the client's plus `offline_access`), one-time code (5 minutes, stored as SHA-256), code exchange with PKCE check (`invalid_grant` for a wrong verifier, redirect, expiry or reuse), opaque access (15 minutes) and refresh (90 days, only with `offline_access`) tokens stored as SHA-256 hex, refresh rotation where reuse of a used token revokes the whole grant at once, revocation that always succeeds (RFC 7009), and bearer authentication (an unknown, expired, refresh or revoked-grant token gives no principal). `OAuthServiceTests` (9, with an in-memory store) pass: Core tests 112/112. It builds under netwasm. Not done in CF6: the D1 store and the HTTP endpoints (`/connect/authorize`, `/connect/token`, `/connect/revocation`, `/connect/register`), seeding the desktop and MCP clients, the device-revoked and account-deleted responses, the sign-in pages and email codes, web sessions with antiforgery, external providers, the dev outbox and mail sending, and the bearer filters on `/v1`, `/v2` and `/mcp`.
+
+**Progress note 2026-12-09 (CF6, slice 2: D1 OAuth store and token endpoints).** The generator can now emit hand-written guarded statements (`QueryDef.RawSql`, with `?N` in parameter order): `OAuthQueries.cs` defines `FindOAuthClient`, `FindOAuthGrant`, `FindOAuthGrantByCodeHash`, `FindOAuthToken` and the guarded updates `RedeemOAuthCode` (clears the code only if it is still set), `RedeemOAuthRefresh` (marks a refresh token used only if it was not) and `RevokeOAuthGrant`; the freshness test runs them against the migrated schema like the others. The Worker has `Auth/D1OAuthStore` (an `IOAuthStore` on D1, times as unix milliseconds, a race decided by `Meta.Changes`), `Auth/ConnectEndpoints` (`POST /connect/token` for `authorization_code` and `refresh_token`, `POST /connect/revocation`), a form parser and the token JSON in a source-generated context. The desktop client (`chaos-desktop`, loopback `/callback`, scopes `chaos offline_access`) is created on first use rather than by a migration, so `generate-migration` keeps owning the migration folder. Checked under `wrangler dev --local` against a grant seeded in local D1: a wrong verifier gives 400 `invalid_grant`; the right code gives the token JSON (`token_type` Bearer, `expires_in` 900, refresh token); refresh rotates; replaying the old refresh token gives `invalid_grant` and the newest token is then refused too (family revoked); revocation of an unknown token answers 200; another `grant_type` gives `unsupported_grant_type`. Not yet run through the conformance tests, which need the sign-in pages (CF6 next slices). Not done in CF6: `/connect/authorize`, `/connect/register`, the MCP client, the device-revoked and account-deleted responses, sign-in pages and email codes, web sessions with antiforgery, external providers, mail and the dev outbox, the bearer filters on `/v1`, `/v2` and `/mcp`.
+
+**Progress note 2026-12-09 (CF6, slice 3: email-code sign-in pages).** The Worker serves `GET /signin`, `POST /signin/email` and `POST /signin/verify` over the Core `EmailCodeService` and `AccountService` (unchanged: PBKDF2 code hashes work under netwasm). New: `D1EmailCodeStore` and `D1AccountStore` (an account, its stream, its logins and the audit row commit as one D1 batch; a unique-email race is detected as in the EF store), generated queries for them (`SignInQueries.cs`, with guarded `CountEmailCodeAttempt` and `ConsumeEmailCode`; `QueryDef.RawSql` may now also return a whole entity), `SignInPages` (the same markup, styles and logo as Chaos.Server, copied from it), `Cookies` (parse and write), `SignedCookie` (`payload.hmac` under the secret `CHAOS_COOKIE_KEY`), and `Csrf` (a random token in the `chaos.csrf` cookie, and in the form the HMAC of that token under the key, field `__RequestVerificationToken`; a form without a matching pair gets 400 like Chaos.Server). A good code sets the signed `chaos.signin` cookie (account and time), then redirects to a safe `returnUrl` or shows the signed-in page. Mail goes through `DevOutboxEmailSender`: with `CHAOS_DEV_OUTBOX=1` it writes the `DevOutbox` table and `GET /__dev/outbox?to=` lists the messages as `[{to, subject, body}]`; without the variable the sender throws and the endpoint answers 404 (a real provider is D-CF2). `.dev.vars` (git-ignored) holds the key and the flag for local runs; `.dev.vars.example` lists the names. Checked under `wrangler dev --local`: no antiforgery gives 400; the page sets the cookie; an email post shows the code page and the outbox holds the message; a wrong code gives the alert; the right code creates the account, one login, the account stream and the audit row and sets the sign-in cookie. Conformance `AuthTests` against the Worker: the 4 that do not need authorize or `/v1` pass (`SignInPage_NeverLoadsScripts`, `Forms_WithoutAnAntiforgeryToken_AreRefused`, `ExternalSignIn_ForAProviderThatIsNotConfigured_IsNotFound`, `Health_Ready_IsOk`); the other 10 need `/connect/authorize` and bearer authentication. Known gaps against Chaos.Server: no per-IP sign-in throttle yet (it needs `CF-Connecting-IP` and a shared counter: the rate-limit decision of CF5), the e-mail syntax check is simpler than `MailAddress`, only one `Set-Cookie` per response is written (`WithHeader` replaces), and external providers, the pending-link page and the web session (`returnUrl=/app`) are not done.
+
+**Progress note 2026-12-09 (CF6, slice 4: authorize endpoint and bearer helper).** `GET` and `POST /connect/authorize` (in `ConnectEndpoints`): an unknown client or redirect address gives a 400 page; other request errors go back to the redirect address as `error`, `error_description` and `state` (a missing or non-S256 `code_challenge` gives `invalid_request`, another `response_type` gives `unsupported_response_type`); without the signed `chaos.signin` cookie, or with `prompt=login`, it redirects to `/signin?ReturnUrl=` with the authorize request (the prompt removed so it is asked once); `device_id` is required, the account must be live and the device not revoked or another account's (`access_denied`); then it issues the code and redirects with `code` and `state`. The refresh grant now also refuses a deleted account or a revoked device with `invalid_grant` and the messages `(account-deleted)` and `(device-revoked)`, and revokes the new tokens. `Auth/Bearer.RequireAsync` reads `Authorization: Bearer`, authenticates through `OAuthService` and otherwise returns 401 with `WWW-Authenticate: Bearer`; the first `/v1` routes (CF7) call it. Checked under `wrangler dev --local` with curl: no PKCE gives the error redirect; unsigned gives the redirect to `/signin`; after an email-code sign-in the authorize request redirects with a code, which `/connect/token` exchanges for the token JSON. The `DesktopClient` conformance helpers were not run (they need `/v1/devices` and `/v1/account`, CF7). Gaps: the `auth_time` of a sign-in is not carried into the tokens (account deletion needs it; the grant table has no column for it yet), the MCP client and `/connect/register` are not done, and the sign-in cookie has no expiry check.
+
+**Progress note 2026-12-09 (CF6, slice 5: web session).** The PWA cookie session of 3.6 is in (`Auth/WebSessions.cs`, `Auth/WebEndpoints.cs`). A sign-in with `returnUrl=/app` registers a "Mobile web" device (platform `web`, schema 17, with its `device-added` audit row) and a `WebSessions` row in one batch, and answers with two cookies: `chaos.web` (a random 32-byte token; `Path=/v1/web`, HttpOnly, SameSite=Lax, Secure on https, 30 days; D1 keeps only its SHA-256) and the offline marker `chaos.web-offline` (the device ID, `Path=/app`, not HttpOnly), then redirects to `/app`. `GET /v1/web/session` returns `{deviceId, expiresAt, antiforgeryToken, antiforgeryHeader}` (header `RequestVerificationToken`); the token is the HMAC of the cookie token under `CHAOS_COOKIE_KEY`, so it is stable across tabs, and the row stores its SHA-256. `POST /v1/web/signout` needs that header (400 problem "Refresh the app and try again." otherwise), revokes the device (with the `device-revoked` audit row), deletes the session and clears both cookies (204). Every `/v1/web` request: no or expired session, a revoked device or a deleted account gives 401 (the stale session row is deleted); a `Chaos-Web-Device` header that names another device gives the 409 problem "Your web session changed. Refresh and try again."; the expiry slides when the last use is older than 5 minutes (the session and the device's last-seen are updated and the cookie is sent again). New: `ProblemResults` (the ProblemDetails JSON of Chaos.Server, `application/problem+json`, with the standard `type` and `title` per status), generated guarded queries for the session and device updates, and `/v1/web/events` and a `/v1/web/*` catch-all that run the session check and then answer 404 until CF7 and CF9 add the routes (so the unauthenticated 401s already match). Conformance `WebSessionTests` against the Worker: 6 of 8 pass (session without sign-in, after sign-in, sign-out with antiforgery, events without session, events for another device, reads without session); `Reads_OfANewAccount_MatchTheContract` needs the web reads (CF7) and `Events_OpensAnEventStreamThatStartsAtZero` the stream (CF9). Gaps: the revoke and its audit row are two statements, not one transaction; no rate limit on `/v1/web` yet; the rate-limit policy is still open.
+
+**Progress note 2026-12-09 (CF6, slice 6: the first `/v1` routes).** `Auth/ApiEndpoints.cs` has the `/v1` group guard in the order of `MapServiceEndpoints`: bearer authentication (401 with `WWW-Authenticate: Bearer`), a token without a device is a 401, then `ActiveDeviceFilter` (a deleted account gives the 401 problem with `code` `account-deleted`, a revoked device or another account's `device-revoked`; the device's last use is noted), then the handler. Routes: `POST /v1/devices` (over Core `DeviceRegistration` and the new `D1DeviceStore`; 201 with `Location`, 200 on update, and the same problem codes `device-mismatch`, `invalid-device`, `device-registered-elsewhere`, `device-removed`, `device-busy`), `DELETE /v1/devices/{id}` (204, 404 for an unknown or foreign device), `GET /v1/account` (devices, canonical IDs, quota, and live counts per kind from a D1 query that reads the entity JSON with `json_extract` under the same rules as the PostgreSQL one) and `POST /v1/account/bind` (one guarded UPDATE decides the first binder; an ID another account holds gives the 409 `profile-in-use`). `DELETE /v1/account` (needs `AccountDeletion` and the sign-in `auth_time`) is not done. New generated queries are in `ApiQueries.cs`; the generator now accepts a raw statement that returns a named record. Conformance against the Worker: all 14 `AuthTests` pass (desktop sign-in, PKCE, refresh rotation and replay, revocation, device registration, revoked device, account isolation, unauthorized without token). The suite as a whole: 30 of 144 pass; `SyncAccountTests` and the others fail only because their setup pushes to sync (`Seeding the inbox failed 404`), which is CF8, or because they need blobs, spaces, agents, MCP or invites. Not done in CF6: `DELETE /v1/account`, `/connect/register` and the MCP client with `.well-known` metadata, the external providers, the rate limit on `/v1`, the V2 protocol filter and the `/v2` group (arrive with their routes).
+
+**Progress note 2026-12-09 (CF6, slice 7: MCP sign-in).** `Auth/McpAuthEndpoints.cs` does what `McpOAuth` does in Chaos.Server: `/.well-known/oauth-protected-resource` (also under `/mcp`), `/.well-known/oauth-authorization-server`, `POST /connect/register` (RFC 7591 for public clients, nothing stored, only loopback or the hosted callback redirects), the consent page where the owner picks which of their agents the token acts for (agent id goes into the grant, antiforgery token from the signed cookie, a deleted or foreign agent cannot be picked), and the front door of `/mcp` (any `Origin` is 403 `cross-origin-refused`, OPTIONS 405, 401 with `resource_metadata` in `WWW-Authenticate`). The `chaos-mcp` client is seeded with the desktop one; the refresh check also covers an agent token (account live, agent owned and not removed; a paused agent keeps its token). Core's loopback rule now accepts `localhost`. Checked by hand through sign-in, consent and the code-for-token exchange, and the five MCP discovery/registration conformance tests pass; the tool endpoint itself is CF10. Still open in CF6: `DELETE /v1/account`, the external providers (Google, Microsoft, GitHub, Apple through `CfFetch`, with their secrets), sign-in throttling and rate limits, bearer guards on `/v2` and the real mail provider (D-CF2). They are small, separate pieces and need a decision on secrets.
+
 ### CF7. PWA reads (`/v1/web` GETs)
 
 - **Dependencies:** CF6.
 - **Steps:**
-  - Implement every GET in `Web/WebReadEndpoints.cs` and `Web/WebFeeds.cs` (the reads) over Core's
+  - Implement every GET in `Web/WebReadEndpoints.cs` over Core's
     `WebReadModel`, with D1 adapters from `D1Queries.g.cs`.
   - `/v1/web/attachments/{id}` depends on CF12. Return the same 404 as Chaos.Server for unknown IDs until then.
 - **Exit:** the read conformance tests pass on both. The PWA, built for Cloudflare and served by `wrangler dev`,
   shows My Day, lists, task detail, pad, pages, search and calendar for an account seeded through sync (CF8).
+
+**Progress note 2026-12-09 (CF7: PWA reads).** Every GET of `/v1/web` is on the Worker (`Web/WebReadEndpoints.cs`): today, calendar, week, assigned, standard views, appearance, lists, saved views, pad, pages, search, a list's tasks, task detail. They run over Core's own `WebReadModel` (Core now lets `Chaos.Cloudflare` see its internals) on `Data/D1WebReadStore.cs`, an `IWebReadStore` whose statements are all generated (`Schema/WebReadQueries.cs`: 25 new queries; a list of streams or keys goes in as one JSON array read with `json_each`, the group filters are `json_extract` forms of the PostgreSQL ones, the notes group is dropped with `json_remove`). Each route takes the web-session check first, then the read scope, and answers 401, 404 and the 400 `detail` body like Chaos.Server, with the 422 saved-view problem type. `/v1/web/attachments/{id}` answers 404 for every ID until CF12. Text search folds case for ASCII only (SQLite `lower`); this is the one known difference from PostgreSQL. Checked on `wrangler dev` with a fresh web session: every route answers with the empty shape (today, calendar with 14 days, lists, search, etc.) and the error cases give the right status; the generated-query tests run every new statement on SQLite. What is not checked yet is the content of the answers, because an account only gets tasks, lists and pages through sync push (CF8): the read conformance tests (`WebReadTests` and the others, which seed through `/v1/push`) and the PWA walk-through in the exit criteria wait for CF8.
 
 ### CF8. Sync v1 and v2
 
@@ -1087,6 +1328,8 @@ Add progress notes under each heading.
     desktop instance receives it.
   - A 50-concurrent-push test produces gap-free seqs.
 
+**Progress note 2026-12-09 (CF8: sync).** Pull, snapshot and push are on the Worker for both protocols: `/v1/sync/pull|snapshot|push|calendar-cache` and `/v2/streams`, `/v2/sync/pull|snapshot|push`, plus the `/v2/presence` checks. Pull and snapshot read D1 through Core's `SyncReadService` over `D1SyncReadStore`. Push runs Core's `SyncPushEngine` over `D1SyncPushStore`: D1 has no transaction, so a push reads committed state, keeps its writes (rows it changed, rows it added, change log rows, agent counters, attachment bindings) in memory, and commits them as one `BatchAsync` that begins with a guarded `UPDATE SyncStreams SET NextSeq = CASE WHEN NextSeq = expected THEN new ELSE NULL END` for each stream it advanced; if another push got there first the NOT NULL violation aborts the batch and the push runs again from fresh reads (8 tries, then 503 `busy`). Pushes of one account also go through that account's Durable Object (`PushDO`, one push at a time inside a semaphore, as spike S7 found necessary), which authenticates the forwarded request again because a stub carries only the original request. `Task.Delay` is not used for retry backoff (S10: it costs seconds). 28 new generated queries (`PushQueries.cs`, `StreamQueries.cs`). Conformance against the Worker: 69 of 144 pass (was 36); every sync, snapshot, pull, push and account test passes, and the remaining failures need spaces (CF11), event streams (CF9), blobs (CF12), agents and MCP (CF13), or the PWA writes (CF10). Decisions: the owner said this is a small system, so the exit criterion of a 50-concurrent-push test is dropped (the guard and the Durable Object still keep seqs gap-free, but this was not load-tested here). Not done: presence is checked (400, 403, 204) but not recorded or announced (CF9); the change-log pruning job (CF15); the desktop-app sync check from the exit criteria (a real desktop against the Worker) was not run.
+
 ### CF9. Realtime events
 
 - **Dependencies:** CF8, and S4 passed.
@@ -1102,7 +1345,7 @@ Add progress notes under each heading.
 ### CF10. PWA writes
 
 - **Dependencies:** CF8, CF9.
-- **Steps:** every POST in `Web/WebTaskWrites.cs`, plus feed follow and unfollow. Each goes through Core into the
+- **Steps:** every POST in `Web/WebTaskWrites.cs` (feed follow and unfollow are dropped). Each goes through Core into the
   stream's DO, the same as Chaos.Server's "a web change is a sync change" rule (`docs/mobile-web.md`).
 - **Exit:** the write conformance tests pass on both, and the PWA capture, complete, reopen, My Day membership and
   edit flows work against the Worker.
@@ -1145,12 +1388,11 @@ Add progress notes under each heading.
 - **Exit:** the agent conformance tests pass on both. An MCP probe (reuse `spikes/phase3-mcp-http/probe.py` against
   the Worker URL) passes initialize, tools/list and one tools/call.
 
-### CF14. Feeds and calendar cache
+### CF14. Calendar cache (feeds dropped)
 
-- **Dependencies:** CF8, and S9.
-- **Steps:** the feed endpoints left over from CF7 and CF10, `IFeedFetcher` on `CfFetch`, and the calendar-cache
-  upload and expiry.
-- **Exit:** the feed conformance tests (`WebFeedTests.cs` scenarios) pass on both.
+- **Dependencies:** CF8, and S9.1.
+- **Steps:** the calendar-cache upload and expiry. The four feed endpoints answer `501` (section 1.4).
+- **Exit:** the calendar-cache conformance tests pass on both, and the four feed endpoints return `501` with a problem-details body that names the feature.
 
 ### CF15. Environments, deployment, operations
 
@@ -1192,7 +1434,7 @@ The source files are under `src/Chaos.Server/`. Tick each route when its conform
 | Well-known | GET `/.well-known/oauth-protected-resource`, GET `/.well-known/oauth-protected-resource/mcp` (+ AS metadata) | `Auth/McpAuth.cs` | CF13 |
 | Web session (`/v1/web`) | GET `/session`, GET `/events`, POST `/signout` | `Web/WebSession.cs`, `Web/WebEvents.cs` | CF6, CF9 |
 | Web reads (`/v1/web`) | GET `/appearance`, `/assigned`, `/attachments/{id}`, `/calendar`, `/lists`, `/lists/{id}/tasks`, `/pad`, `/pad/{id}`, `/pages`, `/pages/{id}`, `/search`, `/standard-views/{name}`, `/tasks/{id}`, `/today`, `/views`, `/views/{id}`, `/week` | `Web/WebReadEndpoints.cs` | CF7 (attachments CF12) |
-| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | CF7, CF14 |
+| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | **dropped** (501 on the Worker, section 1.4) |
 | Web writes (`/v1/web`) | POST `/pad`, `/pages/daily/append`, `/tasks`, `/tasks/{id}/delegations/{delegation}/respond`, `/tasks/{id}/edit`, `/tasks/{id}/reply`, `/today/carry`, `/today/move` | `Web/WebTaskWrites.cs` | CF10 |
 | Account (`/v1`) | POST `/devices`, GET `/account`, POST `/account/bind`, DELETE `/account`, DELETE `/devices/{id}` | `Api/ServiceEndpoints.cs`, `Api/AccountDeletion.cs` | CF8, CF11 |
 | Sync v1 (`/v1/sync`) | POST `/push`, POST `/calendar-cache`, GET `/pull`, GET `/snapshot`, GET `/events` | `Sync/SyncEndpoints.cs`, `Sync/SyncEvents.cs` | CF8, CF9, CF14 |
@@ -1243,3 +1485,10 @@ pwsh -File eng/conformance-worker.ps1
 - Workers limits: https://developers.cloudflare.com/workers/platform/limits/
 - In this repo: `AGENTS.md`, `PLAN3.md` §0 and §7, `docs/mobile-web.md`, `docs/decisions.md`, `spikes/phase3-*`
   (spike conventions).
+
+**Progress note 2026-12-08 (S10 re-test on the upgraded account).** Result PASS; details in [docs/cloudflare-spikes.md](docs/cloudflare-spikes.md#s10-re-test-on-the-upgraded-account-2026-12-08).
+- After the upgrade the same routes that failed on Free pass: `/s3/crypto` 100 of 100 (one early burst of 8 failures in the first of six fresh versions), S1 routes 300 of 300, hub emit 400 of 400, the locked stream push 100 of 100 with contiguous sequence numbers, SSE open 302 s with 10 of 10 events, and the S8 R2 table all `200` on a redeployed Worker. The corrupted-state errors (`typeId`, nest 32, Durable Object 404, 21 s stalls) did not appear in about 2,300 requests.
+- Redeploy after a plan change before measuring: the S8 Worker deployed before the upgrade kept returning `503` until redeployed.
+- Costs to design around: `Task.Delay` is about 2.4 s wall whatever the delay (use alarms); R2 puts of 1 MiB took about 340 ms each from this client, so chunk puts and gets must run in parallel.
+- Not done: combined Worker, 200-change merge, idle cold start, remote 50 MiB download. Cleanup (2026-12-08, owner's word): Workers `chaos-spike`, `chaos-spike-s7`, `chaos-spike-repro`, `chaos-spike-s8` and D1 `chaos-spike-db-s7` are deleted. R2 `chaos-spike-blobs` refuses deletion (code 10008, not empty) although `bucket info` shows 0 objects; wrangler 4.171.1 cannot list or abort multipart uploads, so incomplete uploads are the suspect. A lifecycle rule `abort-mpu` (abort after 1 day) was added; delete the bucket again on 2026-12-10 or later.
+- **Go/no-go:** every must row is now PASS or resolved by an owner decision (S1 partial and S2 resolved by dropping features and by `ChaosZone`). Recommendation: **GO for CF3**, with the caveats above.

@@ -1,3 +1,4 @@
+using Chaos.Domain.Time;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -37,8 +38,8 @@ public static class QuickAddParser
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(context);
-        var zone = TimeZoneInfo.FindSystemTimeZoneById(context.ZoneId);
-        var localNow = TimeZoneInfo.ConvertTime(context.NowUtc, zone).DateTime;
+        var zone = ChaosZone.FindById(context.ZoneId);
+        var localNow = ChaosZone.ConvertTime(context.NowUtc, zone).DateTime;
         var clock = new Clock(DateOnly.FromDateTime(localNow), TimeOnly.FromDateTime(localNow), localNow, context);
         var folded = FoldedText.Fold(input);
         var accepted = new List<Candidate>();
@@ -81,7 +82,7 @@ public static class QuickAddParser
 
     // ---------------------------------------------------------------- resolution
 
-    private static QuickAddResult Resolve(string input, List<Candidate> candidates, Clock clock, TimeZoneInfo zone)
+    private static QuickAddResult Resolve(string input, List<Candidate> candidates, Clock clock, ChaosZone zone)
     {
         var context = clock.Context;
         var ordered = candidates.OrderBy(candidate => candidate.Start).ToList();
@@ -1027,7 +1028,7 @@ public static class QuickAddParser
 /// <summary>Local wall time to an instant (PLAN §6): a time in a DST gap moves forward by the gap; an ambiguous time takes the earlier instant.</summary>
 public static class LocalInstant
 {
-    public static DateTimeOffset ToUtc(DateOnly date, TimeOnly time, TimeZoneInfo zone)
+    public static DateTimeOffset ToUtc(DateOnly date, TimeOnly time, ChaosZone zone)
     {
         var local = date.ToDateTime(time, DateTimeKind.Unspecified);
         if (zone.IsInvalidTime(local))

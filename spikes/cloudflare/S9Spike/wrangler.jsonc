@@ -1,0 +1,7 @@
+{
+  "name": "chaos-spike-s9",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": true,
+  "build": { "command": "dotnet build S9Spike.csproj -c Release -m:1" }
+}

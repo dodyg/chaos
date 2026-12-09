@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Chaos.Server.Core\Chaos.Server.Core.csproj" />
     <ProjectReference Include="..\Chaos.Domain\Chaos.Domain.csproj" />
     <ProjectReference Include="..\Chaos.FeedSources\Chaos.FeedSources.csproj" />
     <ProjectReference Include="..\Chaos.Sync\Chaos.Sync.csproj" />

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Chaos.Domain</RootNamespace>
+    <AssemblyName>Chaos.Domain</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../src/Chaos.Domain/**/*.cs" Exclude="../../../../src/Chaos.Domain/obj/**;../../../../src/Chaos.Domain/bin/**" />
+  </ItemGroup>
+</Project>

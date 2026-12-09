@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Chaos.FeedSources</RootNamespace>
+    <AssemblyName>Chaos.FeedSources</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../src/Chaos.FeedSources/**/*.cs" Exclude="../../../../src/Chaos.FeedSources/obj/**;../../../../src/Chaos.FeedSources/bin/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Rocket.Syndication" Version="0.1.0" />
+    <ProjectReference Include="../Chaos.Application.Netwasm/Chaos.Application.Netwasm.csproj" />
+  </ItemGroup>
+</Project>

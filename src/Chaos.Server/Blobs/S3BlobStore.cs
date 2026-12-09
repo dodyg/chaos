@@ -6,28 +6,6 @@ using Microsoft.Extensions.Options;
 
 namespace Chaos.Server.Blobs;
 
-/// <summary>Connection settings for an S3-compatible object store (<c>Blob:S3</c> section, <c>Blob__S3__*</c> in the container host).</summary>
-public sealed class S3Options
-{
-    /// <summary>The store's endpoint, for example Less3 at <c>http://localhost:8000</c>. When unset the folder store is used.</summary>
-    public string? ServiceUrl { get; set; }
-
-    public string Bucket { get; set; } = "default";
-
-    public string? AccessKey { get; set; }
-
-    public string? SecretKey { get; set; }
-
-    /// <summary>The signing region. Less3 answers to <c>us-west-1</c> unless its <c>RegionString</c> says otherwise.</summary>
-    public string Region { get; set; } = "us-west-1";
-
-    /// <summary>Path-style addressing (<c>host/bucket/key</c>); self-hosted stores have no wildcard DNS for virtual-host style.</summary>
-    public bool ForcePathStyle { get; set; } = true;
-
-    /// <summary>A key prefix inside the bucket, so one bucket can serve several deployments. Empty or ending in a slash.</summary>
-    public string Prefix { get; set; } = "";
-}
-
 /// <summary>
 /// An object store on an S3-compatible bucket (Less3 in development, any S3 API in production). Keys are the service's own
 /// slash-separated names under <see cref="S3Options.Prefix"/>. A PUT is atomic on S3, so an object is never visible half written.

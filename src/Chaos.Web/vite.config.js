@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, searchForWorkspaceRoot } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 
-const outDir = fileURLToPath(new URL("../Chaos.Server/wwwroot/app", import.meta.url));
+// Both backends serve the PWA at /app/. Chaos.Server is the default; the Cloudflare build sets CHAOS_WEB_OUT_DIR (scripts/build-cloudflare.mjs).
+const outDir = process.env.CHAOS_WEB_OUT_DIR ?? fileURLToPath(new URL("../Chaos.Server/wwwroot/app", import.meta.url));
 const desktopSource = (path) => fileURLToPath(new URL(`../Chaos.Desktop/frontend/src/${path}`, import.meta.url));
 const base = "/app/";
 

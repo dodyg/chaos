@@ -1,13 +1,13 @@
 namespace Chaos.Domain.Time;
 
 /// <summary>Default calendar over an injectable clock (BCL only; tests inject FakeTimeProvider-style TimeProviders).</summary>
-public sealed class SystemLocalCalendar(TimeProvider clock, TimeZoneInfo zone) : ILocalCalendar
+public sealed class SystemLocalCalendar(TimeProvider clock, ChaosZone zone) : ILocalCalendar
 {
-    public TimeZoneInfo Zone { get; } = zone ?? throw new ArgumentNullException(nameof(zone));
+    public ChaosZone Zone { get; } = zone ?? throw new ArgumentNullException(nameof(zone));
 
     public DateOnly Today()
     {
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), Zone).DateTime);
+        return DateOnly.FromDateTime(ChaosZone.ConvertTime(clock.GetUtcNow(), Zone).DateTime);
     }
 
     public IReadOnlyList<DateOnly> WeekDates(DateOnly date, DayOfWeek firstWeekday)
@@ -27,7 +27,7 @@ public sealed class SystemLocalCalendar(TimeProvider clock, TimeZoneInfo zone) :
     public DateTimeOffset ToUtcInstant(DateOnly date, TimeOnly time)
     {
         var local = date.ToDateTime(time);
-        var utc = TimeZoneInfo.ConvertTimeToUtc(local, Zone);
+        var utc = ChaosZone.ConvertTimeToUtc(local, Zone);
         return new DateTimeOffset(utc);
     }
 }

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Chaos.Application</RootNamespace>
+    <AssemblyName>Chaos.Application</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../src/Chaos.Application/**/*.cs" Exclude="../../../../src/Chaos.Application/Agents/LocalAgentPadPageTools.cs;../../../../src/Chaos.Application/Agents/LocalAgentTools.cs;../../../../src/Chaos.Application/Agents/LocalAgentWorkTools.cs;../../../../src/Chaos.Application/obj/**;../../../../src/Chaos.Application/bin/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Chaos.Domain.Netwasm/Chaos.Domain.Netwasm.csproj" />
+    <ProjectReference Include="../Chaos.Sync.Netwasm/Chaos.Sync.Netwasm.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Design time only (CLOUDFLARE.md CF4): EF Core SQLite models the D1 schema and generates migrations and queries.
+       The Worker never references this project. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ChaosAllowEfCore>true</ChaosAllowEfCore>
+    <RootNamespace>Chaos.Cloudflare.Schema</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Chaos.Server.Core\Chaos.Server.Core.csproj" />
+    <ProjectReference Include="..\Chaos.Sync\Chaos.Sync.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The rows of the Worker-only tables live with the Worker; the model maps them here. -->
+    <Compile Include="..\Chaos.Cloudflare\Data\WorkerRows.cs" Link="WorkerRows.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

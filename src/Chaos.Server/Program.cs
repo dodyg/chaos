@@ -3,6 +3,7 @@ using Chaos.Server.Api;
 using Chaos.Server.Auth;
 using Chaos.Server.Blobs;
 using Chaos.Server.Data;
+using Chaos.Server.Ports;
 using Chaos.Server.Sync;
 using Chaos.Server.Web;
 using Chaos.Application.Abstractions;
@@ -29,12 +30,19 @@ builder.AddNpgsqlDbContext<ChaosDbContext>(
     ServerResources.DatabaseName,
     configureDbContextOptions: options => options.UseOpenIddict());
 
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, Chaos.Server.ServerJsonContext.Default));
 builder.Services.AddChaosAuth(builder.Configuration, builder.Environment);
 builder.Services.AddServiceRateLimits().AddAccountServices();
 builder.Services.AddSyncService(builder.Configuration);
 builder.Services.AddServiceMcp();
 builder.Services.AddBlobService(builder.Configuration, builder.Environment);
 builder.Services.AddWebSessions(builder.Environment);
+builder.Services.AddScoped<ISyncStreamStore, EfSyncStreamStore>();
+builder.Services.AddScoped<EfWebReadStore>();
+builder.Services.AddScoped<IWebReadStore>(sp => sp.GetRequiredService<EfWebReadStore>());
+builder.Services.AddScoped<IWebWriteStore>(sp => sp.GetRequiredService<EfWebReadStore>());
+builder.Services.AddScoped<ISyncPush>(sp => sp.GetRequiredService<SyncService>());
+builder.Services.AddScoped<IHlcSource>(sp => sp.GetRequiredService<ServerChangeWriter>());
 builder.Services.AddScoped<WebReadModel>();
 builder.Services.AddScoped<WebTaskWrites>();
 builder.Services.AddScoped<WebRecurrence>();

@@ -106,7 +106,7 @@ public static class McpEndpoint
     private static Task Refuse(HttpContext http, int status, string error)
     {
         http.Response.StatusCode = status;
-        return http.Response.WriteAsJsonAsync(new { error });
+        return http.Response.WriteAsJsonAsync(new ErrorBody(error));
     }
 
     /// <summary>Logs each call as tool name, agent and outcome code, and nothing the caller sent or the service answered.</summary>

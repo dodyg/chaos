@@ -1,0 +1,11 @@
+{
+  "sdk": {
+    "version": "11.0.101",
+    "allowPrerelease": true,
+    "rollForward": "disable"
+  },
+  "msbuild-sdks": {
+    "NetWasm.Sdk": "0.16.0",
+    "SharpFlare.Sdk": "0.1.0"
+  }
+}

@@ -79,7 +79,7 @@ public sealed class WebContractTests
     private static JsonObject Build()
     {
         var contract = new JsonObject();
-        var types = typeof(WebSession).Assembly.GetTypes()
+        var types = typeof(WebSession).Assembly.GetTypes().Concat(typeof(WebTask).Assembly.GetTypes())
             .Where(type => type.Namespace == "Chaos.Server.Web" && type.Name.StartsWith("Web", StringComparison.Ordinal) && type.GetProperty("EqualityContract", BindingFlags.NonPublic | BindingFlags.Instance) is not null)
             .OrderBy(type => type.Name, StringComparer.Ordinal);
         foreach (var type in types)

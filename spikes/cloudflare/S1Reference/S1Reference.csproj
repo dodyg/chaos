@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);FEED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../shared/S1Cases/*.cs" />
+    <ProjectReference Include="../../../src/Chaos.FeedSources/Chaos.FeedSources.csproj" />
+  </ItemGroup>
+</Project>

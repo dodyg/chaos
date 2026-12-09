@@ -1,0 +1,14 @@
+{
+  "name": "chaos-spike-ef",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  "minify": true,
+  "build": {
+    "command": "dotnet build EfProbe.csproj -c Release"
+  },
+    "vars": {
+    "ENVIRONMENT": "development"
+  }
+}
+
+
