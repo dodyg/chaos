@@ -18,6 +18,7 @@ internal static class SignInQueries
 
         yield return new QueryDef { Name = "FindAccountByEmail", Query = db.Accounts.Where(a => a.PrimaryEmail == email), Parameters = [("email", "string")], Entity = nameof(Account) };
         yield return new QueryDef { Name = "FindLiveAccount", Query = db.Accounts.Where(a => a.Id == id && a.DeletedAt == null), Parameters = [("id", "Guid")], Entity = nameof(Account) };
+        yield return new QueryDef { Name = "FindDevice", Query = db.Devices.Where(d => d.Id == id), Parameters = [("id", "Guid")], Entity = nameof(Device) };
         yield return new QueryDef { Name = "FindLoginsOfAccount", Query = db.AccountLogins.Where(l => l.AccountId == account), Parameters = [("account", "Guid")], Entity = nameof(AccountLogin) };
         yield return new QueryDef { Name = "FindAccountLogin", Query = db.AccountLogins.Where(l => l.Provider == provider && l.Subject == subject), Parameters = [("provider", "string"), ("subject", "string")], Entity = nameof(AccountLogin) };
 

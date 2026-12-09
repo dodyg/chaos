@@ -24,6 +24,8 @@ public sealed record OAuthTokenRowD1(string TokenHash, string AuthorizationId, l
 
 public sealed record AccountD1(string Id, long CreatedAt, long? DeletedAt, string? DisplayName, string? InboxId, long MembershipVersion, string? PersonalSpaceId, string PrimaryEmail, string? ProfileId, long StorageBytes);
 
+public sealed record DeviceD1(string Id, string AccountId, long ClientSchema, string ClientVersion, long CreatedAt, long LastSeenAt, string Name, string Platform, long? RevokedAt);
+
 public sealed record AccountLoginD1(string Provider, string Subject, string AccountId, string? Email, long LinkedAt);
 
 public sealed record DevOutboxRowD1(long Id, string Body, long CreatedAt, string Subject, string ToAddress);
@@ -40,6 +42,7 @@ public sealed record EmailCodeD1(string Id, long Attempts, string CodeHash, long
 [JsonSerializable(typeof(OAuthAuthorizationRowD1))]
 [JsonSerializable(typeof(OAuthTokenRowD1))]
 [JsonSerializable(typeof(AccountD1))]
+[JsonSerializable(typeof(DeviceD1))]
 [JsonSerializable(typeof(AccountLoginD1))]
 [JsonSerializable(typeof(DevOutboxRowD1))]
 [JsonSerializable(typeof(EmailCodeD1))]
@@ -115,6 +118,9 @@ internal static partial class D1Queries
 
     public const string FindLiveAccount = "SELECT \"a\".\"Id\", \"a\".\"CreatedAt\", \"a\".\"DeletedAt\", \"a\".\"DisplayName\", \"a\".\"InboxId\", \"a\".\"MembershipVersion\", \"a\".\"PersonalSpaceId\", \"a\".\"PrimaryEmail\", \"a\".\"ProfileId\", \"a\".\"StorageBytes\"\nFROM \"Accounts\" AS \"a\"\nWHERE \"a\".\"Id\" = ?1 AND \"a\".\"DeletedAt\" IS NULL";
     public static CfD1PreparedStatement FindLiveAccountStatement(CfD1Database db, Guid id) => db.Prepare(FindLiveAccount).Bind(id.ToString("D"));
+
+    public const string FindDevice = "SELECT \"d\".\"Id\", \"d\".\"AccountId\", \"d\".\"ClientSchema\", \"d\".\"ClientVersion\", \"d\".\"CreatedAt\", \"d\".\"LastSeenAt\", \"d\".\"Name\", \"d\".\"Platform\", \"d\".\"RevokedAt\"\nFROM \"Devices\" AS \"d\"\nWHERE \"d\".\"Id\" = ?1";
+    public static CfD1PreparedStatement FindDeviceStatement(CfD1Database db, Guid id) => db.Prepare(FindDevice).Bind(id.ToString("D"));
 
     public const string FindLoginsOfAccount = "SELECT \"a\".\"Provider\", \"a\".\"Subject\", \"a\".\"AccountId\", \"a\".\"Email\", \"a\".\"LinkedAt\"\nFROM \"AccountLogins\" AS \"a\"\nWHERE \"a\".\"AccountId\" = ?1";
     public static CfD1PreparedStatement FindLoginsOfAccountStatement(CfD1Database db, Guid account) => db.Prepare(FindLoginsOfAccount).Bind(account.ToString("D"));
