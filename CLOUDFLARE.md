@@ -1380,6 +1380,29 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   - Blob conformance passes on both, including the tampered-chunk abort behaviour.
   - A 100 MiB upload and download round trip works against the deployed staging Worker.
 
+- **Progress (CF12, local):**
+  - Done: `/v1/blobs` start, part, complete, HEAD and ranged GET, and `/v1/web/attachments/{id}`, over Core's
+    `BlobService` unchanged in its flow. Metadata is in D1 (`BlobQueries.cs`, `D1BlobStore.cs`); bytes are in R2 through
+    the raw binding (`R2BlobStore`, helpers in `stream.mjs`). Against `wrangler dev` the blob and attachment conformance
+    tests pass (130 of 146 conformance tests now pass; the 16 left are agents/MCP, CF13, and account deletion).
+  - Layout (S8): an encrypted blob is one R2 object per encrypted 1 MiB chunk, `blobs/{account}/{sha}/{guid}/{chunk:D5}`;
+    parts are single objects under `parts/`. A request holds one chunk at a time. Downloads stream through a
+    `FixedLengthStream` (Content-Length set, backpressure), and a chunk that fails its tag ends the response short of
+    its length. `Download_OfATamperedChunk_NeverCompletes` flips a stored byte and checks this; it runs only when
+    `CHAOS_CONFORMANCE_R2_DIR` names the local bucket folder.
+  - Core changes: `IBlobStore.PutFromAsync` (default: temporary file, as before; R2 stores chunks as they are produced),
+    `AesKeyWrapper` (the wrapping format, now shared; `FileKeyWrapper` derives from it), `ByteRanges` (moved from
+    Chaos.Server). Master key: Wrangler secret `CHAOS_BLOB_MASTER_KEY` (base64, 32 bytes).
+  - Quota: the charge is a guarded `UPDATE` in the completion batch (NOT NULL violation when the bytes no longer fit), so
+    no Durable Object is needed: D1 batches are atomic and a competing completion fails on the blob's key
+    (`StoreConflictException`, as in PostgreSQL).
+  - Scanning (D-CF3): no scanner is deployed yet. `CHAOS_BLOB_SCAN=none` accepts files unscanned (development); any other
+    value refuses completion with 503 `scanner-unavailable`. A ClamAV Container is still to do.
+  - Not done: the deletion queue and unreferenced sweep (`BlobService.SweepAsync`) need the cron trigger (CF15); the
+    store and metadata ports for it are in place. `DELETE /v1/account` needs CF13. Not checked: the 100 MiB round trip
+    and CPU time of `complete` (hash pass plus encrypt pass, 200 R2 reads) on deployed staging (S10), and the blob tests
+    of `Chaos.Server.Tests` against real PostgreSQL after the shared-code changes.
+
 ### CF13. Agents and MCP
 
 - **Dependencies:** CF8, and S11.3.

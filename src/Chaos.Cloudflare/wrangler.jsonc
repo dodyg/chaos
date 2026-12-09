@@ -7,6 +7,7 @@
   "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
   "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
   "observability": { "enabled": false },
+  "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs" } ],
   "d1_databases": [
     { "binding": "DB", "database_name": "chaos", "database_id": "local-dev-only", "migrations_dir": "migrations" }
   ],

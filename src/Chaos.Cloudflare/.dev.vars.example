@@ -3,3 +3,7 @@
 CHAOS_COOKIE_KEY=
 # Local development only: write outgoing mail to the DevOutbox table and serve /__dev/outbox. Never in production.
 CHAOS_DEV_OUTBOX=1
+# Base64 of 32 random bytes: wraps the data key of every stored blob (AES-256-GCM). Losing it makes every stored blob unreadable.
+CHAOS_BLOB_MASTER_KEY=
+# "none" accepts uploads without a malware scan (development, until a scanner is deployed, D-CF3). Any other value refuses uploads.
+CHAOS_BLOB_SCAN=none

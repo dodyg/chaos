@@ -21,6 +21,26 @@ public interface IBlobStore
 
     /// <summary>For the readiness check: the store can be written and read.</summary>
     Task CheckAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Stores what <paramref name="produce"/> writes under <paramref name="key"/>. The default writes a temporary file first, so the object
+    /// is never visible half written; a store that cannot hold the whole object (a Worker) overrides it to store the bytes as they arrive.
+    /// </summary>
+    async Task PutFromAsync(string key, Func<Stream, Task> produce, CancellationToken ct)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "chaos-blob-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var file = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+            await produce(file);
+            file.Seek(0, SeekOrigin.Begin);
+            await PutAsync(key, file, ct);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
 }
 
 /// <summary>What a scan found. <paramref name="Signature"/> names the detection and is safe to log; it holds nothing of the file.</summary>

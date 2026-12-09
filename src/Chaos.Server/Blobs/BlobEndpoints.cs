@@ -206,7 +206,7 @@ public static class BlobEndpoints
             return ApiErrors.Problem("blocked", "This file was blocked by the malware check.", StatusCodes.Status409Conflict);
         }
 
-        var range = ParseRange(http.Request.Headers.Range.ToString(), blob.ByteSize);
+        var range = ByteRanges.Parse(http.Request.Headers.Range.ToString(), blob.ByteSize);
         if (range is { Satisfiable: false })
         {
             http.Response.Headers.ContentRange = $"bytes */{blob.ByteSize}";
@@ -214,56 +214,6 @@ public static class BlobEndpoints
         }
 
         return new BlobDownloadResult(blobs, blob, range?.Start ?? 0, range?.End ?? Math.Max(blob.ByteSize - 1, 0), range is not null);
-    }
-
-    internal sealed record ByteRange(bool Satisfiable, long Start, long End);
-
-    /// <summary>One <c>bytes=</c> range; anything else (several ranges, other units) is served whole, as the standard allows.</summary>
-    internal static ByteRange? ParseRange(string header, long size)
-    {
-        if (!header.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) || header.Contains(','))
-        {
-            return null;
-        }
-
-        var spec = header["bytes=".Length..].Trim();
-        var dash = spec.IndexOf('-');
-        if (dash < 0)
-        {
-            return null;
-        }
-
-        var from = spec[..dash];
-        var to = spec[(dash + 1)..];
-        long start;
-        long end;
-        if (from.Length == 0)
-        {
-            if (!long.TryParse(to, NumberStyles.None, CultureInfo.InvariantCulture, out var suffix) || suffix == 0)
-            {
-                return new ByteRange(false, 0, 0);
-            }
-
-            start = Math.Max(size - suffix, 0);
-            end = size - 1;
-        }
-        else
-        {
-            if (!long.TryParse(from, NumberStyles.None, CultureInfo.InvariantCulture, out start))
-            {
-                return null;
-            }
-
-            end = size - 1;
-            if (to.Length > 0 && (!long.TryParse(to, NumberStyles.None, CultureInfo.InvariantCulture, out end) || end < start))
-            {
-                return to.Length > 0 && long.TryParse(to, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? new ByteRange(false, 0, 0) : null;
-            }
-
-            end = Math.Min(end, size - 1);
-        }
-
-        return start >= size ? new ByteRange(false, 0, 0) : new ByteRange(true, start, end);
     }
 }
 

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Chaos.Cloudflare.Auth;
 using Chaos.Cloudflare.Data;
 using Chaos.Server;
+using Chaos.Server.Blobs;
 using Chaos.Server.Data;
 using Chaos.Server.Sync;
 using Chaos.Server.Web;
@@ -61,7 +62,7 @@ internal static class WebReadEndpoints
         .Get("/v1/web/pages/:id", ctx => Scoped(ctx, async (model, scope) =>
             Id(ctx, out var id) && await model.PageAsync(scope, id, default) is { } page ? Ok(page, ServerJsonContext.Default.WebPage) : NotFound))
         // Files come from blob storage (CF12); until then every ID is unknown, which is the answer for one that is not readable.
-        .Get("/v1/web/attachments/:id", ctx => Scoped(ctx, (model, scope) => Task.FromResult(NotFound)))
+        .Get("/v1/web/attachments/:id", ctx => Scoped(ctx, (model, scope) => Attachment(ctx, model, scope)))
         .Get("/v1/web/search", ctx => Scoped(ctx, async (model, scope) =>
         {
             var query = ctx.Request.Query.GetValueOrDefault("q")?.Trim() ?? "";
@@ -102,6 +103,28 @@ internal static class WebReadEndpoints
         }
 
         return WebSessions.Finish(await handler(model, scope), caller);
+    }
+
+    /// <summary>Files from readable content. Safe raster images display inline and other files download.</summary>
+    private static async Task<CfResponse> Attachment(CfRouteContext ctx, WebReadModel model, ReadScope scope)
+    {
+        if (!Guid.TryParse(ctx.GetRequiredParam("id"), out var id) || await model.AttachmentAsync(scope, id, default) is not { } attachment)
+        {
+            return NotFound;
+        }
+
+        var blobs = Blobs.BlobEndpoints.Service(ctx.Env, ctx.Env.GetD1("DB"));
+        var blob = attachment.StreamId == scope.AccountId
+            ? await blobs.FindAsync(scope.AccountId, attachment.Sha256, default)
+            : await blobs.FindReadableInStreamAsync(scope.AccountId, attachment.StreamId, attachment.Sha256, default);
+        if (blob is not { State: BlobStates.Clean })
+        {
+            return NotFound;
+        }
+
+        var ascii = new string([.. attachment.FileName.Select(c => c is >= ' ' and < (char)127 and not '"' and not (char)92 ? c : '_')]);
+        var disposition = $"{(attachment.Inline ? "inline" : "attachment")}; filename=\"{ascii}\"" + (ascii == attachment.FileName ? "" : "; filename*=UTF-8''" + Uri.EscapeDataString(attachment.FileName));
+        return Blobs.BlobEndpoints.Serve(null, blobs, blob, attachment.MediaType, disposition);
     }
 
     private static async Task<CfResponse> Calendar(CfRouteContext ctx, WebReadModel model, ReadScope scope)

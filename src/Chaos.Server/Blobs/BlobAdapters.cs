@@ -114,11 +114,9 @@ public sealed class FileBlobStore : IBlobStore
 /// Wraps data keys with AES-256-GCM under a master key kept in a file (development, and hosts that mount the key as a secret file).
 /// A vault-backed wrapper replaces it behind <see cref="IKeyWrapper"/>. A missing file is created only when <paramref name="createIfMissing"/>.
 /// </summary>
-public sealed class FileKeyWrapper : IKeyWrapper
+public sealed class FileKeyWrapper(string path, bool createIfMissing) : AesKeyWrapper(Load(path, createIfMissing))
 {
-    private readonly byte[] _master;
-
-    public FileKeyWrapper(string path, bool createIfMissing)
+    private static byte[] Load(string path, bool createIfMissing)
     {
         if (!File.Exists(path))
         {
@@ -131,34 +129,8 @@ public sealed class FileKeyWrapper : IKeyWrapper
             File.WriteAllBytes(path, RandomNumberGenerator.GetBytes(BlobCrypto.KeySize));
         }
 
-        _master = File.ReadAllBytes(path);
-        if (_master.Length != BlobCrypto.KeySize)
-        {
-            throw new InvalidOperationException("The master key file must hold exactly 32 bytes.");
-        }
-    }
-
-    public byte[] Wrap(byte[] dataKey)
-    {
-        var result = new byte[BlobCrypto.NonceSize + dataKey.Length + BlobCrypto.TagSize];
-        RandomNumberGenerator.Fill(result.AsSpan(0, BlobCrypto.NonceSize));
-        using var aes = new AesGcm(_master, BlobCrypto.TagSize);
-        aes.Encrypt(result.AsSpan(0, BlobCrypto.NonceSize), dataKey, result.AsSpan(BlobCrypto.NonceSize, dataKey.Length), result.AsSpan(BlobCrypto.NonceSize + dataKey.Length, BlobCrypto.TagSize));
-        return result;
-    }
-
-    public byte[] Unwrap(byte[] wrappedKey)
-    {
-        var length = wrappedKey.Length - BlobCrypto.NonceSize - BlobCrypto.TagSize;
-        if (length <= 0)
-        {
-            throw new CryptographicException("The wrapped key is too short.");
-        }
-
-        var key = new byte[length];
-        using var aes = new AesGcm(_master, BlobCrypto.TagSize);
-        aes.Decrypt(wrappedKey.AsSpan(0, BlobCrypto.NonceSize), wrappedKey.AsSpan(BlobCrypto.NonceSize, length), wrappedKey.AsSpan(BlobCrypto.NonceSize + length, BlobCrypto.TagSize), key);
-        return key;
+        var master = File.ReadAllBytes(path);
+        return master.Length == BlobCrypto.KeySize ? master : throw new InvalidOperationException("The master key file must hold exactly 32 bytes.");
     }
 }
 

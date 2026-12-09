@@ -267,24 +267,11 @@ public sealed class BlobService(IBlobMetaStore meta, IBlobStore store, IMalwareS
             // Persist a delayed cleanup before writing the object. Publishing its references removes this entry
             // in the same transaction; a crash before publication leaves an object the sweep can reclaim.
             await meta.AddPendingDeletionAsync(new BlobDeletionRow { Id = objectId, StorageKey = key, NotBefore = now + Options.UploadExpiry }, ct);
-            var temp = Path.Combine(Path.GetTempPath(), "chaos-blob-" + Guid.NewGuid().ToString("N"));
-            try
+            await store.PutFromAsync(key, async sink =>
             {
-                await using (var sealedFile = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose))
-                {
-                    await using (var plain = new JoinedParts(store, accountId, streamId, sha256, upload.PartCount))
-                    {
-                        await BlobCrypto.EncryptAsync(plain, sealedFile, dataKey, ct);
-                    }
-
-                    sealedFile.Seek(0, SeekOrigin.Begin);
-                    await store.PutAsync(key, sealedFile, ct);
-                }
-            }
-            finally
-            {
-                File.Delete(temp);
-            }
+                await using var plain = new JoinedParts(store, accountId, streamId, sha256, upload.PartCount);
+                await BlobCrypto.EncryptAsync(plain, sink, dataKey, ct);
+            }, ct);
 
             row = new BlobRow { StreamId = streamId, AccountId = accountId, ObjectId = objectId, Sha256 = sha256, ByteSize = upload.ByteSize, State = BlobStates.Clean, StorageKey = key, WrappedKey = keys.Wrap(dataKey), CreatedAt = now };
         }

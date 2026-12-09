@@ -54,6 +54,16 @@ public sealed record SpaceInviteD1(string Id, long CreatedAt, string CreatedByMe
 
 public sealed record ActorGroupsRow(string? ActorId, string Groups);
 
+public sealed record BlobUploadRowD1(string StreamId, string Sha256, string AccountId, long ByteSize, long CreatedAt, string? DeviceId, long PartCount, long UpdatedAt);
+
+public sealed record BlobRefRow(string StreamId, string Sha256, string ObjectId);
+
+public sealed record StaleUploadRow(string AccountId, string StreamId, string Sha256);
+
+public sealed record BlobDeletionRowD1(string Id, long NotBefore, string StorageKey);
+
+public sealed record BlobObjectRowD1(string Id, string AccountId, long ByteSize, string State, string StorageKey);
+
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SyncEntityRowD1))]
 [JsonSerializable(typeof(SyncStreamD1))]
@@ -79,6 +89,11 @@ public sealed record ActorGroupsRow(string? ActorId, string Groups);
 [JsonSerializable(typeof(TextRow))]
 [JsonSerializable(typeof(SpaceInviteD1))]
 [JsonSerializable(typeof(ActorGroupsRow))]
+[JsonSerializable(typeof(BlobUploadRowD1))]
+[JsonSerializable(typeof(BlobRefRow))]
+[JsonSerializable(typeof(StaleUploadRow))]
+[JsonSerializable(typeof(BlobDeletionRowD1))]
+[JsonSerializable(typeof(BlobObjectRowD1))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
 /// <summary>The LIKE patterns EF builds for EndsWith, StartsWith and Contains (the escape character is a backslash).</summary>
@@ -439,6 +454,87 @@ internal static partial class D1Queries
 
     public const string SpaceBumpMembership = "UPDATE \"Accounts\" SET \"MembershipVersion\" = \"MembershipVersion\" + ?1 WHERE \"Id\" = ?2";
     public static CfD1PreparedStatement SpaceBumpMembershipStatement(CfD1Database db, long by, Guid account) => db.Prepare(SpaceBumpMembership).Bind(by, account.ToString("D"));
+
+    public const string BlobReadRow = "SELECT * FROM \"Blobs\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement BlobReadRowStatement(CfD1Database db, Guid stream, string sha) => db.Prepare(BlobReadRow).Bind(stream.ToString("D"), sha);
+
+    public const string BlobReadableRow = "SELECT * FROM \"Blobs\" AS \"b\" WHERE \"b\".\"StreamId\" = ?1 AND \"b\".\"Sha256\" = ?2 AND EXISTS (SELECT 1 FROM \"SpaceMembers\" AS \"m\" JOIN \"SyncStreams\" AS \"s\" ON \"s\".\"Id\" = \"m\".\"SpaceId\" WHERE \"m\".\"SpaceId\" = \"b\".\"StreamId\" AND \"m\".\"AccountId\" = ?3 AND \"m\".\"MemberKind\" = 1 AND \"m\".\"RemovedAt\" IS NULL AND \"s\".\"Kind\" = 2 AND \"s\".\"DeletedAt\" IS NULL) AND EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"StreamId\" = \"b\".\"StreamId\" AND \"e\".\"Kind\" = 'attachment' AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND json_extract(\"e\".\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND json_extract(\"e\".\"Groups\", '$.file.values.Sha256') = \"b\".\"Sha256\") LIMIT 1";
+    public static CfD1PreparedStatement BlobReadableRowStatement(CfD1Database db, Guid stream, string sha, Guid account) => db.Prepare(BlobReadableRow).Bind(stream.ToString("D"), sha, account.ToString("D"));
+
+    public const string BlobCustodianBinding = "SELECT * FROM \"AttachmentBlobBindings\" WHERE \"StreamId\" = ?1 AND \"AttachmentId\" = ?2 AND \"CustodianAccountId\" = ?3 AND \"Sha256\" = ?4 LIMIT 1";
+    public static CfD1PreparedStatement BlobCustodianBindingStatement(CfD1Database db, Guid stream, string attachment, Guid custodian, string sha) => db.Prepare(BlobCustodianBinding).Bind(stream.ToString("D"), attachment, custodian.ToString("D"), sha);
+
+    public const string BlobCustodianBindings = "SELECT * FROM \"AttachmentBlobBindings\" WHERE \"CustodianAccountId\" = ?1 AND \"Sha256\" = ?2";
+    public static CfD1PreparedStatement BlobCustodianBindingsStatement(CfD1Database db, Guid account, string sha) => db.Prepare(BlobCustodianBindings).Bind(account.ToString("D"), sha);
+
+    public const string BlobAccountStorage = "SELECT \"StorageBytes\" AS \"Value\" FROM \"Accounts\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement BlobAccountStorageStatement(CfD1Database db, Guid account) => db.Prepare(BlobAccountStorage).Bind(account.ToString("D"));
+
+    public const string BlobUploadOf = "SELECT * FROM \"BlobUploads\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement BlobUploadOfStatement(CfD1Database db, Guid stream, string sha) => db.Prepare(BlobUploadOf).Bind(stream.ToString("D"), sha);
+
+    public const string BlobUploadOfAccount = "SELECT * FROM \"BlobUploads\" WHERE \"StreamId\" = ?1 AND \"AccountId\" = ?2 AND \"Sha256\" = ?3 LIMIT 1";
+    public static CfD1PreparedStatement BlobUploadOfAccountStatement(CfD1Database db, Guid stream, Guid account, string sha) => db.Prepare(BlobUploadOfAccount).Bind(stream.ToString("D"), account.ToString("D"), sha);
+
+    public const string BlobPartIndexes = "SELECT \"PartIndex\" AS \"Value\" FROM \"BlobParts\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2 ORDER BY \"PartIndex\"";
+    public static CfD1PreparedStatement BlobPartIndexesStatement(CfD1Database db, Guid stream, string sha) => db.Prepare(BlobPartIndexes).Bind(stream.ToString("D"), sha);
+
+    public const string BlobHasObject = "SELECT EXISTS (SELECT 1 FROM \"Blobs\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2 AND \"ObjectId\" = ?3) AS \"Value\"";
+    public static CfD1PreparedStatement BlobHasObjectStatement(CfD1Database db, Guid stream, string sha, Guid objectId) => db.Prepare(BlobHasObject).Bind(stream.ToString("D"), sha, objectId.ToString("D"));
+
+    public const string BlobRecordPart = "INSERT INTO \"BlobParts\" (\"StreamId\", \"Sha256\", \"PartIndex\", \"ByteSize\") VALUES (?1, ?2, ?3, ?4) ON CONFLICT (\"StreamId\", \"Sha256\", \"PartIndex\") DO UPDATE SET \"ByteSize\" = excluded.\"ByteSize\"";
+    public static CfD1PreparedStatement BlobRecordPartStatement(CfD1Database db, Guid stream, string sha, int index, int size) => db.Prepare(BlobRecordPart).Bind(stream.ToString("D"), sha, (long)index, (long)size);
+
+    public const string BlobTouchUpload = "UPDATE \"BlobUploads\" SET \"UpdatedAt\" = ?1 WHERE \"StreamId\" = ?2 AND \"AccountId\" = ?3 AND \"Sha256\" = ?4";
+    public static CfD1PreparedStatement BlobTouchUploadStatement(CfD1Database db, long now, Guid stream, Guid account, string sha) => db.Prepare(BlobTouchUpload).Bind(now, stream.ToString("D"), account.ToString("D"), sha);
+
+    public const string BlobDeleteParts = "DELETE FROM \"BlobParts\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2";
+    public static CfD1PreparedStatement BlobDeletePartsStatement(CfD1Database db, Guid stream, string sha) => db.Prepare(BlobDeleteParts).Bind(stream.ToString("D"), sha);
+
+    public const string BlobDeleteUpload = "DELETE FROM \"BlobUploads\" WHERE \"AccountId\" = ?1 AND \"StreamId\" = ?2 AND \"Sha256\" = ?3";
+    public static CfD1PreparedStatement BlobDeleteUploadStatement(CfD1Database db, Guid account, Guid stream, string sha) => db.Prepare(BlobDeleteUpload).Bind(account.ToString("D"), stream.ToString("D"), sha);
+
+    public const string BlobChargeQuota = "UPDATE \"Accounts\" SET \"StorageBytes\" = CASE WHEN \"StorageBytes\" + ?1 <= ?2 THEN \"StorageBytes\" + ?1 ELSE NULL END WHERE \"Id\" = ?3";
+    public static CfD1PreparedStatement BlobChargeQuotaStatement(CfD1Database db, long bytes, long limit, Guid account) => db.Prepare(BlobChargeQuota).Bind(bytes, limit, account.ToString("D"));
+
+    public const string BlobRefundQuota = "UPDATE \"Accounts\" SET \"StorageBytes\" = \"StorageBytes\" - ?1 WHERE \"Id\" = ?2";
+    public static CfD1PreparedStatement BlobRefundQuotaStatement(CfD1Database db, long bytes, Guid account) => db.Prepare(BlobRefundQuota).Bind(bytes, account.ToString("D"));
+
+    public const string BlobAccountObjects = "SELECT \"Id\" AS \"Id\" FROM \"BlobObjects\" WHERE \"AccountId\" = ?1";
+    public static CfD1PreparedStatement BlobAccountObjectsStatement(CfD1Database db, Guid account) => db.Prepare(BlobAccountObjects).Bind(account.ToString("D"));
+
+    public const string BlobClearMarks = "UPDATE \"Blobs\" AS \"b\" SET \"UnreferencedSince\" = NULL WHERE \"b\".\"UnreferencedSince\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"StreamId\" = \"b\".\"StreamId\" AND \"e\".\"Kind\" = 'attachment' AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND json_extract(\"e\".\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND json_extract(\"e\".\"Groups\", '$.file.values.Sha256') = \"b\".\"Sha256\")";
+    public static CfD1PreparedStatement BlobClearMarksStatement(CfD1Database db) => db.Prepare(BlobClearMarks);
+
+    public const string BlobMarkUnreferenced = "UPDATE \"Blobs\" AS \"b\" SET \"UnreferencedSince\" = ?1 WHERE \"b\".\"UnreferencedSince\" IS NULL AND NOT EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"StreamId\" = \"b\".\"StreamId\" AND \"e\".\"Kind\" = 'attachment' AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND json_extract(\"e\".\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND json_extract(\"e\".\"Groups\", '$.file.values.Sha256') = \"b\".\"Sha256\")";
+    public static CfD1PreparedStatement BlobMarkUnreferencedStatement(CfD1Database db, long now) => db.Prepare(BlobMarkUnreferenced).Bind(now);
+
+    public const string BlobExpiredReferences = "SELECT \"StreamId\", \"Sha256\", \"ObjectId\" FROM \"Blobs\" WHERE \"UnreferencedSince\" IS NOT NULL AND \"UnreferencedSince\" <= ?1";
+    public static CfD1PreparedStatement BlobExpiredReferencesStatement(CfD1Database db, long cutoff) => db.Prepare(BlobExpiredReferences).Bind(cutoff);
+
+    public const string BlobReferencesToObjects = "SELECT \"StreamId\", \"Sha256\", \"ObjectId\" FROM \"Blobs\" WHERE \"ObjectId\" IN (SELECT value FROM json_each(?1))";
+    public static CfD1PreparedStatement BlobReferencesToObjectsStatement(CfD1Database db, string objects) => db.Prepare(BlobReferencesToObjects).Bind(objects);
+
+    public const string BlobOrphanObjects = "SELECT \"o\".\"Id\" AS \"Id\" FROM \"BlobObjects\" AS \"o\" WHERE NOT EXISTS (SELECT 1 FROM \"Blobs\" AS \"b\" WHERE \"b\".\"ObjectId\" = \"o\".\"Id\")";
+    public static CfD1PreparedStatement BlobOrphanObjectsStatement(CfD1Database db) => db.Prepare(BlobOrphanObjects);
+
+    public const string BlobStaleUploads = "SELECT \"AccountId\", \"StreamId\", \"Sha256\" FROM \"BlobUploads\" WHERE \"UpdatedAt\" <= ?1";
+    public static CfD1PreparedStatement BlobStaleUploadsStatement(CfD1Database db, long staleBefore) => db.Prepare(BlobStaleUploads).Bind(staleBefore);
+
+    public const string BlobDueDeletions = "SELECT * FROM \"BlobDeletions\" WHERE \"NotBefore\" <= ?1";
+    public static CfD1PreparedStatement BlobDueDeletionsStatement(CfD1Database db, long now) => db.Prepare(BlobDueDeletions).Bind(now);
+
+    public const string BlobDeleteStaleReference = "DELETE FROM \"Blobs\" AS \"b\" WHERE \"b\".\"StreamId\" = ?1 AND \"b\".\"Sha256\" = ?2 AND \"b\".\"ObjectId\" = ?3 AND NOT EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"StreamId\" = \"b\".\"StreamId\" AND \"e\".\"Kind\" = 'attachment' AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND json_extract(\"e\".\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND json_extract(\"e\".\"Groups\", '$.file.values.Sha256') = \"b\".\"Sha256\")";
+    public static CfD1PreparedStatement BlobDeleteStaleReferenceStatement(CfD1Database db, Guid stream, string sha, Guid objectId) => db.Prepare(BlobDeleteStaleReference).Bind(stream.ToString("D"), sha, objectId.ToString("D"));
+
+    public const string BlobDeleteStaleReferenceBefore = "DELETE FROM \"Blobs\" AS \"b\" WHERE \"b\".\"StreamId\" = ?1 AND \"b\".\"Sha256\" = ?2 AND \"b\".\"ObjectId\" = ?3 AND \"b\".\"UnreferencedSince\" <= ?4 AND NOT EXISTS (SELECT 1 FROM \"SyncEntities\" AS \"e\" WHERE \"e\".\"StreamId\" = \"b\".\"StreamId\" AND \"e\".\"Kind\" = 'attachment' AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND json_extract(\"e\".\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND json_extract(\"e\".\"Groups\", '$.file.values.Sha256') = \"b\".\"Sha256\")";
+    public static CfD1PreparedStatement BlobDeleteStaleReferenceBeforeStatement(CfD1Database db, Guid stream, string sha, Guid objectId, long cutoff) => db.Prepare(BlobDeleteStaleReferenceBefore).Bind(stream.ToString("D"), sha, objectId.ToString("D"), cutoff);
+
+    public const string BlobObjectOf = "SELECT * FROM \"BlobObjects\" WHERE \"Id\" = ?1 LIMIT 1";
+    public static CfD1PreparedStatement BlobObjectOfStatement(CfD1Database db, Guid objectId) => db.Prepare(BlobObjectOf).Bind(objectId.ToString("D"));
+
+    public const string BlobObjectReferenced = "SELECT EXISTS (SELECT 1 FROM \"Blobs\" WHERE \"ObjectId\" = ?1) AS \"Value\"";
+    public static CfD1PreparedStatement BlobObjectReferencedStatement(CfD1Database db, Guid objectId) => db.Prepare(BlobObjectReferenced).Bind(objectId.ToString("D"));
 
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);

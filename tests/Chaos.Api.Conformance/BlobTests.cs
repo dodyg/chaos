@@ -72,6 +72,87 @@ public sealed class BlobTests
         await Assert.That((int)impossible.StatusCode).IsEqualTo(416);
     }
 
+
+    [Test]
+    public async Task MultiPartUpload_RoundTrips_AndARangeCanCrossAChunkBoundary()
+    {
+        var a = await SeededAccount.CreateAsync();
+        var bytes = RandomNumberGenerator.GetBytes((3 * 1024 * 1024) + 12345);
+        var hash = Hash(bytes);
+        using var start = await SendAsync(a, HttpMethod.Post, $"/v1/blobs/{hash}", json: $$"""{"size":{{bytes.Length}}}""");
+        var status = JsonDocument.Parse(await start.Content.ReadAsStringAsync()).RootElement;
+        var partSize = status.GetProperty("partSize").GetInt32();
+        var parts = status.GetProperty("partCount").GetInt32();
+        await Assert.That(parts).IsEqualTo(4);
+        for (var i = parts - 1; i >= 0; i--)
+        {
+            var part = bytes.AsSpan(i * partSize, Math.Min(partSize, bytes.Length - (i * partSize))).ToArray();
+            using var put = await SendAsync(a, HttpMethod.Put, $"/v1/blobs/{hash}?part={i}", body: part);
+            await Assert.That(put.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        }
+
+        using var again = await SendAsync(a, HttpMethod.Post, $"/v1/blobs/{hash}", json: $$"""{"size":{{bytes.Length}}}""");
+        await Assert.That(JsonDocument.Parse(await again.Content.ReadAsStringAsync()).RootElement.GetProperty("received").GetArrayLength()).IsEqualTo(4);
+        using var done = await SendAsync(a, HttpMethod.Post, $"/v1/blobs/{hash}/complete");
+        await Assert.That(done.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        using var whole = await SendAsync(a, HttpMethod.Get, $"/v1/blobs/{hash}");
+        await Assert.That((await whole.Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(bytes)).IsTrue();
+        using var across = await SendAsync(a, HttpMethod.Get, $"/v1/blobs/{hash}", range: "bytes=1048000-2097800");
+        await Assert.That(across.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+        await Assert.That((await across.Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(bytes.AsSpan(1048000, 2097800 - 1048000 + 1))).IsTrue();
+        using var tail = await SendAsync(a, HttpMethod.Get, $"/v1/blobs/{hash}", range: "bytes=-100");
+        await Assert.That((await tail.Content.ReadAsByteArrayAsync()).AsSpan().SequenceEqual(bytes.AsSpan(bytes.Length - 100))).IsTrue();
+    }
+
+    /// <summary>
+    /// Only against a Worker run by <c>wrangler dev</c>, where the bucket is a folder: set CHAOS_CONFORMANCE_R2_DIR to its <c>.wrangler/state/v3/r2/&lt;bucket&gt;/blobs</c>.
+    /// A stored chunk that fails its tag must end the download short, never deliver the tampered bytes as a complete body.
+    /// </summary>
+    [Test]
+    public async Task Download_OfATamperedChunk_NeverCompletes()
+    {
+        if (Environment.GetEnvironmentVariable("CHAOS_CONFORMANCE_R2_DIR") is not { Length: > 0 } folder)
+        {
+            return;
+        }
+
+        var a = await SeededAccount.CreateAsync();
+        var bytes = RandomNumberGenerator.GetBytes((2 * 1024 * 1024) + 77);
+        var hash = Hash(bytes);
+        using var start = await SendAsync(a, HttpMethod.Post, $"/v1/blobs/{hash}", json: $$"""{"size":{{bytes.Length}}}""");
+        for (var i = 0; i < 3; i++)
+        {
+            var part = bytes.AsSpan(i * 1048576, Math.Min(1048576, bytes.Length - (i * 1048576))).ToArray();
+            using var put = await SendAsync(a, HttpMethod.Put, $"/v1/blobs/{hash}?part={i}", body: part);
+        }
+
+        using var done = await SendAsync(a, HttpMethod.Post, $"/v1/blobs/{hash}/complete");
+        await Assert.That(done.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        // The second chunk of the sealed object is the newest file of exactly one chunk's stored size.
+        var sealedChunk = new DirectoryInfo(folder).GetFiles().Where(f => f.Length == (1024 * 1024) + 28 && f.LastWriteTimeUtc > DateTime.UtcNow.AddMinutes(-2))
+            .OrderBy(f => f.LastWriteTimeUtc).ToList();
+        await Assert.That(sealedChunk.Count).IsGreaterThanOrEqualTo(2);
+        var target = sealedChunk[^1];
+        var stored = await File.ReadAllBytesAsync(target.FullName);
+        stored[500] ^= 0xFF;
+        await File.WriteAllBytesAsync(target.FullName, stored);
+
+        var complete = false;
+        try
+        {
+            using var get = await SendAsync(a, HttpMethod.Get, $"/v1/blobs/{hash}");
+            var body = await get.Content.ReadAsByteArrayAsync();
+            complete = body.Length == bytes.Length;
+        }
+        catch (HttpRequestException)
+        {
+            // The connection was cut short: the expected outcome.
+        }
+
+        await Assert.That(complete).IsFalse();
+    }
     [Test]
     public async Task Complete_WithWrongBytes_IsAHashMismatch()
     {
