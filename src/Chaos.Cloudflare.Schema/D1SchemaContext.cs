@@ -1,3 +1,4 @@
+using Chaos.Cloudflare.Data;
 using Chaos.Server.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -29,6 +30,18 @@ public sealed class D1SchemaContext : DbContext
     public DbSet<AttachmentBlobBinding> AttachmentBlobBindings => Set<AttachmentBlobBinding>();
     public DbSet<BlobUploadRow> BlobUploads => Set<BlobUploadRow>();
     public DbSet<BlobPartRow> BlobParts => Set<BlobPartRow>();
+
+    // Worker-only tables (CLOUDFLARE.md 3.4, 3.6): not in the PostgreSQL model.
+    public DbSet<WebSessionRow> WebSessions => Set<WebSessionRow>();
+    public DbSet<OAuthClientRow> OAuthClients => Set<OAuthClientRow>();
+    public DbSet<OAuthAuthorizationRow> OAuthAuthorizations => Set<OAuthAuthorizationRow>();
+    public DbSet<OAuthTokenRow> OAuthTokens => Set<OAuthTokenRow>();
+    public DbSet<PendingLinkRow> PendingLinks => Set<PendingLinkRow>();
+    public DbSet<StreamLeaseRow> StreamLeases => Set<StreamLeaseRow>();
+    public DbSet<DevOutboxRow> DevOutbox => Set<DevOutboxRow>();
+
+    /// <summary>The tables that exist only on the Worker.</summary>
+    public static readonly string[] WorkerOnlyTables = ["DevOutbox", "OAuthAuthorizations", "OAuthClients", "OAuthTokens", "PendingLinks", "StreamLeases", "WebSessions"];
 
     private readonly string _path;
 
@@ -73,6 +86,74 @@ public sealed class D1SchemaContext : DbContext
         modelBuilder.Entity<AttachmentBlobBinding>(AttachmentBlobBinding);
         modelBuilder.Entity<BlobUploadRow>(BlobUpload);
         modelBuilder.Entity<BlobPartRow>(BlobPart);
+        modelBuilder.Entity<WebSessionRow>(WebSession);
+        modelBuilder.Entity<OAuthClientRow>(OAuthClient);
+        modelBuilder.Entity<OAuthAuthorizationRow>(OAuthAuthorization);
+        modelBuilder.Entity<OAuthTokenRow>(OAuthToken);
+        modelBuilder.Entity<PendingLinkRow>(PendingLink);
+        modelBuilder.Entity<StreamLeaseRow>(StreamLease);
+        modelBuilder.Entity<DevOutboxRow>(DevOutboxMap);
+    }
+
+    private static void WebSession(EntityTypeBuilder<WebSessionRow> e)
+    {
+        e.ToTable("WebSessions", t => t.HasCheckConstraint("CK_WebSessions_Hashes", "length(\"TokenHash\") = 64 AND length(\"AntiforgeryHash\") = 64"));
+        e.HasKey(x => x.TokenHash);
+        e.HasIndex(x => x.AccountId).HasDatabaseName("IX_WebSessions_AccountId");
+        e.HasIndex(x => x.ExpiresAt).HasDatabaseName("IX_WebSessions_ExpiresAt");
+        e.HasOne<Account>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+    }
+
+    private static void OAuthClient(EntityTypeBuilder<OAuthClientRow> e)
+    {
+        e.ToTable("OAuthClients");
+        e.HasKey(x => x.ClientId);
+    }
+
+    private static void OAuthAuthorization(EntityTypeBuilder<OAuthAuthorizationRow> e)
+    {
+        e.ToTable("OAuthAuthorizations");
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).ValueGeneratedNever();
+        e.HasIndex(x => x.CodeHash).IsUnique().HasFilter("\"CodeHash\" IS NOT NULL").HasDatabaseName("UX_OAuthAuthorizations_CodeHash");
+        e.HasIndex(x => x.AccountId).HasDatabaseName("IX_OAuthAuthorizations_AccountId");
+        e.HasOne<OAuthClientRow>().WithMany().HasForeignKey(x => x.ClientId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne<Account>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+    }
+
+    private static void OAuthToken(EntityTypeBuilder<OAuthTokenRow> e)
+    {
+        e.ToTable("OAuthTokens", t =>
+        {
+            t.HasCheckConstraint("CK_OAuthTokens_Kind", "\"Kind\" IN ('access', 'refresh')");
+            t.HasCheckConstraint("CK_OAuthTokens_Hash", "length(\"TokenHash\") = 64");
+        });
+        e.HasKey(x => x.TokenHash);
+        e.HasIndex(x => x.AuthorizationId).HasDatabaseName("IX_OAuthTokens_AuthorizationId");
+        e.HasIndex(x => x.ExpiresAt).HasDatabaseName("IX_OAuthTokens_ExpiresAt");
+        e.HasOne<OAuthAuthorizationRow>().WithMany().HasForeignKey(x => x.AuthorizationId).OnDelete(DeleteBehavior.Cascade);
+    }
+
+    private static void PendingLink(EntityTypeBuilder<PendingLinkRow> e)
+    {
+        e.ToTable("PendingLinks");
+        e.HasKey(x => x.Id);
+        e.HasIndex(x => x.ExpiresAt).HasDatabaseName("IX_PendingLinks_ExpiresAt");
+    }
+
+    private static void StreamLease(EntityTypeBuilder<StreamLeaseRow> e)
+    {
+        e.ToTable("StreamLeases");
+        e.HasKey(x => x.StreamId);
+        e.HasOne<SyncStream>().WithMany().HasForeignKey(x => x.StreamId).OnDelete(DeleteBehavior.Cascade);
+    }
+
+    private static void DevOutboxMap(EntityTypeBuilder<DevOutboxRow> e)
+    {
+        e.ToTable("DevOutbox");
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).ValueGeneratedOnAdd();
     }
 
     private static void Account(EntityTypeBuilder<Account> e)

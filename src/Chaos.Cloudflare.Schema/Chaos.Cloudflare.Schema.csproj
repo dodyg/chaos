@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The rows of the Worker-only tables live with the Worker; the model maps them here. -->
+    <Compile Include="..\Chaos.Cloudflare\Data\WorkerRows.cs" Link="WorkerRows.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
   </ItemGroup>

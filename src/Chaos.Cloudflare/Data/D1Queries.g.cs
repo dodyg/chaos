@@ -137,6 +137,13 @@ internal static partial class D1Queries
     public const string DeleteBlobUploadRow = "DELETE FROM \"BlobUploads\" WHERE \"StreamId\" = ?1 AND \"Sha256\" = ?2";
     public static CfD1PreparedStatement DeleteBlobUploadRowStatement(CfD1Database db, BlobUploadRow e) => db.Prepare(DeleteBlobUploadRow).Bind(e.StreamId.ToString("D"), e.Sha256);
 
+    public const string InsertDevOutboxRow = "INSERT INTO \"DevOutbox\" (\"Body\", \"CreatedAt\", \"Subject\", \"ToAddress\") VALUES (?1, ?2, ?3, ?4)";
+    public static CfD1PreparedStatement InsertDevOutboxRowStatement(CfD1Database db, DevOutboxRow e) => db.Prepare(InsertDevOutboxRow).Bind(e.Body, e.CreatedAt.ToUnixTimeMilliseconds(), e.Subject, e.ToAddress);
+    public const string UpdateDevOutboxRow = "UPDATE \"DevOutbox\" SET \"Body\" = ?1, \"CreatedAt\" = ?2, \"Subject\" = ?3, \"ToAddress\" = ?4 WHERE \"Id\" = ?5";
+    public static CfD1PreparedStatement UpdateDevOutboxRowStatement(CfD1Database db, DevOutboxRow e) => db.Prepare(UpdateDevOutboxRow).Bind(e.Body, e.CreatedAt.ToUnixTimeMilliseconds(), e.Subject, e.ToAddress, (long)e.Id);
+    public const string DeleteDevOutboxRow = "DELETE FROM \"DevOutbox\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement DeleteDevOutboxRowStatement(CfD1Database db, DevOutboxRow e) => db.Prepare(DeleteDevOutboxRow).Bind((long)e.Id);
+
     public const string InsertDevice = "INSERT INTO \"Devices\" (\"Id\", \"AccountId\", \"ClientSchema\", \"ClientVersion\", \"CreatedAt\", \"LastSeenAt\", \"Name\", \"Platform\", \"RevokedAt\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
     public static CfD1PreparedStatement InsertDeviceStatement(CfD1Database db, Device e) => db.Prepare(InsertDevice).Bind(e.Id.ToString("D"), e.AccountId.ToString("D"), (long)e.ClientSchema, e.ClientVersion, e.CreatedAt.ToUnixTimeMilliseconds(), e.LastSeenAt.ToUnixTimeMilliseconds(), e.Name, e.Platform, e.RevokedAt?.ToUnixTimeMilliseconds());
     public const string UpdateDevice = "UPDATE \"Devices\" SET \"AccountId\" = ?1, \"ClientSchema\" = ?2, \"ClientVersion\" = ?3, \"CreatedAt\" = ?4, \"LastSeenAt\" = ?5, \"Name\" = ?6, \"Platform\" = ?7, \"RevokedAt\" = ?8 WHERE \"Id\" = ?9";
@@ -151,6 +158,34 @@ internal static partial class D1Queries
     public const string DeleteEmailCode = "DELETE FROM \"EmailCodes\" WHERE \"Id\" = ?1";
     public static CfD1PreparedStatement DeleteEmailCodeStatement(CfD1Database db, EmailCode e) => db.Prepare(DeleteEmailCode).Bind(e.Id.ToString("D"));
 
+    public const string InsertOAuthAuthorizationRow = "INSERT INTO \"OAuthAuthorizations\" (\"Id\", \"AccountId\", \"AgentId\", \"ClientId\", \"CodeChallenge\", \"CodeExpiresAt\", \"CodeHash\", \"CreatedAt\", \"DeviceId\", \"RedirectUri\", \"RevokedAt\", \"Scopes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+    public static CfD1PreparedStatement InsertOAuthAuthorizationRowStatement(CfD1Database db, OAuthAuthorizationRow e) => db.Prepare(InsertOAuthAuthorizationRow).Bind(e.Id.ToString("D"), e.AccountId.ToString("D"), e.AgentId?.ToString("D"), e.ClientId, e.CodeChallenge, e.CodeExpiresAt.ToUnixTimeMilliseconds(), e.CodeHash, e.CreatedAt.ToUnixTimeMilliseconds(), e.DeviceId?.ToString("D"), e.RedirectUri, e.RevokedAt?.ToUnixTimeMilliseconds(), e.Scopes);
+    public const string UpdateOAuthAuthorizationRow = "UPDATE \"OAuthAuthorizations\" SET \"AccountId\" = ?1, \"AgentId\" = ?2, \"ClientId\" = ?3, \"CodeChallenge\" = ?4, \"CodeExpiresAt\" = ?5, \"CodeHash\" = ?6, \"CreatedAt\" = ?7, \"DeviceId\" = ?8, \"RedirectUri\" = ?9, \"RevokedAt\" = ?10, \"Scopes\" = ?11 WHERE \"Id\" = ?12";
+    public static CfD1PreparedStatement UpdateOAuthAuthorizationRowStatement(CfD1Database db, OAuthAuthorizationRow e) => db.Prepare(UpdateOAuthAuthorizationRow).Bind(e.AccountId.ToString("D"), e.AgentId?.ToString("D"), e.ClientId, e.CodeChallenge, e.CodeExpiresAt.ToUnixTimeMilliseconds(), e.CodeHash, e.CreatedAt.ToUnixTimeMilliseconds(), e.DeviceId?.ToString("D"), e.RedirectUri, e.RevokedAt?.ToUnixTimeMilliseconds(), e.Scopes, e.Id.ToString("D"));
+    public const string DeleteOAuthAuthorizationRow = "DELETE FROM \"OAuthAuthorizations\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement DeleteOAuthAuthorizationRowStatement(CfD1Database db, OAuthAuthorizationRow e) => db.Prepare(DeleteOAuthAuthorizationRow).Bind(e.Id.ToString("D"));
+
+    public const string InsertOAuthClientRow = "INSERT INTO \"OAuthClients\" (\"ClientId\", \"CreatedAt\", \"DisplayName\", \"RedirectUris\", \"Scopes\") VALUES (?1, ?2, ?3, ?4, ?5)";
+    public static CfD1PreparedStatement InsertOAuthClientRowStatement(CfD1Database db, OAuthClientRow e) => db.Prepare(InsertOAuthClientRow).Bind(e.ClientId, e.CreatedAt.ToUnixTimeMilliseconds(), e.DisplayName, e.RedirectUris, e.Scopes);
+    public const string UpdateOAuthClientRow = "UPDATE \"OAuthClients\" SET \"CreatedAt\" = ?1, \"DisplayName\" = ?2, \"RedirectUris\" = ?3, \"Scopes\" = ?4 WHERE \"ClientId\" = ?5";
+    public static CfD1PreparedStatement UpdateOAuthClientRowStatement(CfD1Database db, OAuthClientRow e) => db.Prepare(UpdateOAuthClientRow).Bind(e.CreatedAt.ToUnixTimeMilliseconds(), e.DisplayName, e.RedirectUris, e.Scopes, e.ClientId);
+    public const string DeleteOAuthClientRow = "DELETE FROM \"OAuthClients\" WHERE \"ClientId\" = ?1";
+    public static CfD1PreparedStatement DeleteOAuthClientRowStatement(CfD1Database db, OAuthClientRow e) => db.Prepare(DeleteOAuthClientRow).Bind(e.ClientId);
+
+    public const string InsertOAuthTokenRow = "INSERT INTO \"OAuthTokens\" (\"TokenHash\", \"AuthorizationId\", \"CreatedAt\", \"ExpiresAt\", \"Kind\", \"RedeemedAt\") VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+    public static CfD1PreparedStatement InsertOAuthTokenRowStatement(CfD1Database db, OAuthTokenRow e) => db.Prepare(InsertOAuthTokenRow).Bind(e.TokenHash, e.AuthorizationId.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.ExpiresAt.ToUnixTimeMilliseconds(), e.Kind, e.RedeemedAt?.ToUnixTimeMilliseconds());
+    public const string UpdateOAuthTokenRow = "UPDATE \"OAuthTokens\" SET \"AuthorizationId\" = ?1, \"CreatedAt\" = ?2, \"ExpiresAt\" = ?3, \"Kind\" = ?4, \"RedeemedAt\" = ?5 WHERE \"TokenHash\" = ?6";
+    public static CfD1PreparedStatement UpdateOAuthTokenRowStatement(CfD1Database db, OAuthTokenRow e) => db.Prepare(UpdateOAuthTokenRow).Bind(e.AuthorizationId.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.ExpiresAt.ToUnixTimeMilliseconds(), e.Kind, e.RedeemedAt?.ToUnixTimeMilliseconds(), e.TokenHash);
+    public const string DeleteOAuthTokenRow = "DELETE FROM \"OAuthTokens\" WHERE \"TokenHash\" = ?1";
+    public static CfD1PreparedStatement DeleteOAuthTokenRowStatement(CfD1Database db, OAuthTokenRow e) => db.Prepare(DeleteOAuthTokenRow).Bind(e.TokenHash);
+
+    public const string InsertPendingLinkRow = "INSERT INTO \"PendingLinks\" (\"Id\", \"CreatedAt\", \"ExpiresAt\", \"Payload\") VALUES (?1, ?2, ?3, ?4)";
+    public static CfD1PreparedStatement InsertPendingLinkRowStatement(CfD1Database db, PendingLinkRow e) => db.Prepare(InsertPendingLinkRow).Bind(e.Id, e.CreatedAt.ToUnixTimeMilliseconds(), e.ExpiresAt.ToUnixTimeMilliseconds(), e.Payload);
+    public const string UpdatePendingLinkRow = "UPDATE \"PendingLinks\" SET \"CreatedAt\" = ?1, \"ExpiresAt\" = ?2, \"Payload\" = ?3 WHERE \"Id\" = ?4";
+    public static CfD1PreparedStatement UpdatePendingLinkRowStatement(CfD1Database db, PendingLinkRow e) => db.Prepare(UpdatePendingLinkRow).Bind(e.CreatedAt.ToUnixTimeMilliseconds(), e.ExpiresAt.ToUnixTimeMilliseconds(), e.Payload, e.Id);
+    public const string DeletePendingLinkRow = "DELETE FROM \"PendingLinks\" WHERE \"Id\" = ?1";
+    public static CfD1PreparedStatement DeletePendingLinkRowStatement(CfD1Database db, PendingLinkRow e) => db.Prepare(DeletePendingLinkRow).Bind(e.Id);
+
     public const string InsertSpaceInvite = "INSERT INTO \"SpaceInvites\" (\"Id\", \"CreatedAt\", \"CreatedByMemberId\", \"Email\", \"ExpiresAt\", \"LastUsedAt\", \"MaxUses\", \"RevokedAt\", \"Role\", \"SpaceId\", \"TokenHash\", \"Uses\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
     public static CfD1PreparedStatement InsertSpaceInviteStatement(CfD1Database db, SpaceInvite e) => db.Prepare(InsertSpaceInvite).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.CreatedByMemberId.ToString("D"), e.Email, e.ExpiresAt?.ToUnixTimeMilliseconds(), e.LastUsedAt?.ToUnixTimeMilliseconds(), (long?)e.MaxUses, e.RevokedAt?.ToUnixTimeMilliseconds(), (long)e.Role, e.SpaceId.ToString("D"), e.TokenHash, (long)e.Uses);
     public const string UpdateSpaceInvite = "UPDATE \"SpaceInvites\" SET \"CreatedAt\" = ?1, \"CreatedByMemberId\" = ?2, \"Email\" = ?3, \"ExpiresAt\" = ?4, \"LastUsedAt\" = ?5, \"MaxUses\" = ?6, \"RevokedAt\" = ?7, \"Role\" = ?8, \"SpaceId\" = ?9, \"TokenHash\" = ?10, \"Uses\" = ?11 WHERE \"Id\" = ?12";
@@ -164,6 +199,13 @@ internal static partial class D1Queries
     public static CfD1PreparedStatement UpdateSpaceMemberStatement(CfD1Database db, SpaceMember e) => db.Prepare(UpdateSpaceMember).Bind(e.AccountId?.ToString("D"), e.AllowedContainers, e.DisplayName, e.GitHubLogin, e.InvitedByMemberId?.ToString("D"), e.JoinedAt.ToUnixTimeMilliseconds(), (long)e.MemberKind, e.RemovedAt?.ToUnixTimeMilliseconds(), (long)e.Role, e.SpaceId.ToString("D"), e.MemberId.ToString("D"));
     public const string DeleteSpaceMember = "DELETE FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2";
     public static CfD1PreparedStatement DeleteSpaceMemberStatement(CfD1Database db, SpaceMember e) => db.Prepare(DeleteSpaceMember).Bind(e.SpaceId.ToString("D"), e.MemberId.ToString("D"));
+
+    public const string InsertStreamLeaseRow = "INSERT INTO \"StreamLeases\" (\"StreamId\", \"ExpiresAt\", \"Holder\") VALUES (?1, ?2, ?3)";
+    public static CfD1PreparedStatement InsertStreamLeaseRowStatement(CfD1Database db, StreamLeaseRow e) => db.Prepare(InsertStreamLeaseRow).Bind(e.StreamId.ToString("D"), e.ExpiresAt.ToUnixTimeMilliseconds(), e.Holder);
+    public const string UpdateStreamLeaseRow = "UPDATE \"StreamLeases\" SET \"ExpiresAt\" = ?1, \"Holder\" = ?2 WHERE \"StreamId\" = ?3";
+    public static CfD1PreparedStatement UpdateStreamLeaseRowStatement(CfD1Database db, StreamLeaseRow e) => db.Prepare(UpdateStreamLeaseRow).Bind(e.ExpiresAt.ToUnixTimeMilliseconds(), e.Holder, e.StreamId.ToString("D"));
+    public const string DeleteStreamLeaseRow = "DELETE FROM \"StreamLeases\" WHERE \"StreamId\" = ?1";
+    public static CfD1PreparedStatement DeleteStreamLeaseRowStatement(CfD1Database db, StreamLeaseRow e) => db.Prepare(DeleteStreamLeaseRow).Bind(e.StreamId.ToString("D"));
 
     public const string InsertSyncChangeRow = "INSERT INTO \"SyncChanges\" (\"StreamId\", \"Seq\", \"ActorId\", \"ChangeId\", \"CreatedAt\", \"EntityKey\", \"Groups\", \"Kind\", \"Op\", \"OriginDevice\", \"PreviousGroups\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
     public static CfD1PreparedStatement InsertSyncChangeRowStatement(CfD1Database db, SyncChangeRow e) => db.Prepare(InsertSyncChangeRow).Bind(e.AccountId.ToString("D"), (long)e.Seq, e.ActorId?.ToString("D"), e.ChangeId.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.EntityKey, e.Groups, e.Kind, e.Op, e.OriginDevice?.ToString("D"), e.PreviousGroups);
@@ -185,5 +227,12 @@ internal static partial class D1Queries
     public static CfD1PreparedStatement UpdateSyncStreamStatement(CfD1Database db, SyncStream e) => db.Prepare(UpdateSyncStream).Bind(e.AccountId?.ToString("D"), (long)e.ChangesPrunedThroughSeq, e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), (long)e.Kind, (long)e.NextSeq, e.PurgeAfter?.ToUnixTimeMilliseconds(), e.SpaceId?.ToString("D"), e.Id.ToString("D"));
     public const string DeleteSyncStream = "DELETE FROM \"SyncStreams\" WHERE \"Id\" = ?1";
     public static CfD1PreparedStatement DeleteSyncStreamStatement(CfD1Database db, SyncStream e) => db.Prepare(DeleteSyncStream).Bind(e.Id.ToString("D"));
+
+    public const string InsertWebSessionRow = "INSERT INTO \"WebSessions\" (\"TokenHash\", \"AccountId\", \"AntiforgeryHash\", \"CreatedAt\", \"DeviceId\", \"ExpiresAt\", \"LastSeenAt\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+    public static CfD1PreparedStatement InsertWebSessionRowStatement(CfD1Database db, WebSessionRow e) => db.Prepare(InsertWebSessionRow).Bind(e.TokenHash, e.AccountId.ToString("D"), e.AntiforgeryHash, e.CreatedAt.ToUnixTimeMilliseconds(), e.DeviceId.ToString("D"), e.ExpiresAt.ToUnixTimeMilliseconds(), e.LastSeenAt.ToUnixTimeMilliseconds());
+    public const string UpdateWebSessionRow = "UPDATE \"WebSessions\" SET \"AccountId\" = ?1, \"AntiforgeryHash\" = ?2, \"CreatedAt\" = ?3, \"DeviceId\" = ?4, \"ExpiresAt\" = ?5, \"LastSeenAt\" = ?6 WHERE \"TokenHash\" = ?7";
+    public static CfD1PreparedStatement UpdateWebSessionRowStatement(CfD1Database db, WebSessionRow e) => db.Prepare(UpdateWebSessionRow).Bind(e.AccountId.ToString("D"), e.AntiforgeryHash, e.CreatedAt.ToUnixTimeMilliseconds(), e.DeviceId.ToString("D"), e.ExpiresAt.ToUnixTimeMilliseconds(), e.LastSeenAt.ToUnixTimeMilliseconds(), e.TokenHash);
+    public const string DeleteWebSessionRow = "DELETE FROM \"WebSessions\" WHERE \"TokenHash\" = ?1";
+    public static CfD1PreparedStatement DeleteWebSessionRowStatement(CfD1Database db, WebSessionRow e) => db.Prepare(DeleteWebSessionRow).Bind(e.TokenHash);
 
 }

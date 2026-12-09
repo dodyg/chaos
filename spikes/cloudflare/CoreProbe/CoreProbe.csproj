@@ -7,6 +7,7 @@
   <ItemGroup>
     <!-- Compile check of the generated D1 queries (CF4). -->
     <Compile Include="../../../src/Chaos.Cloudflare/Data/D1Queries.g.cs" />
+    <Compile Include="../../../src/Chaos.Cloudflare/Data/WorkerRows.cs" />
     <ProjectReference Include="../../../src/Chaos.Server.Core/Chaos.Server.Core.csproj" />
   </ItemGroup>
 </Project>

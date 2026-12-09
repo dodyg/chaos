@@ -40,17 +40,20 @@ public class D1SchemaParityTests
     public async Task Every_core_table_of_the_postgres_model_exists_in_the_d1_model_and_nothing_else()
     {
         var d1 = Tables(Sqlite());
-        var postgres = Tables(Postgres(), d1.Keys);
+        var shared = d1.Keys.Where(name => !D1SchemaContext.WorkerOnlyTables.Contains(name)).ToList();
+        var postgres = Tables(Postgres(), shared);
 
-        await Assert.That(d1.Keys.Order()).IsEquivalentTo(postgres.Keys.Order());
-        await Assert.That(d1.Count).IsEqualTo(17);
+        await Assert.That(shared.Order()).IsEquivalentTo(postgres.Keys.Order());
+        await Assert.That(shared.Count).IsEqualTo(17);
+        // Everything that is in PostgreSQL's Core model (not OpenIddict's tables) is mapped for D1, and the Worker-only tables are the listed ones.
+        await Assert.That(d1.Keys.Where(D1SchemaContext.WorkerOnlyTables.Contains).Order()).IsEquivalentTo(D1SchemaContext.WorkerOnlyTables.Order());
     }
 
     [Test]
     public async Task Columns_keys_indexes_foreign_keys_and_checks_match()
     {
         var d1 = Tables(Sqlite());
-        var postgres = Tables(Postgres(), d1.Keys);
+        var postgres = Tables(Postgres(), d1.Keys.Where(name => !D1SchemaContext.WorkerOnlyTables.Contains(name)));
         var differences = new List<string>();
         foreach (var (name, left) in postgres.OrderBy(pair => pair.Key))
         {
