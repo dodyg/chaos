@@ -1352,6 +1352,8 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
 - **Exit:** the write conformance tests pass on both, and the PWA capture, complete, reopen, My Day membership and
   edit flows work against the Worker.
 
+**Progress note 2026-12-09 (CF10: PWA writes).** All 13 POST routes of `Web/WebTaskWrites.cs` run on the Worker (capture, edit, today move and carry, reply, delegation respond, pad and daily page text, complete, reopen, plan-today, add and remove My Day); feed follow and unfollow are dropped as decided. The Worker checks the session and antiforgery header (`WebSessions.RequireAsync` now also takes a `CfRequest` and `CfEnv`), then forwards the request to the account's `PushDO`, which authenticates again and runs Core's `WebTaskWrites` over `D1WebWriteStore` (the ten write queries are generated, in `WebReadQueries`), `D1HlcSource` and `D1SyncPush` (Core's push engine over the D1 push store, hubs notified after commit). So a web write is one of the account's pushes: one at a time, guarded batch, same seqs and events as a device's change (the PWA refreshes through CF9). D1 has no row lock, so the web device lock is a liveness check. Conformance against the Worker: 92 of 144 (was 75); every non-shared PWA write and read test passes. The 52 failures left all need spaces and invites (CF11), blobs (CF12) or agents/MCP (CF13), including the shared-task write tests. Not done: the browser walk-through of capture, complete, reopen, My Day and edit against the Worker, which only the conformance tests cover.
+
 ### CF11. Spaces, invites, members, account deletion
 
 - **Dependencies:** CF8. Email from CF6.

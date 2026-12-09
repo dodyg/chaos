@@ -60,16 +60,20 @@ internal static class WebSessions
         Auth.Cookies.Write(OfflineMarker, deviceId.ToString("D"), secure, Lifetime, "/app", httpOnly: false),
     ];
 
+    public static Task<WebCaller?> AuthenticateAsync(CfRouteContext ctx, TimeProvider clock) => AuthenticateAsync(ctx.Request, ctx.Env, clock);
+
+    public static Task<(WebCaller? Caller, CfResponse? Refusal)> RequireAsync(CfRouteContext ctx, TimeProvider clock, bool write) => RequireAsync(ctx.Request, ctx.Env, clock, write);
+
     /// <summary>The caller, or null when there is no session, it expired, its device was revoked or its account deleted.</summary>
-    public static async Task<WebCaller?> AuthenticateAsync(CfRouteContext ctx, TimeProvider clock)
+    public static async Task<WebCaller?> AuthenticateAsync(CfRequest request, CfEnv env, TimeProvider clock)
     {
-        var token = Auth.Cookies.Parse(ctx.Request.Headers["cookie"]).GetValueOrDefault(CookieName);
+        var token = Auth.Cookies.Parse(request.Headers["cookie"]).GetValueOrDefault(CookieName);
         if (string.IsNullOrEmpty(token))
         {
             return null;
         }
 
-        var db = ctx.Env.GetD1("DB");
+        var db = env.GetD1("DB");
         var hash = OAuthService.Hash(token);
         var rows = (await D1Queries.FindWebSessionStatement(db, hash).AllAsync()).DeserializeResults(D1JsonContext.Default.WebSessionRowD1);
         var now = clock.GetUtcNow();
@@ -99,21 +103,21 @@ internal static class WebSessions
                 D1Queries.SlideWebSessionStatement(db, D1Convert.Ms(now), D1Convert.Ms(expires), hash),
                 D1Queries.TouchDeviceStatement(db, D1Convert.Ms(now), deviceId, D1Convert.Ms(now.AddMinutes(-5))),
             ]);
-            refreshed = Auth.Cookies.Write(CookieName, token, ctx.Request.Url.StartsWith("https:", StringComparison.OrdinalIgnoreCase), Lifetime, ApiPath);
+            refreshed = Auth.Cookies.Write(CookieName, token, request.Url.StartsWith("https:", StringComparison.OrdinalIgnoreCase), Lifetime, ApiPath);
         }
 
         return new WebCaller(accountId, deviceId, token, expires, refreshed);
     }
 
     /// <summary>The checks every <c>/v1/web</c> request passes: a session (401), the expected device when the browser names one (409), and the antiforgery header on writes (400).</summary>
-    public static async Task<(WebCaller? Caller, CfResponse? Refusal)> RequireAsync(CfRouteContext ctx, TimeProvider clock, bool write)
+    public static async Task<(WebCaller? Caller, CfResponse? Refusal)> RequireAsync(CfRequest request, CfEnv env, TimeProvider clock, bool write)
     {
-        if (await AuthenticateAsync(ctx, clock) is not { } caller)
+        if (await AuthenticateAsync(request, env, clock) is not { } caller)
         {
             return (null, CfResponse.Text("", 401));
         }
 
-        var expected = ctx.Request.Headers[DeviceHeader];
+        var expected = request.Headers[DeviceHeader];
         if (expected is not null && (!Guid.TryParse(expected, out var id) || id != caller.DeviceId))
         {
             return (null, ProblemResults.Problem(409, "Your web session changed. Refresh and try again."));
@@ -121,8 +125,8 @@ internal static class WebSessions
 
         if (write)
         {
-            var sent = ctx.Request.Headers[AntiforgeryHeader];
-            var expectedToken = Antiforgery(caller.CookieToken, ctx.Env.GetSecret("CHAOS_COOKIE_KEY"));
+            var sent = request.Headers[AntiforgeryHeader];
+            var expectedToken = Antiforgery(caller.CookieToken, env.GetSecret("CHAOS_COOKIE_KEY"));
             if (string.IsNullOrEmpty(sent) || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(sent), Encoding.ASCII.GetBytes(expectedToken)))
             {
                 return (null, ProblemResults.Problem(400, "Refresh the app and try again."));

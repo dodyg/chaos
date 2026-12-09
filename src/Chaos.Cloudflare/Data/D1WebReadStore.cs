@@ -7,7 +7,7 @@ using SharpFlare.Bindings;
 namespace Chaos.Cloudflare.Data;
 
 /// <summary><see cref="IWebReadStore"/> on D1: the group filters are in the generated queries of <c>WebReadQueries</c>.</summary>
-internal sealed class D1WebReadStore(CfD1Database db) : IWebReadStore
+internal class D1WebReadStore(CfD1Database db) : IWebReadStore
 {
     public static SyncEntityRow ToRow(SyncEntityRowD1 row) => new()
     {
@@ -15,14 +15,14 @@ internal sealed class D1WebReadStore(CfD1Database db) : IWebReadStore
         MovedTo = row.MovedTo is null ? null : Guid.Parse(row.MovedTo), PurgedAt = D1Convert.At(row.PurgedAt), UpdatedAt = D1Convert.At(row.UpdatedAt),
     };
 
-    private static string Json(IEnumerable<Guid> ids) => JsonSerializer.Serialize(ids.Select(id => id.ToString("D")).ToArray(), WorkerJsonContext.Default.StringArray);
+    protected static string Json(IEnumerable<Guid> ids) => JsonSerializer.Serialize(ids.Select(id => id.ToString("D")).ToArray(), WorkerJsonContext.Default.StringArray);
 
-    private static string Json(IEnumerable<string> values) => JsonSerializer.Serialize(values.ToArray(), WorkerJsonContext.Default.StringArray);
+    protected static string Json(IEnumerable<string> values) => JsonSerializer.Serialize(values.ToArray(), WorkerJsonContext.Default.StringArray);
 
-    private static async Task<List<SyncEntityRow>> Many(CfD1PreparedStatement statement) =>
+    protected static async Task<List<SyncEntityRow>> Many(CfD1PreparedStatement statement) =>
         [.. (await statement.AllAsync()).DeserializeResults(D1JsonContext.Default.SyncEntityRowD1).Select(ToRow)];
 
-    private static async Task<SyncEntityRow?> One(CfD1PreparedStatement statement) => (await Many(statement)).FirstOrDefault();
+    protected static async Task<SyncEntityRow?> One(CfD1PreparedStatement statement) => (await Many(statement)).FirstOrDefault();
 
     public async Task<long?> MembershipVersionAsync(Guid accountId, CancellationToken ct) =>
         (await FindLiveAccountAsync(accountId, ct))?.MembershipVersion;
@@ -58,13 +58,15 @@ internal sealed class D1WebReadStore(CfD1Database db) : IWebReadStore
         Many(D1Queries.WebAssigneeRowsStatement(db, spaceId, Json(taskKeys)));
 
     public async Task<List<SpaceMember>> MembersAsync(IReadOnlyCollection<Guid> spaceIds, CancellationToken ct) =>
-        [.. (await D1Queries.MembersOfSpacesStatement(db, Json(spaceIds)).AllAsync()).DeserializeResults(D1JsonContext.Default.SpaceMemberD1).Select(row => new SpaceMember
-        {
-            SpaceId = Guid.Parse(row.SpaceId), MemberId = Guid.Parse(row.MemberId), MemberKind = (short)row.MemberKind,
-            AccountId = row.AccountId is null ? null : Guid.Parse(row.AccountId), Role = (short)row.Role, DisplayName = row.DisplayName,
-            JoinedAt = D1Convert.At(row.JoinedAt), InvitedByMemberId = row.InvitedByMemberId is null ? null : Guid.Parse(row.InvitedByMemberId),
-            RemovedAt = D1Convert.At(row.RemovedAt), AllowedContainers = row.AllowedContainers, GitHubLogin = row.GitHubLogin,
-        })];
+        [.. (await D1Queries.MembersOfSpacesStatement(db, Json(spaceIds)).AllAsync()).DeserializeResults(D1JsonContext.Default.SpaceMemberD1).Select(ToMember)];
+
+    protected static SpaceMember ToMember(SpaceMemberD1 row) => new()
+    {
+        SpaceId = Guid.Parse(row.SpaceId), MemberId = Guid.Parse(row.MemberId), MemberKind = (short)row.MemberKind,
+        AccountId = row.AccountId is null ? null : Guid.Parse(row.AccountId), Role = (short)row.Role, DisplayName = row.DisplayName,
+        JoinedAt = D1Convert.At(row.JoinedAt), InvitedByMemberId = row.InvitedByMemberId is null ? null : Guid.Parse(row.InvitedByMemberId),
+        RemovedAt = D1Convert.At(row.RemovedAt), AllowedContainers = row.AllowedContainers, GitHubLogin = row.GitHubLogin,
+    };
 
     public Task<List<SyncEntityRow>> DiaryRowsAsync(Guid stream, string taskKey, CancellationToken ct) => Many(D1Queries.WebDiaryRowsStatement(db, stream, taskKey));
 

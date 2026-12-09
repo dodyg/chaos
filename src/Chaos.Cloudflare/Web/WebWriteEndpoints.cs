@@ -1,0 +1,129 @@
+using System.Text.Json;
+using Chaos.Cloudflare.Auth;
+using Chaos.Cloudflare.Data;
+using Chaos.Server;
+using Chaos.Server.Sync;
+using Chaos.Server.Web;
+using SharpFlare;
+
+namespace Chaos.Cloudflare.Web;
+
+/// <summary>
+/// The PWA's POST routes of <c>/v1/web</c> (feed follow and unfollow are dropped). The Worker checks the session and the antiforgery header,
+/// then hands the request to the account's <c>PushDO</c>, so a web write is one of the account's pushes (one at a time, CLOUDFLARE.md 3.4). The object
+/// authenticates again, because a stub carries only the original request, and runs Core's <c>WebTaskWrites</c> over the D1 stores.
+/// </summary>
+internal static class WebWriteEndpoints
+{
+    private static readonly TimeProvider Clock = TimeProvider.System;
+
+    public static CfRouter Map(CfRouter router) => router
+        .Post("/v1/web/tasks", Forward)
+        .Post("/v1/web/tasks/:id/edit", Forward)
+        .Post("/v1/web/today/move", Forward)
+        .Post("/v1/web/today/carry", Forward)
+        .Post("/v1/web/tasks/:id/reply", Forward)
+        .Post("/v1/web/tasks/:id/delegations/:delegation/respond", Forward)
+        .Post("/v1/web/pad", Forward)
+        .Post("/v1/web/pages/daily/append", Forward)
+        .Post("/v1/web/tasks/:id/complete", Forward)
+        .Post("/v1/web/tasks/:id/reopen", Forward)
+        .Post("/v1/web/tasks/:id/plan-today", Forward)
+        .Post("/v1/web/tasks/:id/add-to-my-day", Forward)
+        .Post("/v1/web/tasks/:id/remove-from-my-day", Forward);
+
+    private static async Task<CfResponse> Forward(CfRouteContext ctx)
+    {
+        var (caller, refusal) = await WebSessions.RequireAsync(ctx, Clock, write: true);
+        if (caller is null)
+        {
+            return refusal!;
+        }
+
+        // The answer of a stub has immutable headers, and the session cookie may need renewing, so the answer is copied.
+        var inner = await ctx.Env.GetDurableObject("PUSH").GetByName(caller.AccountId.ToString("D")).FetchAsync(ctx.Request);
+        var copy = CfResponse.Text(await inner.TextAsync(), inner.Status);
+        if (inner.Headers["content-type"] is { } type)
+        {
+            copy = copy.WithHeader("content-type", type);
+        }
+
+        return WebSessions.Finish(copy, caller);
+    }
+
+    /// <summary>Inside the account's Durable Object: authenticate, find the write by its path, run it.</summary>
+    public static async Task<CfResponse> RunInDurableObjectAsync(CfRequest request, CfEnv env)
+    {
+        var (caller, refusal) = await WebSessions.RequireAsync(request, env, Clock, write: true);
+        if (caller is null)
+        {
+            return refusal!;
+        }
+
+        var db = env.GetD1("DB");
+        var store = new D1WebWriteStore(db);
+        var hlc = new D1HlcSource(db, Clock);
+        var read = new WebReadModel(store, WebReadEndpoints.Memberships, Clock);
+        var writes = new WebTaskWrites(store, read, new D1SyncPush(env, db), hlc, Clock, new WebRecurrence(store, read, hlc));
+        var who = new Chaos.Server.Web.WebCaller(caller.AccountId, caller.DeviceId);
+        var parts = request.Path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        try
+        {
+            var outcome = parts switch
+            {
+                ["v1", "web", "tasks"] => await Body(request, ServerJsonContext.Default.WebCaptureRequest, body => writes.CaptureAsync(who, body, default)),
+                ["v1", "web", "tasks", var id, "edit"] when Guid.TryParse(id, out var task) =>
+                    await Body(request, ServerJsonContext.Default.WebEditTaskRequest, body => writes.EditAsync(who, task, body, default)),
+                ["v1", "web", "today", "move"] => await Body(request, ServerJsonContext.Default.WebMoveDayTaskRequest, body => writes.MoveAsync(who, body, default)),
+                ["v1", "web", "today", "carry"] => await Body(request, ServerJsonContext.Default.WebCarryDayRequest, body => writes.CarryAsync(who, body, default)),
+                ["v1", "web", "tasks", var id, "reply"] when Guid.TryParse(id, out var task) =>
+                    await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.ReplyAsync(who, task, body, default)),
+                ["v1", "web", "tasks", var id, "delegations", var delegation, "respond"] when Guid.TryParse(id, out var task) && Guid.TryParse(delegation, out var link) =>
+                    await Body(request, ServerJsonContext.Default.WebDelegationResponse, body => writes.RespondAsync(who, task, link, body, default)),
+                ["v1", "web", "pad"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: false, default)),
+                ["v1", "web", "pages", "daily", "append"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: true, default)),
+                ["v1", "web", "tasks", var id, var action] when Guid.TryParse(id, out var task) && Action(action) is { } kind => await writes.ActAsync(who, task, kind, default),
+                _ => WriteOutcome.NotFound,
+            };
+            return Respond(outcome);
+        }
+        catch (PushBusyException)
+        {
+            return ProblemResults.Problem(503, "The stream is busy. Try again.", "busy");
+        }
+    }
+
+    private static WebTaskAction? Action(string route) => route switch
+    {
+        "complete" => WebTaskAction.Complete,
+        "reopen" => WebTaskAction.Reopen,
+        "plan-today" => WebTaskAction.PlanToday,
+        "add-to-my-day" => WebTaskAction.AddToMyDay,
+        "remove-from-my-day" => WebTaskAction.RemoveFromMyDay,
+        _ => null,
+    };
+
+    private static async Task<WriteOutcome> Body<T>(CfRequest request, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, Func<T, Task<WriteOutcome>> run) where T : class
+    {
+        T? body;
+        try
+        {
+            body = JsonSerializer.Deserialize(await request.TextAsync(), type);
+        }
+        catch (JsonException)
+        {
+            body = null;
+        }
+
+        return body is null ? WriteOutcome.Problem("The request body is not valid.", 400) : await run(body);
+    }
+
+    private static CfResponse Respond(WriteOutcome outcome) => outcome.Status switch
+    {
+        200 => CfResponse.Json(outcome.Task, ServerJsonContext.Default.WebTask),
+        204 => CfResponse.Text("", 204),
+        401 => CfResponse.Text("", 401),
+        404 => CfResponse.Text("", 404),
+        _ => ProblemResults.Problem(outcome.Status, outcome.Detail),
+    };
+}

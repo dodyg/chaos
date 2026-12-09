@@ -23,8 +23,31 @@ internal static class WebReadQueries
     private static QueryDef Rows(string name, string sql, params (string, string)[] parameters) =>
         new() { Name = name, RawSql = sql, Parameters = parameters, Entity = nameof(SyncEntityRow) };
 
+    private static QueryDef Flag(string name, string sql, params (string, string)[] parameters) =>
+        new() { Name = name, RawSql = sql, Parameters = parameters, RecordName = "FlagRow", Columns = [("Value", "long")] };
+
+    private static QueryDef Ids(string name, string sql, params (string, string)[] parameters) =>
+        new() { Name = name, RawSql = sql, Parameters = parameters, RecordName = "IdRow", Columns = [("Id", "string")] };
+
     public static IEnumerable<QueryDef> Define()
     {
+        // What the web writes read on top of that (IWebWriteStore)
+        yield return Rows("WebEntityRows", $"SELECT {Cols} FROM \"SyncEntities\" WHERE {InStreams} AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 LIMIT ?4", ("streams", "string"), ("kind", "string"), ("key", "string"), ("limit", "long"));
+        yield return Rows("WebLiveEntity", $"SELECT {Cols} FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND {Live} LIMIT 1", ("stream", "Guid"), ("kind", "string"), ("key", "string"));
+        yield return Flag("WebEntityExists", "SELECT EXISTS (SELECT 1 FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3) AS \"Value\"", ("stream", "Guid"), ("kind", "string"), ("key", "string"));
+        yield return Flag("WebPurgedDayRowExists", "SELECT EXISTS (SELECT 1 FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NOT NULL AND \"Kind\" IN ('day_plan', 'day_plan_item') AND \"EntityKey\" IN (SELECT value FROM json_each(?2))) AS \"Value\"", ("account", "Guid"), ("keys", "string"));
+        yield return new QueryDef
+        {
+            Name = "WebMember",
+            RawSql = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 LIMIT 1",
+            Parameters = [("space", "Guid"), ("member", "Guid")],
+            Entity = nameof(SpaceMember),
+        };
+        yield return Ids("WebLiveEditorIds", "SELECT \"MemberId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"RemovedAt\" IS NULL AND \"MemberKind\" = 1 AND \"Role\" IN (1, 2)", ("space", "Guid"));
+        yield return Rows("WebPadRows", $"SELECT {Cols} FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'pad'", ("account", "Guid"));
+        yield return Rows("WebDailyPage", $"SELECT {Cols} FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'page' AND {Live} AND {V("create", "SpaceId")} = ?2 AND {V("create", "DailyDate")} = ?3 "
+            + $"ORDER BY ({V("deleted", "DeletedAtUtc")} IS NOT NULL), \"EntityKey\" LIMIT 1", ("account", "Guid"), ("space", "string"), ("date", "string"));
+
         // Membership
         yield return new QueryDef
         {

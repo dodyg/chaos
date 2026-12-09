@@ -16,7 +16,10 @@ public sealed class PushDurableObject : DurableObjectBase
         await _gate.WaitAsync();
         try
         {
-            return await SyncPushEndpoints.RunInDurableObjectAsync(request, Env);
+            // A web write and a device's push are both the account's pushes; the path says which.
+            return request.Path.StartsWith("/v1/web/", StringComparison.Ordinal)
+                ? await Web.WebWriteEndpoints.RunInDurableObjectAsync(request, Env)
+                : await SyncPushEndpoints.RunInDurableObjectAsync(request, Env);
         }
         finally
         {

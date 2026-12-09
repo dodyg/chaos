@@ -13,8 +13,8 @@ namespace Chaos.Cloudflare.Sync;
 /// <summary><c>POST /v1/sync/push</c> and <c>POST /v2/sync/push</c>, over Core's <c>SyncPushEngine</c> and the D1 push store.</summary>
 internal static class SyncPushEndpoints
 {
-    private static readonly SyncKindCatalog Kinds = new();
-    private static readonly SyncOptions Options = new();
+    internal static readonly SyncKindCatalog Kinds = new();
+    internal static readonly SyncOptions Options = new();
 
     /// <summary>How often an open event stream gets a keep-alive line (<c>Sync:EventKeepAlive</c>).</summary>
     internal static TimeSpan EventKeepAlive => Options.EventKeepAlive;

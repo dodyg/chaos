@@ -38,15 +38,15 @@ public sealed record AgentRowD1(string Id, long AddsInWindow, long ClaimsInWindo
 
 public sealed record KindCountRow(string Kind, long Count);
 
-public sealed record MemberRoleRow(string SpaceId, long Role);
-
 public sealed record SpaceMemberD1(string SpaceId, string MemberId, string? AccountId, string? AllowedContainers, string DisplayName, string? GitHubLogin, string? InvitedByMemberId, long JoinedAt, long MemberKind, long? RemovedAt, long Role);
+
+public sealed record IdRow(string Id);
+
+public sealed record MemberRoleRow(string SpaceId, long Role);
 
 public sealed record AttachmentBlobBindingD1(string StreamId, string AttachmentId, string CustodianAccountId, string Sha256);
 
 public sealed record BlobRowD1(string StreamId, string Sha256, string AccountId, long ByteSize, long CreatedAt, string? Detail, string ObjectId, string State, string StorageKey, long? UnreferencedSince, int[] WrappedKey);
-
-public sealed record IdRow(string Id);
 
 public sealed record TextRow(string? Value);
 
@@ -67,11 +67,11 @@ public sealed record TextRow(string? Value);
 [JsonSerializable(typeof(EmailCodeD1))]
 [JsonSerializable(typeof(AgentRowD1))]
 [JsonSerializable(typeof(KindCountRow))]
-[JsonSerializable(typeof(MemberRoleRow))]
 [JsonSerializable(typeof(SpaceMemberD1))]
+[JsonSerializable(typeof(IdRow))]
+[JsonSerializable(typeof(MemberRoleRow))]
 [JsonSerializable(typeof(AttachmentBlobBindingD1))]
 [JsonSerializable(typeof(BlobRowD1))]
-[JsonSerializable(typeof(IdRow))]
 [JsonSerializable(typeof(TextRow))]
 internal partial class D1JsonContext : JsonSerializerContext;
 
@@ -205,6 +205,30 @@ internal static partial class D1Queries
 
     public const string CountLiveEntitiesByKind = "SELECT \"Kind\", count(*) AS \"Count\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NULL AND \"Kind\" IN ('task', 'container', 'tag', 'page') AND json_extract(\"Groups\", '$.deleted.values.DeletedAtUtc') IS NULL AND NOT (\"Kind\" = 'container' AND CAST(json_extract(\"Groups\", '$.create.values.IsInbox') AS TEXT) = '1') GROUP BY \"Kind\"";
     public static CfD1PreparedStatement CountLiveEntitiesByKindStatement(CfD1Database db, Guid account) => db.Prepare(CountLiveEntitiesByKind).Bind(account.ToString("D"));
+
+    public const string WebEntityRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 LIMIT ?4";
+    public static CfD1PreparedStatement WebEntityRowsStatement(CfD1Database db, string streams, string kind, string key, long limit) => db.Prepare(WebEntityRows).Bind(streams, kind, key, limit);
+
+    public const string WebLiveEntity = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3 AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL LIMIT 1";
+    public static CfD1PreparedStatement WebLiveEntityStatement(CfD1Database db, Guid stream, string kind, string key) => db.Prepare(WebLiveEntity).Bind(stream.ToString("D"), kind, key);
+
+    public const string WebEntityExists = "SELECT EXISTS (SELECT 1 FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = ?2 AND \"EntityKey\" = ?3) AS \"Value\"";
+    public static CfD1PreparedStatement WebEntityExistsStatement(CfD1Database db, Guid stream, string kind, string key) => db.Prepare(WebEntityExists).Bind(stream.ToString("D"), kind, key);
+
+    public const string WebPurgedDayRowExists = "SELECT EXISTS (SELECT 1 FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"PurgedAt\" IS NOT NULL AND \"Kind\" IN ('day_plan', 'day_plan_item') AND \"EntityKey\" IN (SELECT value FROM json_each(?2))) AS \"Value\"";
+    public static CfD1PreparedStatement WebPurgedDayRowExistsStatement(CfD1Database db, Guid account, string keys) => db.Prepare(WebPurgedDayRowExists).Bind(account.ToString("D"), keys);
+
+    public const string WebMember = "SELECT * FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"MemberId\" = ?2 LIMIT 1";
+    public static CfD1PreparedStatement WebMemberStatement(CfD1Database db, Guid space, Guid member) => db.Prepare(WebMember).Bind(space.ToString("D"), member.ToString("D"));
+
+    public const string WebLiveEditorIds = "SELECT \"MemberId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"SpaceId\" = ?1 AND \"RemovedAt\" IS NULL AND \"MemberKind\" = 1 AND \"Role\" IN (1, 2)";
+    public static CfD1PreparedStatement WebLiveEditorIdsStatement(CfD1Database db, Guid space) => db.Prepare(WebLiveEditorIds).Bind(space.ToString("D"));
+
+    public const string WebPadRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'pad'";
+    public static CfD1PreparedStatement WebPadRowsStatement(CfD1Database db, Guid account) => db.Prepare(WebPadRows).Bind(account.ToString("D"));
+
+    public const string WebDailyPage = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'page' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.SpaceId') = ?2 AND json_extract(\"Groups\", '$.create.values.DailyDate') = ?3 ORDER BY (json_extract(\"Groups\", '$.deleted.values.DeletedAtUtc') IS NOT NULL), \"EntityKey\" LIMIT 1";
+    public static CfD1PreparedStatement WebDailyPageStatement(CfD1Database db, Guid account, string space, string date) => db.Prepare(WebDailyPage).Bind(account.ToString("D"), space, date);
 
     public const string MemberRolesOfAccount = "SELECT \"m\".\"SpaceId\" AS \"SpaceId\", \"m\".\"Role\" AS \"Role\" FROM \"SpaceMembers\" AS \"m\" WHERE \"m\".\"AccountId\" = ?1 AND \"m\".\"MemberKind\" = 1 AND \"m\".\"RemovedAt\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"m\".\"SpaceId\" AND \"s\".\"Kind\" = 2 AND \"s\".\"DeletedAt\" IS NULL)";
     public static CfD1PreparedStatement MemberRolesOfAccountStatement(CfD1Database db, Guid account) => db.Prepare(MemberRolesOfAccount).Bind(account.ToString("D"));

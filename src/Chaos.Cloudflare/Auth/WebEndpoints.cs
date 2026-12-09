@@ -5,7 +5,7 @@ namespace Chaos.Cloudflare.Auth;
 /// <summary><c>/v1/web/session</c> and <c>/v1/web/signout</c>.</summary>
 internal static class WebEndpoints
 {
-    public static CfRouter Map(CfRouter router) => Realtime.EventEndpoints.MapWeb(Web.WebReadEndpoints.Map(router))
+    public static CfRouter Map(CfRouter router) => Realtime.EventEndpoints.MapWeb(Web.WebWriteEndpoints.Map(Web.WebReadEndpoints.Map(router)))
         .Get("/v1/web/session", async ctx =>
         {
             var (caller, refusal) = await WebSessions.RequireAsync(ctx, TimeProvider.System, write: false);
