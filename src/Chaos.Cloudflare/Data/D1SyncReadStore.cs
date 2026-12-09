@@ -47,8 +47,13 @@ internal sealed class D1SyncReadStore(CfD1Database db) : ISyncReadStore
         [.. (await D1Queries.LiveStreamsInStatement(db, JsonSerializer.Serialize(ids.Select(id => id.ToString("D")).ToArray(), WorkerJsonContext.Default.StringArray)).AllAsync())
             .DeserializeResults(D1JsonContext.Default.SyncStreamD1).Select(ToStream)];
 
-    // The change log is pruned by a scheduled job (CF15), not by a request.
-    public Task<long> PruneChangesAsync(DateTimeOffset cutoff, CancellationToken ct) => throw new NotSupportedException();
+    // The change log is pruned by the scheduled job (Jobs/CronJobs.cs), not by a request.
+    public async Task<long> PruneChangesAsync(DateTimeOffset cutoff, CancellationToken ct)
+    {
+        var at = D1Convert.Ms(cutoff);
+        var results = await db.BatchAsync([D1Queries.CronPruneMarkStatement(db, at), D1Queries.CronPruneChangesStatement(db, at)]);
+        return results[1].Meta.Changes;
+    }
 }
 
 /// <summary><see cref="ICalendarCacheStore"/> on D1: one guarded upsert, so no unit of work is needed around it.</summary>

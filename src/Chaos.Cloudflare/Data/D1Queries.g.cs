@@ -686,6 +686,45 @@ internal static partial class D1Queries
     public const string DeletionDeleteAccount = "DELETE FROM \"Accounts\" WHERE \"Id\" = ?1";
     public static CfD1PreparedStatement DeletionDeleteAccountStatement(CfD1Database db, Guid account) => db.Prepare(DeletionDeleteAccount).Bind(account.ToString("D"));
 
+    public const string CronDueSpaces = "SELECT \"Id\" FROM \"SyncStreams\" WHERE \"Kind\" = 2 AND \"DeletedAt\" IS NOT NULL AND \"PurgeAfter\" IS NOT NULL AND \"PurgeAfter\" <= ?1";
+    public static CfD1PreparedStatement CronDueSpacesStatement(CfD1Database db, long now) => db.Prepare(CronDueSpaces).Bind(now);
+
+    public const string CronObjectsOf = "SELECT DISTINCT \"ObjectId\" AS \"Id\" FROM \"Blobs\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1))";
+    public static CfD1PreparedStatement CronObjectsOfStatement(CfD1Database db, string streams) => db.Prepare(CronObjectsOf).Bind(streams);
+
+    public const string CronUploadsOf = "SELECT \"AccountId\", \"StreamId\", \"Sha256\" FROM \"BlobUploads\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1))";
+    public static CfD1PreparedStatement CronUploadsOfStatement(CfD1Database db, string streams) => db.Prepare(CronUploadsOf).Bind(streams);
+
+    public const string CronDeleteStreams = "DELETE FROM \"SyncStreams\" WHERE \"Id\" IN (SELECT value FROM json_each(?1))";
+    public static CfD1PreparedStatement CronDeleteStreamsStatement(CfD1Database db, string streams) => db.Prepare(CronDeleteStreams).Bind(streams);
+
+    public const string CronPruneMark = "UPDATE \"SyncStreams\" SET \"ChangesPrunedThroughSeq\" = max(\"ChangesPrunedThroughSeq\", (SELECT max(\"c\".\"Seq\") FROM \"SyncChanges\" AS \"c\" WHERE \"c\".\"StreamId\" = \"SyncStreams\".\"Id\" AND \"c\".\"CreatedAt\" < ?1)) WHERE EXISTS (SELECT 1 FROM \"SyncChanges\" AS \"c\" WHERE \"c\".\"StreamId\" = \"SyncStreams\".\"Id\" AND \"c\".\"CreatedAt\" < ?1)";
+    public static CfD1PreparedStatement CronPruneMarkStatement(CfD1Database db, long cutoff) => db.Prepare(CronPruneMark).Bind(cutoff);
+
+    public const string CronPruneChanges = "DELETE FROM \"SyncChanges\" WHERE \"CreatedAt\" < ?1";
+    public static CfD1PreparedStatement CronPruneChangesStatement(CfD1Database db, long cutoff) => db.Prepare(CronPruneChanges).Bind(cutoff);
+
+    public const string CronDeleteEmailCodes = "DELETE FROM \"EmailCodes\" WHERE \"ExpiresAt\" < ?1";
+    public static CfD1PreparedStatement CronDeleteEmailCodesStatement(CfD1Database db, long now) => db.Prepare(CronDeleteEmailCodes).Bind(now);
+
+    public const string CronDeleteOAuthTokens = "DELETE FROM \"OAuthTokens\" WHERE \"ExpiresAt\" < ?1";
+    public static CfD1PreparedStatement CronDeleteOAuthTokensStatement(CfD1Database db, long now) => db.Prepare(CronDeleteOAuthTokens).Bind(now);
+
+    public const string CronDeleteUnusedGrants = "DELETE FROM \"OAuthAuthorizations\" WHERE \"CodeHash\" IS NOT NULL AND \"CodeExpiresAt\" < ?1 AND NOT EXISTS (SELECT 1 FROM \"OAuthTokens\" AS \"t\" WHERE \"t\".\"AuthorizationId\" = \"OAuthAuthorizations\".\"Id\")";
+    public static CfD1PreparedStatement CronDeleteUnusedGrantsStatement(CfD1Database db, long now) => db.Prepare(CronDeleteUnusedGrants).Bind(now);
+
+    public const string CronDeleteDeletedTokens = "DELETE FROM \"DeletedTokens\" WHERE \"ExpiresAt\" < ?1";
+    public static CfD1PreparedStatement CronDeleteDeletedTokensStatement(CfD1Database db, long now) => db.Prepare(CronDeleteDeletedTokens).Bind(now);
+
+    public const string CronDeleteWebSessions = "DELETE FROM \"WebSessions\" WHERE \"ExpiresAt\" < ?1";
+    public static CfD1PreparedStatement CronDeleteWebSessionsStatement(CfD1Database db, long now) => db.Prepare(CronDeleteWebSessions).Bind(now);
+
+    public const string CronDeletePendingLinks = "DELETE FROM \"PendingLinks\" WHERE \"ExpiresAt\" < ?1";
+    public static CfD1PreparedStatement CronDeletePendingLinksStatement(CfD1Database db, long now) => db.Prepare(CronDeletePendingLinks).Bind(now);
+
+    public const string CronDeleteStreamLeases = "DELETE FROM \"StreamLeases\" WHERE \"ExpiresAt\" < ?1";
+    public static CfD1PreparedStatement CronDeleteStreamLeasesStatement(CfD1Database db, long now) => db.Prepare(CronDeleteStreamLeases).Bind(now);
+
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);
     public const string UpdateAccount = "UPDATE \"Accounts\" SET \"CreatedAt\" = ?1, \"DeletedAt\" = ?2, \"DisplayName\" = ?3, \"InboxId\" = ?4, \"MembershipVersion\" = ?5, \"PersonalSpaceId\" = ?6, \"PrimaryEmail\" = ?7, \"ProfileId\" = ?8, \"StorageBytes\" = ?9 WHERE \"Id\" = ?10";

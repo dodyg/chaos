@@ -23,6 +23,9 @@ public sealed class Worker : WorkerEntrypoint
         return request.Path.EndsWith("/events", StringComparison.Ordinal) && response.Status == 200 ? response : SecurityHeaders.Apply(response, request.Path);
     }
 
+    /// <summary>Cron triggers (<c>wrangler.jsonc</c> <c>triggers.crons</c>): the background work of Chaos.Server.</summary>
+    public override Task ScheduledAsync(CfScheduledEvent controller, CfEnv env, CfExecutionContext ctx) => Jobs.CronJobs.RunAsync(controller.Cron, env);
+
     /// <summary>Same body and caching as ASP.NET Core's health checks (the headers come from <see cref="SecurityHeaders"/>).</summary>
     private static CfResponse Health() =>
         CfResponse.Text("Healthy")

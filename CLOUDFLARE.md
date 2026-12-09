@@ -1489,6 +1489,24 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   6. **Custom domain.** Route it per D-CF7. Production deploys only on the owner's instruction.
 - **Exit:** the full conformance suite passes against staging, and the owner has signed off on production.
 
+- **Progress (CF15, local only):**
+  - Done: scheduled jobs (`Jobs/CronJobs.cs`, `Worker.ScheduledAsync`, `triggers.crons` `* * * * *` and `*/15 * * * *`; no queue, the
+    `BlobDeletions` table is the queue): every minute claim expiry (`AgentService.ExpireDueAsync`); every quarter hour the blob sweep
+    (`BlobService.SweepAsync`), the purge of spaces past their restore window (`SpacePurger` over `D1SpacePurgeStore`), change-log
+    pruning (`D1SyncReadStore.PruneChangesAsync`, one batch: high-water mark, then delete) and the removal of expired email codes, OAuth
+    tokens and unused grants, deleted-account token hashes, web sessions, pending links and stream leases (`CronQueries.cs`). Checked with
+    `wrangler dev --test-scheduled`: all five jobs ran, and an expired `DeletedTokens` row was removed.
+  - `wrangler.jsonc` has `staging` and `production` environments (own Worker, D1, R2, crons, Workers Logs; production has no
+    `CHAOS_BLOB_SCAN`, so uploads are refused there until D-CF3). The ids are placeholders. `README.md` documents the environments,
+    the secrets and variables, deploy steps, the cron jobs, D1 Time Travel and R2 backups, and log checking.
+  - Local result: 147 of 148 conformance tests pass in a full run; `WebEvents_SendATickFirst_AndAnotherAfterAChange` fails in a full run
+    and passes alone (the same flake as in CF13). D1 tests 5 of 5.
+  - Not done, and waiting on the owner: creating the staging resources (names to confirm), the secrets, the first remote deploy,
+    the conformance run against staging (sign-in needs real mail, D-CF2), the log check with `wrangler tail`, the custom domain (D-CF7)
+    and the production sign-off. Nothing was created or deployed on Cloudflare.
+  - Observed locally: after the first scheduled run, `Console.WriteLine` from later scheduled runs prints a "different request context"
+    warning and the line is lost, though the work runs; job logs may therefore be missing in Workers Logs. Not checked on a deployment.
+
 ### CF16. Documentation and gate
 
 - Update `README.md` (a short "Cloudflare backend" section), `docs/mobile-web.md` (the PWA is served by either

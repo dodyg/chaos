@@ -1,4 +1,7 @@
 {
+  // Local development (wrangler dev --local) uses this top-level block; staging and production below repeat the bindings, because
+  // wrangler does not inherit them. The ids are placeholders: create the resources only after the owner confirms the names
+  // (CLOUDFLARE.md CF15), then put the real D1 ids here. See README.md, Environments.
   "name": "chaos",
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2026-01-01",
@@ -6,6 +9,7 @@
   "build": { "command": "dotnet build Chaos.Cloudflare.csproj -c Release -m:1 && node patch-shim.mjs" },
   "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
   "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
+  "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
   "observability": { "enabled": false },
   "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs" } ],
   "d1_databases": [
@@ -14,5 +18,40 @@
   "assets": {
     "directory": "public",
     "run_worker_first": ["/v1/*", "/v2/*", "/signin*", "/connect/*", "/mcp*", "/invite/*", "/.well-known/*", "/health/*"]
+  },
+  "env": {
+    "staging": {
+      "name": "chaos-staging",
+      "vars": { "CHAOS_ENV": "staging", "CHAOS_BLOB_SCAN": "none" },
+      "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
+      "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
+      "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
+      "observability": { "enabled": true, "head_sampling_rate": 1 },
+      "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-staging" } ],
+      "d1_databases": [
+        { "binding": "DB", "database_name": "chaos-staging", "database_id": "REPLACE-after-wrangler-d1-create-chaos-staging", "migrations_dir": "migrations" }
+      ],
+      "assets": {
+        "directory": "public",
+        "run_worker_first": ["/v1/*", "/v2/*", "/signin*", "/connect/*", "/mcp*", "/invite/*", "/.well-known/*", "/health/*"]
+      }
+    },
+    "production": {
+      "name": "chaos-production",
+      // No CHAOS_BLOB_SCAN here: uploads are refused until a scanner is chosen (D-CF3).
+      "vars": { "CHAOS_ENV": "production" },
+      "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
+      "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
+      "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
+      "observability": { "enabled": true, "head_sampling_rate": 1 },
+      "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-production" } ],
+      "d1_databases": [
+        { "binding": "DB", "database_name": "chaos-production", "database_id": "REPLACE-after-wrangler-d1-create-chaos-production", "migrations_dir": "migrations" }
+      ],
+      "assets": {
+        "directory": "public",
+        "run_worker_first": ["/v1/*", "/v2/*", "/signin*", "/connect/*", "/mcp*", "/invite/*", "/.well-known/*", "/health/*"]
+      }
+    }
   }
 }
