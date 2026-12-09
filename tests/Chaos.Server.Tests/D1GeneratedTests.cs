@@ -120,6 +120,10 @@ public class D1GeneratedTests
                 {
                 }
             }
+            catch (SqliteException error) when (error.SqliteErrorCode == 19 && error.Message.Contains("FOREIGN KEY", StringComparison.Ordinal))
+            {
+                // An insert with made-up keys: the statement parsed and ran as far as the constraint, which is all this test checks.
+            }
             catch (SqliteException error)
             {
                 failures.Add($"{name}: {error.Message}");
