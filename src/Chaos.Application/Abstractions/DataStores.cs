@@ -266,6 +266,8 @@ public interface IDiaryStore
     Task<DiaryEntryRecord?> GetIncludingDeletedAsync(string entryId, CancellationToken ct);
     /// <summary>Entries of one task ordered by (EntryAtUtc, Id); tombstoned entries only when asked.</summary>
     Task<IReadOnlyList<DiaryEntryRecord>> ListByTaskAsync(string taskId, bool includeDeleted, CancellationToken ct);
+    /// <summary>Active diary entries on tasks visible to the profile, newest first.</summary>
+    Task<IReadOnlyList<TaskDiaryUpdate>> ListForPeriodAsync(string profileId, string personalSpaceId, DateTimeOffset fromUtc, DateTimeOffset beforeUtc, CancellationToken ct);
     Task AddAsync(DiaryEntryRecord entry, CancellationToken ct);
     Task<DiaryEntryRecord?> UpdateAsync(DiaryEntryRecord updated, long expectedVersion, CancellationToken ct);
     /// <summary>All saved states of one entry, oldest first.</summary>

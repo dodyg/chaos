@@ -128,6 +128,10 @@ export function MyWeek({
   focus = null,
   dailyPages,
   onOpenDailyPage,
+  activeTab,
+  onTabChange,
+  selectedDate,
+  onDateChange,
 }: {
   clock: DayClockResponse | null;
   revision: number;
@@ -141,13 +145,21 @@ export function MyWeek({
   /** Loads the dates (yyyy-MM-dd) between two days that have a daily page. */
   dailyPages?: (from: string, to: string) => Promise<string[]>;
   onOpenDailyPage?: (date: string) => void;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
+  selectedDate?: string | null;
+  onDateChange?: (date: string | null) => void;
 }) {
-  const [date, setDate] = React.useState<string | null>(null);
+  const [localDate, setLocalDate] = React.useState<string | null>(null);
+  const date = selectedDate === undefined ? localDate : selectedDate;
+  const setDate = onDateChange ?? setLocalDate;
   const [week, setWeek] = React.useState<WeekOverviewDto | null>(null);
   const [draft, setDraft] = React.useState<WeekDraftDto | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [working, setWorking] = React.useState(false);
-  const [tab, setTab] = React.useState("plan");
+  const [localTab, setLocalTab] = React.useState("plan");
+  const tab = activeTab ?? localTab;
+  const setTab = onTabChange ?? setLocalTab;
   const [local, setLocal] = React.useState(0);
   const requests = React.useRef(createLatestRequest());
   const today = clock?.today ?? null;

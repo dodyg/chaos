@@ -1,5 +1,12 @@
 import React from "react";
 
+/** Adds whole days to a yyyy-MM-dd local date (calendar arithmetic, no time zone involved). */
+export function addDays(date: string, days: number) {
+  const [year, month, day] = date.split("-").map(Number);
+  const value = new Date(Date.UTC(year, month - 1, day + days));
+  return value.toISOString().slice(0, 10);
+}
+
 /** Whole days from `from` to `to`, both yyyy-MM-dd local dates (calendar arithmetic, no zones). */
 export function daysBetween(from: string, to: string) {
   const [fy, fm, fd] = from.split("-").map(Number);

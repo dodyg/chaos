@@ -16,7 +16,7 @@ import {
 } from "#neoastra";
 import {
   BookOpen,
-  CalendarDays,
+  ChevronLeft,
   ChevronRight,
   Copy,
   FileText,
@@ -50,6 +50,7 @@ import { lineDiff, diffStats } from "./lineDiff";
 import { backgroundColors, backgroundScenes } from "./MyDayBackground";
 import { attachmentBackgroundName, isWebBackground, usePageImage } from "./attachments";
 import { titleFromSelection } from "./ScratchPad";
+import { addDays } from "./dates";
 
 export type PageApi = typeof pageRpc;
 
@@ -177,6 +178,15 @@ function useSnapshot(saver: DraftSaver | null): DraftSnapshot | null {
 
 type Selected = { kind: "page"; pageId: string } | { kind: "daily"; date: string } | null;
 
+export function lastOpenPage(): Extract<PageRequest, { kind: "page" }> | null {
+  try {
+    const pageId = localStorage.getItem("chaos.pages.open");
+    return pageId ? { kind: "page", pageId } : null;
+  } catch {
+    return null;
+  }
+}
+
 type Props = {
   api?: PageApi;
   summaryApi?: typeof summaryRpc;
@@ -198,6 +208,8 @@ type Props = {
   mode?: "pages" | "daily";
   /** Opens a page of the other kind (a daily page from Pages, or a page from a daily page) in its own view. */
   onRoute?: (request: PageRequest) => void;
+  /** The shell can own page selection so page links and date navigation participate in Back. */
+  onNavigate?: (next: Selected) => void;
 };
 
 /**
@@ -225,6 +237,7 @@ export function Pages({
   onError,
   mode = "pages",
   onRoute,
+  onNavigate,
 }: Props) {
   const isDailyMode = mode === "daily";
   const [tree, setTree] = React.useState<PageSummaryResponse[]>([]);
@@ -232,20 +245,15 @@ export function Pages({
   const [deleted, setDeleted] = React.useState<PageSummaryResponse[]>([]);
   const [loaded, setLoaded] = React.useState(false);
   const [selected, setSelected] = React.useState<Selected>(() => {
-    if (isDailyMode) return { kind: "daily", date: today };
-    try {
-      const id = localStorage.getItem("chaos.pages.open");
-      return id ? { kind: "page", pageId: id } : null;
-    } catch {
-      return null;
-    }
+    if (isDailyMode) return { kind: "daily", date: focus?.kind === "daily" ? focus.date : today };
+    if (focus?.kind === "page") return { kind: "page", pageId: focus.pageId };
+    return onNavigate ? null : lastOpenPage();
   });
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState<{ parentId: string | null } | null>(null);
   const [anchor, setAnchor] = React.useState<{ start: number; end: number; key: number } | null>(null);
   const [missingQuote, setMissingQuote] = React.useState<string | null>(null);
-  const [allDaily, setAllDaily] = React.useState(false);
   const [pageBackground, setPageBackground] = React.useState<{ key: string; style: React.CSSProperties | undefined } | null>(null);
   const selectedKey = selected ? (selected.kind === "page" ? selected.pageId : `daily-${selected.date}`) : null;
   const sharedBackground = pageBackground?.key === selectedKey ? pageBackground.style : undefined;
@@ -266,6 +274,11 @@ export function Pages({
   }, [revision]);
 
   function open(next: Selected) {
+    if (onNavigate) onNavigate(next);
+    else applyOpen(next);
+  }
+
+  function applyOpen(next: Selected) {
     if (next && (next.kind === "daily") !== isDailyMode) {
       onRoute?.(next.kind === "daily" ? { kind: "daily", date: next.date } : { kind: "page", pageId: next.pageId });
       return;
@@ -283,21 +296,31 @@ export function Pages({
   }
 
   React.useEffect(() => {
-    if (!focus) return;
+    if (!focus) {
+      if (onNavigate && !isDailyMode) applyOpen(null);
+      return;
+    }
     if (focus.kind === "page") {
-      open({ kind: "page", pageId: focus.pageId });
+      applyOpen({ kind: "page", pageId: focus.pageId });
       const wanted = focus.anchor;
       if (wanted && wanted.state !== "Missing" && wanted.start !== null && wanted.end !== null)
         setAnchor({ start: wanted.start, end: wanted.end, key: focus.key });
       else if (wanted) setMissingQuote(wanted.quote);
-    } else if (focus.kind === "daily") open({ kind: "daily", date: focus.date });
-    else if (focus.kind === "name") void followName(focus.name);
+    } else if (focus.kind === "daily") applyOpen({ kind: "daily", date: focus.date });
+    else {
+      let current = true;
+      void followName(focus.name, () => current);
+      return () => {
+        current = false;
+      };
+    }
   }, [focus?.key]);
 
   /** Follows a `[[Name]]` link: the page with that title or alias, or a new page created now. */
-  async function followName(name: string) {
+  async function followName(name: string, isCurrent: () => boolean) {
     try {
       const found = await api.resolveNames({ names: [name] });
+      if (!isCurrent()) return;
       const target = found.ok ? found.targets[0] : undefined;
       if (target) {
         open(target.dailyDate ? { kind: "daily", date: target.dailyDate } : { kind: "page", pageId: target.id });
@@ -316,9 +339,9 @@ export function Pages({
       await load();
       onChanged();
       if (source) rewriteLinks(source, name, page.id);
-      open({ kind: "page", pageId: page.id });
+      if (isCurrent()) open({ kind: "page", pageId: page.id });
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      if (isCurrent()) onError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -484,72 +507,41 @@ export function Pages({
     );
   }
 
-  const dailyShown = allDaily ? daily : daily.slice(0, 7);
-  const todayWritten = daily.some((page) => page.dailyDate === today);
+  const deletedItems = (
+    <DeletedItems
+      noun={isDailyMode ? "daily pages" : "pages"}
+      items={deleted.filter((page) =>
+        isDailyMode ? !!page.dailyDate && !daily.some((day) => day.dailyDate === page.dailyDate) : !page.dailyDate,
+      )}
+      name={(page) => (page.dailyDate ? dailyTitle(page.dailyDate) : page.title)}
+      busy={busy}
+      className={isDailyMode && sharedBackground ? "rounded-xl bg-background/92 p-3 shadow-lg backdrop-blur-sm" : undefined}
+      onRestore={(page) =>
+        void run(
+          () => api.restore({ operationId: operationId(), pageId: page.id, expectedVersion: page.version }),
+          "Could not restore the page.",
+          () => open(page.dailyDate ? { kind: "daily", date: page.dailyDate } : { kind: "page", pageId: page.id }),
+        )
+      }
+    />
+  );
 
   return (
     <div
       className={cn(
         "grid min-h-[calc(100vh-40px)] content-start items-start gap-5 px-[clamp(1rem,4vw,3rem)] pt-8 pb-16",
-        isDailyMode ? "lg:grid-cols-[18rem_minmax(0,1fr)]" : "lg:grid-cols-[14rem_minmax(0,1fr)]",
+        !isDailyMode && "lg:grid-cols-[14rem_minmax(0,1fr)]",
       )}
       style={sharedBackground}
     >
-      <nav
-        aria-label={isDailyMode ? "Daily pages" : "Pages"}
-        className={cn(
-          "grid content-start gap-4 lg:sticky lg:top-[56px] lg:max-h-[calc(100vh-72px)] lg:overflow-y-auto",
-          sharedBackground && "rounded-xl bg-background/92 p-4 shadow-lg backdrop-blur-sm",
-        )}
-      >
-        {isDailyMode && (
-          <section className="grid gap-1">
-            <h2 className="flex items-center justify-between px-1 text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">
-              <span>Daily pages</span>
-            </h2>
-            <Button
-              type="button"
-              variant={selected?.kind === "daily" && selected.date === today ? "secondary" : "outline"}
-              size="sm"
-              className="justify-start"
-              onClick={() => open({ kind: "daily", date: today })}
-            >
-              <CalendarDays />
-              Today's page{!todayWritten && <span className="ml-auto text-xs font-normal text-muted-foreground">empty</span>}
-            </Button>
-            <ul className="grid gap-px" aria-label="Daily pages by date">
-              {dailyShown
-                .filter((page) => page.dailyDate !== today)
-                .map((page) => (
-                  <li key={page.id}>
-                    <button
-                      type="button"
-                      className={cn(
-                        "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm hover:bg-accent",
-                        selected?.kind === "daily" && selected.date === page.dailyDate && "bg-brand-soft font-semibold text-primary",
-                      )}
-                      onClick={() => open({ kind: "daily", date: page.dailyDate! })}
-                    >
-                      <span className="truncate">{dailyTitle(page.dailyDate!)}</span>
-                      <span className="ml-auto text-[0.7rem] text-muted-foreground tabular-nums">{page.wordCount}w</span>
-                    </button>
-                  </li>
-                ))}
-            </ul>
-            {daily.length > 7 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="justify-start text-muted-foreground"
-                onClick={() => setAllDaily((value) => !value)}
-              >
-                {allDaily ? "Show recent days" : `Show all ${daily.length} days`}
-              </Button>
-            )}
-          </section>
-        )}
-        {!isDailyMode && (
+      {!isDailyMode && (
+        <nav
+          aria-label="Pages"
+          className={cn(
+            "grid content-start gap-4 lg:sticky lg:top-[56px] lg:max-h-[calc(100vh-72px)] lg:overflow-y-auto",
+            sharedBackground && "rounded-xl bg-background/92 p-4 shadow-lg backdrop-blur-sm",
+          )}
+        >
           <section className="grid gap-1">
             <h2 className="flex items-center justify-between px-1 text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">
               <span>Pages</span>
@@ -569,25 +561,48 @@ export function Pages({
             )}
             {renderTree(null, 0)}
           </section>
-        )}
-        <DeletedItems
-          noun={isDailyMode ? "daily pages" : "pages"}
-          items={deleted.filter((page) =>
-            isDailyMode ? !!page.dailyDate && !daily.some((day) => day.dailyDate === page.dailyDate) : !page.dailyDate,
-          )}
-          name={(page) => (page.dailyDate ? dailyTitle(page.dailyDate) : page.title)}
-          busy={busy}
-          onRestore={(page) =>
-            void run(
-              () => api.restore({ operationId: operationId(), pageId: page.id, expectedVersion: page.version }),
-              "Could not restore the page.",
-              () => open(page.dailyDate ? { kind: "daily", date: page.dailyDate } : { kind: "page", pageId: page.id }),
-            )
-          }
-        />
-      </nav>
+          {deletedItems}
+        </nav>
+      )}
 
       <div className="grid min-w-0 content-start gap-4">
+        {isDailyMode && selected?.kind === "daily" && (
+          <nav
+            aria-label="Daily page date"
+            className={cn(
+              "flex items-center gap-1 justify-self-end",
+              sharedBackground && "rounded-lg bg-background/92 p-1 shadow-sm backdrop-blur-sm",
+            )}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous day"
+              onClick={() => open({ kind: "daily", date: addDays(selected.date, -1) })}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              type="button"
+              variant={selected.date === today ? "secondary" : "outline"}
+              size="sm"
+              disabled={selected.date === today}
+              onClick={() => open({ kind: "daily", date: today })}
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next day"
+              onClick={() => open({ kind: "daily", date: addDays(selected.date, 1) })}
+            >
+              <ChevronRight />
+            </Button>
+          </nav>
+        )}
         {notice && (
           <Banner tone="warning" onDismiss={() => setNotice(null)}>
             {notice}
@@ -632,6 +647,7 @@ export function Pages({
             onNotice={setNotice}
           />
         )}
+        {isDailyMode && deletedItems}
       </div>
     </div>
   );
@@ -1213,7 +1229,7 @@ function PageEditor({
       >
         <div
           className={cn(
-            "mx-auto grid min-h-full max-w-[74ch] content-start gap-4 px-6 py-10",
+            "mx-auto grid min-h-full max-w-5xl content-start gap-4 px-6 py-10",
             background.style && "bg-background/92 shadow-xl",
           )}
         >

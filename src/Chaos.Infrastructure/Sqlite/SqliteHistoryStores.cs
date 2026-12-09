@@ -1,5 +1,6 @@
 using Chaos.Application.Abstractions;
 using Chaos.Application.Contracts;
+using Chaos.Domain.Tasks;
 using Chaos.Infrastructure.Search;
 using Microsoft.Data.Sqlite;
 
@@ -24,6 +25,38 @@ public sealed class SqliteDiaryStore(SqliteConnection connection) : IDiaryStore
                 ? "SELECT * FROM DiaryEntries WHERE TaskId = $id ORDER BY EntryAtUtc, Id;"
                 : "SELECT * FROM DiaryEntries WHERE TaskId = $id AND DeletedAtUtc IS NULL ORDER BY EntryAtUtc, Id;",
             ("$id", taskId), ct);
+
+    public async Task<IReadOnlyList<TaskDiaryUpdate>> ListForPeriodAsync(string profileId, string personalSpaceId, DateTimeOffset fromUtc, DateTimeOffset beforeUtc, CancellationToken ct)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT d.Id, d.TaskId, t.Title, t.CapacityCategory, d.EntryAtUtc, d.RawMarkdown
+            FROM DiaryEntries d
+            JOIN Tasks t ON t.Id = d.TaskId
+            JOIN Containers c ON c.Id = t.ContainerId
+            WHERE d.DeletedAtUtc IS NULL AND t.DeletedAtUtc IS NULL AND c.DeletedAtUtc IS NULL
+              AND d.EntryAtUtc >= $from AND d.EntryAtUtc < $before
+              AND (t.SpaceId = $personalSpace OR EXISTS (
+                  SELECT 1 FROM SpaceMembers m JOIN Spaces s ON s.Id = m.SpaceId
+                  WHERE m.SpaceId = t.SpaceId AND m.MemberId = $profile
+                    AND m.RemovedAtUtc IS NULL AND s.DeletedAtUtc IS NULL
+              ))
+            ORDER BY d.EntryAtUtc DESC, d.Id DESC;
+            """;
+        command.Parameters.AddWithValue("$profile", profileId);
+        command.Parameters.AddWithValue("$personalSpace", personalSpaceId);
+        command.Parameters.AddWithValue("$from", StorageFormats.Instant(fromUtc));
+        command.Parameters.AddWithValue("$before", StorageFormats.Instant(beforeUtc));
+        using var reader = await command.ExecuteReaderAsync(ct);
+        var rows = new List<TaskDiaryUpdate>();
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add(new(reader.S("Id"), reader.S("TaskId"), reader.S("Title"), (CapacityCategory)(int)reader.L("CapacityCategory"),
+                reader.I("EntryAtUtc"), reader.S("RawMarkdown")));
+        }
+
+        return rows;
+    }
 
     public async Task AddAsync(DiaryEntryRecord entry, CancellationToken ct)
     {

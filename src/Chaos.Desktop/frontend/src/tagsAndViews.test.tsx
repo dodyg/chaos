@@ -5,7 +5,9 @@ import React from "react";
 import {
   containerRpc,
   myDayRpc,
+  pageRpc,
   queryRpc,
+  summaryRpc,
   tagRpc,
   taskRpc,
   type QueryRowResponse,
@@ -317,7 +319,144 @@ test("search runs the typed words and pages with the server cursor", async () =>
   cleanup();
 });
 
-test("a temporary status filter is sent with the view and can be cleared", async () => {
+test("Back restores prior queries and daily page dates without revisiting the page just left", async () => {
+  const requests: TaskQueryRequest[] = [];
+  const dailyDates: string[] = [];
+  const pageReads: string[] = [];
+  const pages = ["Meeting notes", "Project notes"].map((title, index) => ({
+    id: `page-${index}`,
+    title,
+    parentPageId: null,
+    position: String(index),
+    dailyDate: null,
+    icon: null,
+    aliases: [],
+    version: "1",
+    updatedAtUtc: "2026-11-14T00:00:00Z",
+    deleted: false,
+    wordCount: 0,
+  }));
+  const appApi = {
+    ...api({
+      queryRpc: {
+        run: async (request) => {
+          requests.push(request);
+          return { ok: true, rows: [], totalCount: 0, nextCursor: null, error: null };
+        },
+      },
+    }),
+    myDayRpc: {
+      ...myDayRpc,
+      clock: async () => ({
+        ok: true,
+        clock: { today: "2026-11-14", nextDayStartsAtUtc: "2026-11-15T00:00:00Z", zoneId: "UTC" },
+        error: null,
+      }),
+    },
+    pageRpc: {
+      ...pageRpc,
+      list: async () => ({ ok: true, pages, error: null }),
+      get: async ({ pageId }: { pageId: string }) => {
+        pageReads.push(pageId);
+        return { ok: true, page: null, error: null };
+      },
+      listDaily: async () => ({ ok: true, pages: [], error: null }),
+      listDeleted: async () => ({ ok: true, pages: [], error: null }),
+      getDaily: async ({ date }: { date: string }) => {
+        dailyDates.push(date);
+        return { ok: true, page: null, error: null };
+      },
+    },
+    summaryRpc: { ...summaryRpc, find: async () => ({ ok: true, summary: null, error: null }) },
+  };
+  const user = userEvent.setup({ document: dom.window.document });
+  render(<App initialView="tasks" templates={<></>} api={appApi} />, { container: dom.window.document.body });
+
+  try {
+    const back = screen.getByRole<HTMLButtonElement>("button", { name: "Go back" });
+    assert.equal(back.disabled, true);
+    const overdue = await screen.findByRole("button", { name: /^Overdue/ });
+    await user.click(overdue);
+    await user.click(overdue);
+    await user.click(screen.getByRole("button", { name: /^Assigned to me/ }));
+    await user.click(screen.getByRole("button", { name: "Daily page" }));
+    await waitFor(() => assert.equal(dailyDates.at(-1), "2026-11-14"));
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    await waitFor(() => assert.equal(dailyDates.at(-1), "2026-11-13"));
+
+    await user.click(screen.getByRole("button", { name: "Pages" }));
+    const tree = within(await screen.findByRole("tree", { name: "Pages" }));
+    await user.click(tree.getByRole("button", { name: "Meeting notes" }));
+    await waitFor(() => assert.equal(pageReads.at(-1), "page-0"));
+    await user.click(tree.getByRole("button", { name: "Project notes" }));
+    await waitFor(() => assert.equal(pageReads.at(-1), "page-1"));
+    await user.click(back);
+    await waitFor(() => assert.equal(pageReads.at(-1), "page-0"));
+    await user.click(back);
+    assert.ok(await screen.findByText("Pages are for writing you keep."));
+    await user.click(back);
+    await waitFor(() => assert.ok(screen.getByRole("article", { name: /13 November/ })));
+
+    await user.click(back);
+    await waitFor(() => assert.equal(dailyDates.at(-1), "2026-11-14"));
+    await user.click(back);
+    await waitFor(() => assert.equal(requests.at(-1)?.view, "AssignedToMe"));
+    await user.click(back);
+    await waitFor(() => assert.equal(requests.at(-1)?.view, "Overdue"));
+    await user.click(back);
+    assert.equal(screen.getByRole("button", { name: /^Inbox/ }).getAttribute("aria-current"), "page");
+    assert.equal(back.disabled, true);
+  } finally {
+    cleanup();
+  }
+});
+
+test("Back reopens a task at its last tab and steps through its earlier tabs", async () => {
+  const item = task("t1", "Prepare the report");
+  const base = api({ inbox: [item] });
+  const reads: string[] = [];
+  const user = userEvent.setup({ document: dom.window.document });
+  render(
+    <App
+      initialView="tasks"
+      templates={<></>}
+      api={{
+        ...base,
+        taskRpc: {
+          ...base.taskRpc,
+          get: async ({ taskId }) => {
+            reads.push(taskId);
+            return { ok: true, task: { ...item, title: "Updated report", version: "2" }, error: null };
+          },
+        },
+      }}
+    />,
+    { container: dom.window.document.body },
+  );
+  try {
+    await user.click(await screen.findByRole("button", { name: item.title }));
+    await user.click(await screen.findByRole("tab", { name: "Details" }));
+    await user.click(screen.getByRole("tab", { name: "Dates" }));
+    await user.click(screen.getByRole("button", { name: /^Overdue/ }));
+    assert.equal(screen.queryByRole("tab", { name: "Dates" }), null);
+
+    const back = screen.getByRole("button", { name: "Go back" });
+    await user.click(back);
+    assert.ok(await screen.findByRole("tab", { name: "Dates", selected: true }));
+    assert.deepEqual(reads, [item.id]);
+    await user.click(back);
+    assert.ok(screen.getByRole("tab", { name: "Details", selected: true }));
+    await user.click(back);
+    assert.ok(screen.getByRole("tab", { name: "Notes", selected: true }));
+    assert.deepEqual(reads, [item.id]);
+    await user.click(back);
+    assert.equal(screen.queryByRole("tab", { name: "Notes" }), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("view filters start collapsed and stay applied until cleared", async () => {
   const requests: TaskQueryRequest[] = [];
   const user = userEvent.setup({ document: dom.window.document });
   render(
@@ -337,12 +476,29 @@ test("a temporary status filter is sent with the view and can be cleared", async
   );
 
   await user.click(await screen.findByRole("button", { name: /Assigned to me/ }));
+  const toggle = await screen.findByRole("button", { name: "Filters" });
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("form", { name: "Filters" }), null);
+
+  await user.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
   const filters = await screen.findByRole("form", { name: "Filters" });
   await user.selectOptions(within(filters).getByRole("combobox", { name: "Status" }), "InProgress");
   await waitFor(() => assert.deepEqual(requests.at(-1)!.statuses, ["InProgress"]));
   assert.equal(requests.at(-1)!.view, "AssignedToMe");
-  await user.click(within(filters).getByRole("button", { name: "Clear filters" }));
+  await user.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByRole("form", { name: "Filters" }), null);
+  assert.deepEqual(requests.at(-1)!.statuses, ["InProgress"]);
+  assert.match(toggle.textContent ?? "", /Filters\s*1/);
+
+  await user.click(toggle);
+  const reopened = screen.getByRole("form", { name: "Filters" });
+  assert.equal((within(reopened).getByRole("combobox", { name: "Status" }) as HTMLSelectElement).value, "InProgress");
+  await user.click(within(reopened).getByRole("button", { name: "Clear filters" }));
   await waitFor(() => assert.deepEqual(requests.at(-1)!.statuses, []));
+  await user.click(screen.getByRole("button", { name: /Overdue/ }));
+  assert.equal(screen.queryByRole("form", { name: "Filters" }), null);
   cleanup();
 });
 

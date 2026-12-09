@@ -1019,6 +1019,8 @@ internal sealed class RecordingDiaryStore(RecordingDataSession recorder, IDiaryS
     public Task<DiaryEntryRecord?> GetIncludingDeletedAsync(string entryId, CancellationToken ct) => inner.GetIncludingDeletedAsync(entryId, ct);
     public Task<IReadOnlyList<DiaryEntryRecord>> ListByTaskAsync(string taskId, bool includeDeleted, CancellationToken ct) => inner.ListByTaskAsync(taskId, includeDeleted, ct);
     public Task<IReadOnlyList<DiaryRevisionRecord>> ListRevisionsAsync(string entryId, CancellationToken ct) => inner.ListRevisionsAsync(entryId, ct);
+    public Task<IReadOnlyList<TaskDiaryUpdate>> ListForPeriodAsync(string profileId, string personalSpaceId, DateTimeOffset fromUtc, DateTimeOffset beforeUtc, CancellationToken ct) =>
+        inner.ListForPeriodAsync(profileId, personalSpaceId, fromUtc, beforeUtc, ct);
 
     public async Task AddAsync(DiaryEntryRecord entry, CancellationToken ct)
     {

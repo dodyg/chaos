@@ -1,5 +1,5 @@
 import React from "react";
-import { DateText } from "./dates";
+import { addDays, DateText } from "./dates";
 import { GitHubTaskMark } from "./GitHubTaskMark";
 import { TaskStaleness } from "./TaskStaleness";
 import { TaskContextMenu } from "./TaskContextMenu";
@@ -9,6 +9,7 @@ import {
   type CalendarMeetingDto,
   type waitingRpc,
   type DayClockResponse,
+  type DayDiaryUpdateDto,
   type DaySuggestionResponse,
   type DaySummaryResponse,
   type pageRpc,
@@ -20,6 +21,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   CalendarArrowUp,
   Check,
   Copy,
@@ -63,12 +65,7 @@ import { CategoryEdge, asCategory, categories, categoryIcon, categoryTone, laneT
 
 const operationId = () => crypto.randomUUID();
 
-/** Adds whole days to a yyyy-MM-dd local date (calendar arithmetic, no time zone involved). */
-export function addDays(date: string, days: number) {
-  const [year, month, day] = date.split("-").map(Number);
-  const value = new Date(Date.UTC(year, month - 1, day + days));
-  return value.toISOString().slice(0, 10);
-}
+export { addDays } from "./dates";
 
 /** Delay before checking the local date again: just after the next local midnight, and at least once a minute (resume, sleep, zone changes). */
 export function nextCheckDelay(clock: DayClockResponse, now = Date.now()) {
@@ -271,6 +268,7 @@ export function MyDay({
   onSetCategory,
   onSetPriority,
   onOpenDailyPage,
+  onOpenTask,
 }: {
   clock: DayClockResponse | null;
   revision: number;
@@ -293,19 +291,28 @@ export function MyDay({
   onSetPriority?: (task: TaskResponse, priority: string) => void;
   /** Opens the daily page of the shown day. */
   onOpenDailyPage?: (date: string) => void;
+  onOpenTask?: (id: string) => void;
 }) {
   const today = clock?.today ?? null;
+  const zone = clock?.zoneId;
   const [day, setDay] = React.useState<string | null>(today);
   const [dailyPage, setDailyPage] = React.useState<{ date: string; body: string; error?: string } | null>(null);
   const [summary, setSummary] = React.useState<DaySummaryResponse | null>(null);
+  const [diary, setDiary] = React.useState<{ date: string; zone: string; entries: readonly DayDiaryUpdateDto[] } | null>(null);
   const [open, setOpen] = React.useState<QueryRowResponse[]>([]);
   const [finished, setFinished] = React.useState<QueryRowResponse[]>([]);
-  const [suggestions, setSuggestions] = React.useState<DaySuggestionResponse[]>([]);
+  const [suggestionRequest, setSuggestionRequest] = React.useState<
+    | { date: string; status: "loading" }
+    | { date: string; status: "ready"; items: readonly DaySuggestionResponse[] }
+    | { date: string; status: "error"; message: string }
+    | null
+  >(null);
   const [error, setError] = React.useState<string | null>(null);
   const [working, setWorking] = React.useState(false);
   const [local, setLocal] = React.useState(0);
   const [laneDrop, setLaneDrop] = React.useState<Category | null>(null);
   const [showBackground, setShowBackground] = React.useState(false);
+  const [showDiary, setShowDiary] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [sectionDrop, setSectionDrop] = React.useState<string | null>(null);
   const [newSection, setNewSection] = React.useState<string | null>(null);
@@ -351,21 +358,17 @@ export function MyDay({
         setError(opened.error?.message ?? "Could not open this day.");
         return;
       }
-      const [rows, done, suggested] = await Promise.all([
-        queryApi.run(dayRequest(day, false, focus)),
-        queryApi.run(dayRequest(day, true, focus)),
-        day === today ? api.suggestions({}) : Promise.resolve(null),
-      ]);
+      const [rows, done] = await Promise.all([queryApi.run(dayRequest(day, false, focus)), queryApi.run(dayRequest(day, true, focus))]);
       if (!isCurrent()) return;
       setSummary(opened.day);
+      setDiary({ date: opened.day.date, zone: opened.day.clock.zoneId, entries: opened.diaryUpdates ?? [] });
       if (!rows.ok) setError(rows.error?.message ?? "Could not load this day.");
       setOpen(rows.ok ? [...rows.rows] : []);
       setFinished(done.ok ? [...done.rows] : []);
-      setSuggestions(suggested?.ok ? [...suggested.suggestions] : []);
     })().catch((e: unknown) => {
       if (isCurrent()) setError(String(e));
     });
-  }, [api, queryApi, day, today, revision, local, focus]);
+  }, [api, queryApi, day, today, zone, revision, local, focus]);
 
   async function change(action: () => ReturnType<typeof api.add>, failure: string, notify = true) {
     if (working || busy) return;
@@ -377,6 +380,7 @@ export function MyDay({
       if (result.day) setSummary(result.day);
       setLocal((value) => value + 1);
       if (notify) onChanged();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : failure);
     } finally {
@@ -393,6 +397,10 @@ export function MyDay({
   const editable = day >= today;
   const currentDailyPage = dailyPage?.date === day ? dailyPage : null;
   const dailyBody = currentDailyPage?.body ?? "";
+  const diaryUpdates =
+    showDiary && diary?.date === day && diary.zone === zone
+      ? diary.entries.filter((entry) => !focus || (asCategory(entry.category) ?? "Personal") === focus)
+      : null;
   const tomorrow = addDays(day, 1);
   const canCarry = tomorrow >= today && open.length > 0;
   const disabled = busy || working;
@@ -456,14 +464,38 @@ export function MyDay({
     }
   }
   const title = day === today ? "My Day" : day === addDays(today, -1) ? "Yesterday" : day === addDays(today, 1) ? "Tomorrow" : day;
-  const add = (taskId: string) =>
-    change(() => api.add({ operationId: operationId(), date: day, taskId }), "Could not add the task to My Day.");
+  async function add(date: string, taskId: string) {
+    const added = await change(() => api.add({ operationId: operationId(), date, taskId }), "Could not add the task to My Day.");
+    if (added) {
+      setSuggestionRequest((current) =>
+        current?.date === date && current.status === "ready"
+          ? { ...current, items: current.items.filter((item) => item.task.id !== taskId) }
+          : current,
+      );
+    }
+  }
   const order = open.map((row) => row.task.id);
   const move = (taskId: string, index: number) => {
     if (!editable || disabled || index < 0 || index >= order.length || order[index] === taskId) return;
     void change(() => api.move({ operationId: operationId(), date: day, taskId, index }), "Could not reorder My Day.", false);
   };
-  const shownSuggestions = focus ? suggestions.filter((item) => categoryOf(item.task) === focus) : suggestions;
+  const currentSuggestions = suggestionRequest?.date === day ? suggestionRequest : null;
+  const suggestions = currentSuggestions?.status === "ready" ? currentSuggestions.items : [];
+  const chosenTaskIds = new Set([...open, ...finished].map((row) => row.task.id));
+  const shownSuggestions = suggestions.filter((item) => !chosenTaskIds.has(item.task.id) && (!focus || categoryOf(item.task) === focus));
+
+  async function getSuggestions(date: string) {
+    const pending = { date, status: "loading" } as const;
+    setSuggestionRequest(pending);
+    try {
+      const result = await api.suggestions({});
+      if (!result.ok) throw new Error(result.error?.message ?? "Could not load suggestions.");
+      setSuggestionRequest((current) => (current === pending ? { date, status: "ready", items: result.suggestions } : current));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load suggestions.";
+      setSuggestionRequest((current) => (current === pending ? { date, status: "error", message } : current));
+    }
+  }
   const totals = laneTotals(open.map((row) => row.task));
   // Lanes appear when the day mixes Work and Personal; a single-category day stays one list.
   const mixed = new Set(open.map((row) => categoryOf(row.task))).size > 1;
@@ -509,6 +541,7 @@ export function MyDay({
             busy={disabled}
             onOpen={onOpen}
             onView={onView}
+            onDiaryAdded={onChanged}
             onSetStatus={editable ? onSetStatus : undefined}
             onSetCategory={onSetCategory}
             onSetPriority={editable ? onSetPriority : undefined}
@@ -582,6 +615,19 @@ export function MyDay({
                 <ImagePlus />
               </Button>
             )}
+            <Button
+              type="button"
+              variant={showDiary ? "secondary" : "ghost"}
+              size="icon-sm"
+              className="mr-1 text-muted-foreground"
+              aria-label="Diary updates"
+              title="Diary updates"
+              aria-expanded={showDiary}
+              aria-controls="day-diary-updates"
+              onClick={() => setShowDiary((value) => !value)}
+            >
+              <BookOpen aria-hidden="true" />
+            </Button>
             {onOpenDailyPage && (
               <Button
                 type="button"
@@ -716,6 +762,41 @@ export function MyDay({
         </div>
       )}
 
+      {diaryUpdates && (
+        <section id="day-diary-updates" aria-label="Diary updates" className="grid gap-2 rounded-lg border bg-card p-3">
+          <h2 className="flex items-center gap-2 font-semibold">
+            Diary updates <Count>{diaryUpdates.length}</Count>
+          </h2>
+          {diaryUpdates.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No diary updates for this day.</p>
+          ) : (
+            <ol className="divide-y">
+              {diaryUpdates.map((entry) => (
+                <li key={entry.id} className="grid min-w-0 gap-1 py-2 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-baseline gap-x-3">
+                    <time dateTime={entry.entryAtUtc} className="text-xs tabular-nums text-muted-foreground">
+                      {entry.localTime.slice(0, 5)}
+                    </time>
+                    {onOpenTask ? (
+                      <button
+                        type="button"
+                        className="break-words text-left text-sm font-medium hover:underline"
+                        onClick={() => onOpenTask(entry.taskId)}
+                      >
+                        {entry.taskTitle}
+                      </button>
+                    ) : (
+                      <span className="break-words text-sm font-medium">{entry.taskTitle}</span>
+                    )}
+                  </div>
+                  <MarkdownPreview source={entry.markdown} links={links} compact className="text-sm" />
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
       {summary && (
         <MeetingsToday
           meetings={summary.meetings ?? []}
@@ -757,7 +838,7 @@ export function MyDay({
       {open.length === 0 && !sectioned ? (
         <EmptyState title={editable ? "Nothing chosen yet." : "Nothing was left open on this day."}>
           {day === today
-            ? "Pick from the suggestions below or add a task from its editor."
+            ? "Add a task from its editor."
             : editable
               ? "Carry tasks over or add them from a task's editor."
               : "Finished tasks are listed below."}
@@ -907,6 +988,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onDiaryAdded={onChanged}
                 onSetStatus={editable ? onSetStatus : undefined}
                 onSetCategory={onSetCategory}
                 onSetPriority={editable ? onSetPriority : undefined}
@@ -916,7 +998,26 @@ export function MyDay({
         </details>
       )}
 
-      {day === today && shownSuggestions.length === 0 && (
+      {day === today && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || currentSuggestions?.status === "loading"}
+            onClick={() => void getSuggestions(day)}
+          >
+            <Lightbulb />
+            {currentSuggestions?.status === "loading" ? "Getting suggestions…" : "Get suggestions"}
+          </Button>
+        </div>
+      )}
+      {day === today && currentSuggestions?.status === "error" && (
+        <p className="px-1 text-sm text-destructive" role="alert">
+          {currentSuggestions.message}
+        </p>
+      )}
+      {day === today && currentSuggestions?.status === "ready" && shownSuggestions.length === 0 && (
         <p className="inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground" role="status">
           <Lightbulb className="size-3.5" />
           {focus && suggestions.length > 0 ? `No ${focus.toLowerCase()} suggestions right now.` : "No suggestions right now."}
@@ -939,6 +1040,7 @@ export function MyDay({
                 busy={disabled}
                 onOpen={onOpen}
                 onView={onView}
+                onDiaryAdded={onChanged}
                 onSetPriority={onSetPriority}
                 badge={<Badge variant="outline">{reasonText[item.reason] ?? item.reason}</Badge>}
               >
@@ -948,7 +1050,7 @@ export function MyDay({
                   size="sm"
                   disabled={disabled}
                   aria-label={`Add ${item.task.title} to My Day`}
-                  onClick={() => void add(item.task.id)}
+                  onClick={() => void add(day, item.task.id)}
                 >
                   <Plus />
                   Add
@@ -1008,6 +1110,7 @@ function DayRow({
   busy,
   onOpen,
   onView,
+  onDiaryAdded,
   onSetStatus,
   onSetCategory,
   onSetPriority,
@@ -1028,6 +1131,7 @@ function DayRow({
   onSetStatus?: (task: TaskResponse, status: string) => void;
   onSetCategory?: (task: TaskResponse, category: Category) => void;
   onSetPriority?: (task: TaskResponse, priority: string) => void;
+  onDiaryAdded: () => void;
   /** My Day sections to offer in the context menu; omitted when there are none or the day is read-only. */
   sections?: readonly DaySection[];
   sectionId?: string | null;
@@ -1047,6 +1151,7 @@ function DayRow({
         onSetStatus={onSetStatus}
         onSetCategory={onSetCategory}
         onSetPriority={onSetPriority}
+        onDiaryAdded={onDiaryAdded}
         sections={sections}
         sectionId={sectionId}
         onSetSection={onSetSection}
