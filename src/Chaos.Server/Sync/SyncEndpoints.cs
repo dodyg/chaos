@@ -57,6 +57,11 @@ public static class SyncEndpoints
             provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ServerChangeWriter>(),
             provider.GetRequiredService<SpaceMembershipCache>(), provider.GetRequiredService<IStreamNotifier>(),
             provider.GetRequiredService<IOptions<SharingOptions>>().Value));
+        services.AddScoped<IAgentWorkReads, EfAgentWorkReads>();
+        services.AddScoped<IAgentPush>(provider => provider.GetRequiredService<SyncService>());
+        services.AddScoped(provider => new AgentWorkService(provider.GetRequiredService<IAgentWorkReads>(),
+            provider.GetRequiredService<IAgentPush>(), provider.GetRequiredService<AgentService>(),
+            provider.GetRequiredService<ServerChangeWriter>(), provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<AgentTools>();
         services.AddHostedService<ClaimExpiryService>();
         return services;

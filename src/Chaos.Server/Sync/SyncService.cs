@@ -18,7 +18,7 @@ public sealed class SyncService(
     IOptions<SyncOptions> options,
     SyncBroadcaster broadcaster,
     SyncKindCatalog kinds,
-    SpaceMembershipCache memberships) : ISyncPush
+    SpaceMembershipCache memberships) : ISyncPush, IAgentPush
 {
     private readonly SyncPushEngine _engine = new(new EfSyncPushStore(db), new EfStreamNotifier(db, broadcaster), clock, options.Value, kinds, memberships);
 
@@ -99,6 +99,10 @@ public sealed class SyncService(
             (_, _) => Task.FromResult(new PreparedPush(incoming)), ct);
         return result.Outcome ?? throw new AgentUnavailableException(result.Refusal);
     }
+
+    Task<(PushOutcome? Outcome, string? Refusal)> IAgentPush.PushAsAgentAsync(Guid agentId, IReadOnlyList<IncomingChange> incoming, CancellationToken ct) =>
+        PushCoreAsync(Guid.Empty, Guid.Empty, LatestClientSchema, SyncProtocol.Version2, agentId,
+            (_, _) => Task.FromResult(new PreparedPush(incoming)), ct);
 
     /// <summary>Why the service could not act for an agent: gone, paused, or not a member of any live space.</summary>
     public sealed class AgentUnavailableException(string? reason) : InvalidOperationException($"The agent cannot act: {reason}.")
