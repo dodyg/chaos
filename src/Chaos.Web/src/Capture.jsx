@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { BookOpen, ChevronLeft, ListTodo, Plus, StickyNote, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,10 +8,17 @@ import { useSubmissionId } from "./PlanningViews.jsx";
 import { spaceOf } from "./TaskViews.jsx";
 import { MarkdownField } from "./MarkdownField.jsx";
 
+const kinds = {
+  task: { label: "Task", heading: "New task", Icon: ListTodo },
+  pad: { label: "Pad note", heading: "Personal pad", Icon: StickyNote },
+  daily: { label: "Daily page", heading: "Daily page entry", Icon: BookOpen },
+};
+
 export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCancel, onSubmit }) {
   const dialog = useRef(null);
   const [idFor] = useSubmissionId();
-  const [kind, setKind] = useState(hasWritableList ? "task" : "pad");
+  // null shows the chooser; picking a kind opens its form.
+  const [kind, setKind] = useState(null);
   const [markdown, setMarkdown] = useState("");
   const [error, setError] = useState(null);
   const [title, setTitle] = useState("");
@@ -39,20 +46,36 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
     <dialog ref={dialog} className="composer" aria-labelledby="capture-heading" onCancel={onCancel}>
       <form onSubmit={submit}>
         <div className="composer-heading">
-          <h2 id="capture-heading">Capture</h2>
+          {kind && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="icon-button"
+              aria-label="Back to capture choices"
+              onClick={() => {
+                setKind(null);
+                setError(null);
+              }}
+            >
+              <ChevronLeft />
+            </Button>
+          )}
+          <h2 id="capture-heading">{kind ? kinds[kind].heading : "Capture"}</h2>
           <Button type="button" variant="ghost" size="icon" className="icon-button" aria-label="Close" onClick={onCancel}>
             <X />
           </Button>
         </div>
-        <Label htmlFor="capture-kind">Save to</Label>
-        <select id="capture-kind" className="capture-kind" value={kind} onChange={(event) => setKind(event.target.value)}>
-          <option value="task" disabled={!hasWritableList}>
-            Task list
-          </option>
-          <option value="pad">Personal pad</option>
-          <option value="daily">Today's daily page</option>
-        </select>
-        {kind === "task" ? (
+        {!kind ? (
+          <div className="capture-choices">
+            {Object.entries(kinds).map(([key, { label, Icon }]) => (
+              <button key={key} type="button" disabled={key === "task" && !hasWritableList} onClick={() => setKind(key)}>
+                <Icon size={30} />
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : kind === "task" ? (
           <>
             <Label htmlFor="title">Title</Label>
             <Input
@@ -100,22 +123,24 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
             <MarkdownField
               id="capture-text"
               label={kind === "pad" ? "Note" : "Daily page entry"}
-              rows={5}
+              rows={9}
               value={markdown}
               onChange={setMarkdown}
               required
             />
           </div>
         )}
-        {error && (
+        {kind && error && (
           <p className="form-error" role="alert">
             {error}
           </p>
         )}
-        <Button className="mobile-action" disabled={disabled || (kind === "task" ? !title.trim() || !list : !markdown.trim())}>
-          <Plus size={20} />
-          {kind === "task" ? "Add task" : kind === "pad" ? "Save note" : "Append entry"}
-        </Button>
+        {kind && (
+          <Button className="mobile-action" disabled={disabled || (kind === "task" ? !title.trim() || !list : !markdown.trim())}>
+            <Plus size={20} />
+            {kind === "task" ? "Add task" : kind === "pad" ? "Save note" : "Append entry"}
+          </Button>
+        )}
       </form>
     </dialog>
   );

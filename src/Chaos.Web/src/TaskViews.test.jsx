@@ -547,11 +547,17 @@ test("quick capture keeps a daily draft and its request ID while retrying", asyn
     />,
   );
   try {
-    const select = view.host.querySelector("#capture-kind");
-    await act(async () => {
-      select.value = "daily";
-      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    const choices = [...view.host.querySelectorAll(".capture-choices button")];
+    assert.deepEqual(
+      choices.map((choice) => [choice.textContent.trim(), choice.disabled]),
+      [
+        ["Task", true],
+        ["Pad note", false],
+        ["Daily page", false],
+      ],
+    );
+    assert.equal(view.host.querySelector("textarea"), null);
+    await act(async () => choices[2].click());
     const field = view.host.querySelector("textarea");
     await act(async () => {
       const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");

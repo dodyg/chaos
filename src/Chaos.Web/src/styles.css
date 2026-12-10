@@ -1140,8 +1140,7 @@ h2 {
   font-weight: 650;
 }
 
-.task-conversation textarea,
-.capture-kind {
+.task-conversation textarea {
   display: block;
   width: 100%;
   padding: 8px;
@@ -1370,4 +1369,38 @@ h2 {
 }
 .theme-swatch-account {
   background: linear-gradient(135deg, var(--background) 50%, var(--primary) 50%);
+}
+
+.composer-heading h2 {
+  flex: 1;
+}
+.capture-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+.capture-choices button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 96px;
+  padding: 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+.capture-choices button:hover:not(:disabled),
+.capture-choices button:focus-visible {
+  background: var(--accent);
+  border-color: var(--primary);
+}
+.capture-choices button:disabled {
+  opacity: 0.4;
 }
