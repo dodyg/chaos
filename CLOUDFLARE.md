@@ -1585,6 +1585,9 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     `eng/cloudflare-schema.ps1`) and `src/Chaos.Cloudflare/README.md` use `cf`; `wrangler.jsonc` stays until a real `cf deploy` has been checked,
     and `cf` has no D1 export, so backups use `npx wrangler d1 export`. Earlier notes in this file name the Wrangler commands of their day.
     Checked: conformance against `cf dev` 148 of 148, the changed scripts, `cf deploy --dry-run --mode staging`.
+    First `cf deploy --mode staging` (after `cf auth login`, a browser approval by the owner): version `82ab1e43`, bindings and both cron triggers as
+    before; the three secrets (`CHAOS_COOKIE_KEY`, `CHAOS_BLOB_MASTER_KEY`, `CHAOS_EMAIL_API_TOKEN`) were kept, `/health/ready`, `/signin`, `/app/` and the
+    OAuth metadata answer 200 and `/v1/account` without a token 401. The Durable Object classes needed no migration step. `wrangler.jsonc` was not removed.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
