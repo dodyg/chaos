@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "XmlEssentials": {
+        "type": "Direct",
+        "requested": "[1.0.2, )",
+        "resolved": "1.0.2",
+        "contentHash": "FCzqqSVDf9gRhxllPvrmEiGdAN2kkCuKDBxxYUq77zwbSGQcj3EloOmIt3/kK3tzyiFsDaNV0vAiB7CQSxSuCg=="
+      }
+    },
+    "net11.0/win-x64": {}
+  }
+}

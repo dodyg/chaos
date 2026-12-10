@@ -205,7 +205,7 @@ internal sealed class DesktopComposition : IDisposable
 
             // RSS reader: device-local subscriptions, fetched on the person's interval (default 10 minutes).
             var feedSearch = Own(new FeedSearchIndex(Path.Combine(dataRoot, "feed-index")));
-            _feedRefresher = new FeedRefresher(store, Own(new HttpFeedFetcher()), new RocketFeedParser(), feedSearch, clock);
+            _feedRefresher = new FeedRefresher(store, Own(new HttpFeedFetcher()), new XmlFeedParser(), feedSearch, clock);
             _feedCommands = new FeedCommands(store, new RocketOpmlReader(), feedSearch, ids, clock);
             var feedScheduler = Own(new FeedRefreshScheduler(_feedRefresher, clock, jobRuns));
 

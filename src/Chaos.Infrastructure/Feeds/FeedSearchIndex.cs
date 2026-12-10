@@ -1,7 +1,7 @@
 using System.Text;
 using Chaos.Application.Abstractions;
 using Chaos.Application.Contracts;
-using Rocket.Syndication.Parsing;
+using Chaos.Feeds;
 using Rowles.LeanCorpus.Analysis.Analysers;
 using Rowles.LeanCorpus.Document;
 using Rowles.LeanCorpus.Document.Fields;
@@ -59,7 +59,7 @@ public sealed class FeedSearchIndex : IFeedSearch, IDisposable
         var text = new StringBuilder(item.Title).Append(' ').Append(item.FeedTitle).Append(' ').Append(item.Author).Append(' ');
         if (!string.IsNullOrEmpty(item.Html))
         {
-            text.Append(HtmlUtils.StripHtml(item.Html));
+            text.Append(FeedHtml.StripHtml(item.Html));
         }
 
         var document = new LeanDocument();

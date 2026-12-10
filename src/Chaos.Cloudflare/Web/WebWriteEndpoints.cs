@@ -9,7 +9,7 @@ using SharpFlare;
 namespace Chaos.Cloudflare.Web;
 
 /// <summary>
-/// The PWA's POST routes of <c>/v1/web</c> (feed follow and unfollow are dropped). The Worker checks the session and the antiforgery header,
+/// The PWA's POST routes of <c>/v1/web</c> The Worker checks the session and the antiforgery header,
 /// then hands the request to the account's <c>PushDO</c>, so a web write is one of the account's pushes (one at a time, CLOUDFLARE.md 3.4). The object
 /// authenticates again, because a stub carries only the original request, and runs Core's <c>WebTaskWrites</c> over the D1 stores.
 /// </summary>
@@ -30,7 +30,9 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/tasks/:id/reopen", Forward)
         .Post("/v1/web/tasks/:id/plan-today", Forward)
         .Post("/v1/web/tasks/:id/add-to-my-day", Forward)
-        .Post("/v1/web/tasks/:id/remove-from-my-day", Forward);
+        .Post("/v1/web/tasks/:id/remove-from-my-day", Forward)
+        .Post("/v1/web/feeds/follow", Forward)
+        .Post("/v1/web/feeds/:id/unfollow", Forward);
 
     private static async Task<CfResponse> Forward(CfRouteContext ctx)
     {
@@ -82,6 +84,8 @@ internal static class WebWriteEndpoints
                     await Body(request, ServerJsonContext.Default.WebDelegationResponse, body => writes.RespondAsync(who, task, link, body, default)),
                 ["v1", "web", "pad"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: false, default)),
                 ["v1", "web", "pages", "daily", "append"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: true, default)),
+                ["v1", "web", "feeds", "follow"] => await Body(request, ServerJsonContext.Default.WebFollowFeed, body => writes.FollowFeedAsync(who, body, default)),
+                ["v1", "web", "feeds", var id, "unfollow"] when Guid.TryParse(id, out var feed) => await writes.UnfollowFeedAsync(who, feed, default),
                 ["v1", "web", "tasks", var id, var action] when Guid.TryParse(id, out var task) && Action(action) is { } kind => await writes.ActAsync(who, task, kind, default),
                 _ => WriteOutcome.NotFound,
             };

@@ -117,11 +117,7 @@ Worker never calls `TimeZoneInfo.FindSystemTimeZoneById` or `CreateCustomTimeZon
 - The 7 `Chaos.Domain` files that use `TimeZoneInfo` change, and so do the call sites in `Chaos.Server`
   (`SavedViewMatch` and others), which S2's list names. Record the binary size of the table when it exists.
 
-**Dropped features** (rule 11 in section 0):
-
-| Feature | Why | Proof | Endpoints |
-| --- | --- | --- | --- |
-| Feeds (RSS and Atom reading) | Any use of `System.Xml` stops the module from loading on NetWasm 0.16.0 (`wasi:filesystem` import). `Rocket.Syndication` needs it. | [S1](docs/cloudflare-spikes.md) | GET `/v1/web/feeds`, GET `/v1/web/feeds/{id}/articles`, POST `/v1/web/feeds/follow`, POST `/v1/web/feeds/{id}/unfollow` answer `501` |
+**Dropped features** (rule 11 in section 0): none now. Feeds (RSS and Atom reading) were dropped on 2026-12-08 because `Rocket.Syndication` needs `System.Xml`, which stops the module from loading on NetWasm 0.16.0 ([S1](docs/cloudflare-spikes.md)). They came back on 2026-12-10: the parser is now `Chaos.Feeds` on XmlEssentials (no `System.Xml`), proved by [S10](docs/cloudflare-spikes.md) and shared by Chaos.Server, the desktop and the Worker.
 
 ---
 
@@ -1601,7 +1597,7 @@ The source files are under `src/Chaos.Server/`. Tick each route when its conform
 | Well-known | GET `/.well-known/oauth-protected-resource`, GET `/.well-known/oauth-protected-resource/mcp` (+ AS metadata) | `Auth/McpAuth.cs` | CF13 |
 | Web session (`/v1/web`) | GET `/session`, GET `/events`, POST `/signout` | `Web/WebSession.cs`, `Web/WebEvents.cs` | CF6, CF9 |
 | Web reads (`/v1/web`) | GET `/appearance`, `/assigned`, `/attachments/{id}`, `/calendar`, `/lists`, `/lists/{id}/tasks`, `/pad`, `/pad/{id}`, `/pages`, `/pages/{id}`, `/search`, `/standard-views/{name}`, `/tasks/{id}`, `/today`, `/views`, `/views/{id}`, `/week` | `Web/WebReadEndpoints.cs` | CF7 (attachments CF12) |
-| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | **dropped** (501 on the Worker, section 1.4) |
+| Web feeds (`/v1/web`) | GET `/feeds`, GET `/feeds/{id}/articles`, POST `/feeds/follow`, POST `/feeds/{id}/unfollow` | `Web/WebFeeds.cs` | `Web/WebReadEndpoints.cs` (list, articles through `fetch`), `Web/WebWriteEndpoints.cs` (follow, unfollow in the push Durable Object); parser `Chaos.Feeds` (S10) |
 | Web writes (`/v1/web`) | POST `/pad`, `/pages/daily/append`, `/tasks`, `/tasks/{id}/delegations/{delegation}/respond`, `/tasks/{id}/edit`, `/tasks/{id}/reply`, `/today/carry`, `/today/move` | `Web/WebTaskWrites.cs` | CF10 |
 | Account (`/v1`) | POST `/devices`, GET `/account`, POST `/account/bind`, DELETE `/account`, DELETE `/devices/{id}` | `Api/ServiceEndpoints.cs`, `Api/AccountDeletion.cs` | CF8, CF11 |
 | Sync v1 (`/v1/sync`) | POST `/push`, POST `/calendar-cache`, GET `/pull`, GET `/snapshot`, GET `/events` | `Sync/SyncEndpoints.cs`, `Sync/SyncEvents.cs` | CF8, CF9, CF14 |

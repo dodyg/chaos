@@ -8,7 +8,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Ical.Net" />
-    <PackageReference Include="Rocket.Syndication" />
     <PackageReference Include="Rocket.OPML" />
     <PackageReference Include="LeanCorpus" />
     <PackageReference Include="SkiaSharp" />
@@ -21,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Chaos.Application\Chaos.Application.csproj" />
     <ProjectReference Include="..\Chaos.FeedSources\Chaos.FeedSources.csproj" />
+    <ProjectReference Include="..\Chaos.Feeds\Chaos.Feeds.csproj" />
     <ProjectReference Include="..\Chaos.Domain\Chaos.Domain.csproj" />
     <ProjectReference Include="..\Chaos.Sync\Chaos.Sync.csproj" />
   </ItemGroup>

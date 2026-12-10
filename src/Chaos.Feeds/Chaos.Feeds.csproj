@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- RSS and Atom parsing on XmlEssentials (no System.Xml), shared by the server, the desktop and the Cloudflare Worker.
+       It references nothing else of Chaos, so it also compiles for net11.0-netwasm. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="XmlEssentials" />
+  </ItemGroup>
+
+</Project>

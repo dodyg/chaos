@@ -3,7 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Rocket.Syndication" />
     <ProjectReference Include="..\Chaos.Application\Chaos.Application.csproj" />
+    <ProjectReference Include="..\Chaos.Feeds\Chaos.Feeds.csproj" />
   </ItemGroup>
 </Project>

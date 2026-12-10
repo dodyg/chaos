@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,8 +22,9 @@
     <PackageVersion Include="TUnit" Version="1.81.16" />
     <!-- Calendar feeds (PLAN2 P5): ICS parsing and recurrence expansion. -->
     <PackageVersion Include="Ical.Net" Version="5.2.4" />
-    <!-- RSS reader: RSS/Atom parsing and OPML import, both by the repository owner. -->
-    <PackageVersion Include="Rocket.Syndication" Version="0.1.0" />
+    <!-- RSS reader: OPML import by the repository owner. RSS/Atom parsing is Chaos.Feeds on XmlEssentials. -->
+    <!-- RSS/Atom parsing without System.Xml (the Worker cannot load System.Xml on NetWasm): CloudNimble XmlEssentials, MIT. -->
+    <PackageVersion Include="XmlEssentials" Version="1.0.2" />
     <PackageVersion Include="Rocket.OPML" Version="0.1.0-alpha" />
     <!-- RSS reader full-text search: embedded index of the articles. -->
     <PackageVersion Include="LeanCorpus" Version="4.0.2" />
@@ -30,6 +32,8 @@
     <PackageVersion Include="SkiaSharp" Version="4.156.1" />
     <!-- OS-protected secret store (DPAPI) for calendar feed addresses (PLAN2 P5). -->
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
+    <!-- Transitive pin (via OpenIddict): GHSA-jhxf-6qff-p2jg, fixed in 11.0.1. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <!-- Online service (PLAN2 P12). Aspire orchestrates local development from the start
          (decisions 2026-11-18). The server uses EF Core (PLAN2 §8.1); the client never does. -->
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />

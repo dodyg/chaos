@@ -5,8 +5,20 @@
       "chaos.domain": {
         "type": "Project"
       },
+      "chaos.feeds": {
+        "type": "Project",
+        "dependencies": {
+          "XmlEssentials": "[1.0.2, )"
+        }
+      },
       "chaos.sync": {
         "type": "Project"
+      },
+      "XmlEssentials": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.2, )",
+        "resolved": "1.0.2",
+        "contentHash": "FCzqqSVDf9gRhxllPvrmEiGdAN2kkCuKDBxxYUq77zwbSGQcj3EloOmIt3/kK3tzyiFsDaNV0vAiB7CQSxSuCg=="
       }
     },
     "net11.0/win-x64": {}

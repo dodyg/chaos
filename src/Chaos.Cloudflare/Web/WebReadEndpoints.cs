@@ -15,6 +15,7 @@ namespace Chaos.Cloudflare.Web;
 [JsonSerializable(typeof(IReadOnlyList<WebNote>))]
 [JsonSerializable(typeof(IReadOnlyList<WebPage>))]
 [JsonSerializable(typeof(IReadOnlyList<WebSavedView>))]
+[JsonSerializable(typeof(IReadOnlyList<WebFeed>))]
 [JsonSerializable(typeof(DetailBody))]
 internal partial class WebReadJsonContext : JsonSerializerContext;
 
@@ -41,10 +42,8 @@ internal static class WebReadEndpoints
                 ? Ok(await model.StandardViewAsync(scope, view, offset, default), ServerJsonContext.Default.WebStandardViewPage)
                 : NotFound))
         .Get("/v1/web/appearance", ctx => Scoped(ctx, async (model, scope) => Ok(await model.AppearanceAsync(scope.Account, default), ServerJsonContext.Default.WebAppearance)))
-        .Get("/v1/web/feeds", ctx => FeedsDropped(ctx, write: false))
-        .Get("/v1/web/feeds/:id/articles", ctx => FeedsDropped(ctx, write: false))
-        .Post("/v1/web/feeds/follow", ctx => FeedsDropped(ctx, write: true))
-        .Post("/v1/web/feeds/:id/unfollow", ctx => FeedsDropped(ctx, write: true))
+        .Get("/v1/web/feeds", ctx => Scoped(ctx, async (model, scope) => Ok(await model.FeedsAsync(scope.AccountId, default), WebReadJsonContext.Default.IReadOnlyListWebFeed)))
+        .Get("/v1/web/feeds/:id/articles", ctx => Scoped(ctx, (model, scope) => FeedArticles(ctx, model, scope)))
         .Get("/v1/web/lists", ctx => Scoped(ctx, async (model, scope) => Ok(await model.ListsAsync(scope, default), ServerJsonContext.Default.WebLists)))
         .Get("/v1/web/views", ctx => Scoped(ctx, async (model, scope) => Ok(await model.SavedViewsAsync(scope, default), WebReadJsonContext.Default.IReadOnlyListWebSavedView)))
         .Get("/v1/web/views/:id", ctx => Scoped(ctx, async (model, scope) =>
@@ -92,13 +91,27 @@ internal static class WebReadEndpoints
     private static int? Offset(CfRouteContext ctx) =>
         ctx.Request.Query.GetValueOrDefault("offset") is not { Length: > 0 } text ? 0 : int.TryParse(text, out var offset) ? offset : null;
 
-    /// <summary>Feeds are not offered on the Worker (CLOUDFLARE.md 1.4): reading RSS and Atom needs System.Xml, which NetWasm cannot load. A signed-in person is told so.</summary>
-    private static async Task<CfResponse> FeedsDropped(CfRouteContext ctx, bool write)
+    /// <summary>Downloads the feed with <c>fetch</c> and lists its newest articles, as Chaos.Server does: the same parser (Chaos.Feeds) and the same address rules.</summary>
+    private static async Task<CfResponse> FeedArticles(CfRouteContext ctx, WebReadModel model, ReadScope scope)
     {
-        var (caller, refusal) = await WebSessions.RequireAsync(ctx, Clock, write);
-        return caller is null
-            ? refusal!
-            : WebSessions.Finish(ProblemResults.Problem(501, "Feeds are not available on this service.", "feeds-unavailable"), caller);
+        if (!Id(ctx, out var id) || await model.FeedAddressAsync(scope.AccountId, id, default) is not { } url)
+        {
+            return NotFound;
+        }
+
+        try
+        {
+            var text = await CloudflareFeedFetcher.FetchAsync(url);
+            return Ok(new WebFeedArticles(WebFeedArticleReader.Read(text)), ServerJsonContext.Default.WebFeedArticles);
+        }
+        catch (FeedProblemException error)
+        {
+            return ProblemResults.Problem(422, error.Message);
+        }
+        catch (Chaos.Feeds.FeedFormatException error)
+        {
+            return ProblemResults.Problem(422, error.Message);
+        }
     }
 
     private static async Task<CfResponse> Scoped(CfRouteContext ctx, Func<WebReadModel, ReadScope, Task<CfResponse>> handler)

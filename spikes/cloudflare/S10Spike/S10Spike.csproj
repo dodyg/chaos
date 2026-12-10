@@ -1,0 +1,11 @@
+<Project Sdk="SharpFlare.Sdk">
+  <!-- S10: does XmlEssentials (no System.Xml) load and parse RSS and Atom under NetWasm? -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-netwasm</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Chaos.Feeds/Chaos.Feeds.csproj" />
+  </ItemGroup>
+</Project>

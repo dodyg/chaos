@@ -1,15 +1,14 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Xml;
 using Chaos.Application.Abstractions;
+using Chaos.Feeds;
 using Chaos.Infrastructure.Feeds;
-using HtmlUtils = Rocket.Syndication.Parsing.HtmlUtils;
 
 namespace Chaos.Server.Web;
 
 
 /// <summary>Reads publisher data on demand. The transport can connect only to public addresses.</summary>
-internal sealed class WebFeedSource(IFeedFetcher fetcher, IFeedParser parser)
+internal sealed class WebFeedSource(IFeedFetcher fetcher)
 {
     internal static HttpFeedFetcher CreateFetcher() => new(new HttpClient(new SocketsHttpHandler
     {
@@ -25,34 +24,15 @@ internal sealed class WebFeedSource(IFeedFetcher fetcher, IFeedParser parser)
         if (!IsFeedAddress(url))
             throw new FeedReaderException("That feed address is not available from the web reader.");
         var result = await fetcher.FetchAsync(url, null, null, ct);
-        ValidateXml(result.Text ?? "", ct);
-        return [.. parser.Parse(result.Text ?? "").Items.OrderByDescending(item => item.PublishedUtc)
-            .DistinctBy(item => item.ExternalId).Take(50).Select(item => new WebFeedArticle(
-                Cap(item.ExternalId, 512), Cap(item.Title, 300), Link(item.Link), item.PublishedUtc,
-                item.Html is { } html ? Cap(HtmlUtils.StripHtml(html)?.Trim() ?? "", 500) : null))];
-    }
-
-    private static void ValidateXml(string text, CancellationToken ct)
-    {
         try
         {
-            using var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            while (reader.Read())
-            {
-                ct.ThrowIfCancellationRequested();
-                if (reader.Depth > 64) throw new FeedReaderException("That feed is nested too deeply.");
-            }
+            return WebFeedArticleReader.Read(result.Text ?? "");
         }
-        catch (XmlException)
+        catch (FeedFormatException error)
         {
-            throw new FeedReaderException("That address did not return valid feed XML.");
+            throw new FeedReaderException(error.Message, error);
         }
     }
-
-    private static string Cap(string value, int length) => value.Length <= length ? value : value[..length];
-
-    private static string? Link(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && IsFeedAddress(uri)
-        ? uri.AbsoluteUri : null;
 
     internal static bool IsFeedAddress(Uri uri) => WebFeedAddress.IsFeedAddress(uri);
 
