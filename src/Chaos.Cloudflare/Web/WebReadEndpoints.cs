@@ -91,7 +91,7 @@ internal static class WebReadEndpoints
     private static int? Offset(CfRouteContext ctx) =>
         ctx.Request.Query.GetValueOrDefault("offset") is not { Length: > 0 } text ? 0 : int.TryParse(text, out var offset) ? offset : null;
 
-    /// <summary>Downloads the feed with <c>fetch</c> and lists its newest articles, as Chaos.Server does: the same parser (Chaos.Feeds) and the same address rules.</summary>
+    /// <summary>Downloads the feed with <c>fetch</c> and lists its newest articles, as Chaos.Server does: the same parser (Rocket.Syndication) and the same address rules.</summary>
     private static async Task<CfResponse> FeedArticles(CfRouteContext ctx, WebReadModel model, ReadScope scope)
     {
         if (!Id(ctx, out var id) || await model.FeedAddressAsync(scope.AccountId, id, default) is not { } url)
@@ -108,7 +108,7 @@ internal static class WebReadEndpoints
         {
             return ProblemResults.Problem(422, error.Message);
         }
-        catch (Chaos.Feeds.FeedFormatException error)
+        catch (WebFeedFormatException error)
         {
             return ProblemResults.Problem(422, error.Message);
         }

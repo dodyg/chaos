@@ -17,4 +17,6 @@
     <ProjectReference Include="..\..\src\Chaos.Sync\Chaos.Sync.csproj" />
   </ItemGroup>
 
+  <Import Project="$(MSBuildThisFileDirectory)..\..\eng\XmlEssentialsNet10.targets" />
+
 </Project>

@@ -262,6 +262,11 @@
           "TUnit.Core": "1.81.16"
         }
       },
+      "XmlEssentials": {
+        "type": "Transitive",
+        "resolved": "1.0.2",
+        "contentHash": "FCzqqSVDf9gRhxllPvrmEiGdAN2kkCuKDBxxYUq77zwbSGQcj3EloOmIt3/kK3tzyiFsDaNV0vAiB7CQSxSuCg=="
+      },
       "chaos.application": {
         "type": "Project",
         "dependencies": {
@@ -295,7 +300,7 @@
         "type": "Project",
         "dependencies": {
           "Chaos.Application": "[0.2.1, )",
-          "Rocket.Syndication": "[0.1.0, )"
+          "Rocket.Syndication": "[0.2.0, )"
         }
       },
       "chaos.infrastructure": {
@@ -308,8 +313,7 @@
           "Ical.Net": "[5.2.4, )",
           "LeanCorpus": "[4.0.2, )",
           "Microsoft.Data.Sqlite": "[11.0.0, )",
-          "Rocket.OPML": "[0.1.0-alpha, )",
-          "Rocket.Syndication": "[0.1.0, )",
+          "Rocket.OPML": "[0.2.0, )",
           "SkiaSharp": "[4.156.1, )"
         }
       },
@@ -372,23 +376,25 @@
       },
       "Rocket.OPML": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-alpha, )",
-        "resolved": "0.1.0-alpha",
-        "contentHash": "CdiRzmC1gnrKgiN+ALVAqW5HWL78CbdBFA6gmUTrFXKqFe6YxgIJuVDaKpwyK8arYoQamJTDan1pPjsOTgje8Q==",
+        "requested": "[0.2.0, )",
+        "resolved": "0.2.0",
+        "contentHash": "8hUM4HTVGUsnozI84tAYmUKw6lRGRMb0tTk6G/zm3rQPOleDVjgEmfzOarIPSyCHzzXcKrCb93hjlpMHwyuxKw==",
         "dependencies": {
-          "Microsoft.Extensions.Http": "9.0.0"
+          "Microsoft.Extensions.Http": "9.0.0",
+          "XmlEssentials": "1.0.2"
         }
       },
       "Rocket.Syndication": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0, )",
-        "resolved": "0.1.0",
-        "contentHash": "fsuF4A16b+Hv6JsWEQOHdavH4ZteVlT6gXumMBauuD/7qmZi5ZWBpC1iPtIWMOXgNXtTaHp5Bcwyc14J83t4Kw==",
+        "requested": "[0.2.0, )",
+        "resolved": "0.2.0",
+        "contentHash": "uisoVI9wKZwwRhwRE1l2x1kPt0N1pZwGwOfBQOdchnMHx5uiE3J/eNg9q0KAYPcrYaz5dXQeB7o8nT6z6ej80Q==",
         "dependencies": {
           "Microsoft.Extensions.Http": "9.0.0",
           "Microsoft.Extensions.Http.Polly": "9.0.0",
           "Polly": "8.5.0",
-          "Polly.Extensions.Http": "3.0.0"
+          "Polly.Extensions.Http": "3.0.0",
+          "XmlEssentials": "1.0.2"
         }
       },
       "SkiaSharp": {

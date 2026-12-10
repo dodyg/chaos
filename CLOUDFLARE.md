@@ -117,7 +117,7 @@ Worker never calls `TimeZoneInfo.FindSystemTimeZoneById` or `CreateCustomTimeZon
 - The 7 `Chaos.Domain` files that use `TimeZoneInfo` change, and so do the call sites in `Chaos.Server`
   (`SavedViewMatch` and others), which S2's list names. Record the binary size of the table when it exists.
 
-**Dropped features** (rule 11 in section 0): none now. Feeds (RSS and Atom reading) were dropped on 2026-12-08 because `Rocket.Syndication` needs `System.Xml`, which stops the module from loading on NetWasm 0.16.0 ([S1](docs/cloudflare-spikes.md)). They came back on 2026-12-10: the parser is now `Chaos.Feeds` on XmlEssentials (no `System.Xml`), proved by [S10](docs/cloudflare-spikes.md) and shared by Chaos.Server, the desktop and the Worker.
+**Dropped features** (rule 11 in section 0): none now. Feeds (RSS and Atom reading) were dropped on 2026-12-08 because `Rocket.Syndication` needs `System.Xml`, which stops the module from loading on NetWasm 0.16.0 ([S1](docs/cloudflare-spikes.md)). They came back on 2026-12-10: `Rocket.Syndication` 0.2.0 replaced System.Xml with XmlEssentials and loads and parses RSS and Atom on NetWasm (spike `spikes/cloudflare/S10bSpike`, local `wrangler dev`, not yet deployed). Chaos.Server, the desktop and the Worker all parse with it.
 
 ---
 

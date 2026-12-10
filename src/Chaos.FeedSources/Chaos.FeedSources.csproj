@@ -4,6 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Chaos.Application\Chaos.Application.csproj" />
-    <ProjectReference Include="..\Chaos.Feeds\Chaos.Feeds.csproj" />
+    <PackageReference Include="Rocket.Syndication" />
   </ItemGroup>
 </Project>

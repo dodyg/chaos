@@ -15,4 +15,6 @@
     <ProjectReference Include="..\..\src\Chaos.Server.Core\Chaos.Server.Core.csproj" />
   </ItemGroup>
 
+  <Import Project="$(MSBuildThisFileDirectory)..\..\eng\XmlEssentialsNet10.targets" />
+
 </Project>

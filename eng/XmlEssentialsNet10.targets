@@ -1,0 +1,15 @@
+<Project>
+
+  <!-- Rocket.OPML 0.2.0 (and Rocket.Syndication 0.2.0) are built against the net10.0 build of XmlEssentials 1.0.2, assembly version 1.0.2.0.
+       The package's net11.0 build is stamped 1.0.0.0, so on net11.0 NuGet picks it and the runtime refuses to bind the 1.0.2.0 reference.
+       Ship the net10.0 DLL instead in every project that runs Rocket code. Delete this file and its imports once XmlEssentials
+       publishes a net11.0 build whose assembly version is 1.0.2.0 or higher. -->
+  <Target Name="UseNet10XmlEssentials" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <_XmlEssentialsNet11 Include="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.NuGetPackageId)' == 'XmlEssentials' And '%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)' == 'CloudNimble.XmlEssentials.dll'" />
+      <RuntimeCopyLocalItems Remove="@(_XmlEssentialsNet11)" />
+      <RuntimeCopyLocalItems Include="@(_XmlEssentialsNet11->Replace('lib\net11.0\', 'lib\net10.0\')->Replace('lib/net11.0/', 'lib/net10.0/'))" />
+    </ItemGroup>
+  </Target>
+
+</Project>

@@ -47,7 +47,7 @@ builder.Services.AddScoped<WebReadModel>();
 builder.Services.AddScoped<WebTaskWrites>();
 builder.Services.AddScoped<WebRecurrence>();
 builder.Services.AddSingleton<IFeedFetcher>(_ => WebFeedSource.CreateFetcher());
-builder.Services.AddScoped<IFeedParser, XmlFeedParser>();
+builder.Services.AddScoped<IFeedParser, RocketFeedParser>();
 builder.Services.AddScoped<WebFeedSource>();
 
 builder.Services.AddProblemDetails();

@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using Chaos.Application.Abstractions;
-using Chaos.Feeds;
 using Chaos.Infrastructure.Feeds;
 
 namespace Chaos.Server.Web;
@@ -28,7 +27,7 @@ internal sealed class WebFeedSource(IFeedFetcher fetcher)
         {
             return WebFeedArticleReader.Read(result.Text ?? "");
         }
-        catch (FeedFormatException error)
+        catch (WebFeedFormatException error)
         {
             throw new FeedReaderException(error.Message, error);
         }

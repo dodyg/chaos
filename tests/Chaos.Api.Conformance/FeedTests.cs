@@ -2,7 +2,7 @@ using System.Net;
 
 namespace Chaos.Api.Conformance;
 
-/// <summary>Feeds are served by Chaos.Server and by the Worker; both parse with Chaos.Feeds (XmlEssentials).</summary>
+/// <summary>Feeds are served by Chaos.Server and by the Worker; both parse with Rocket.Syndication.</summary>
 [Conformance]
 public sealed class FeedTests
 {

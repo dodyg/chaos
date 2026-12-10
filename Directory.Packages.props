@@ -22,10 +22,9 @@
     <PackageVersion Include="TUnit" Version="1.81.16" />
     <!-- Calendar feeds (PLAN2 P5): ICS parsing and recurrence expansion. -->
     <PackageVersion Include="Ical.Net" Version="5.2.4" />
-    <!-- RSS reader: OPML import by the repository owner. RSS/Atom parsing is Chaos.Feeds on XmlEssentials. -->
-    <!-- RSS/Atom parsing without System.Xml (the Worker cannot load System.Xml on NetWasm): CloudNimble XmlEssentials, MIT. -->
-    <PackageVersion Include="XmlEssentials" Version="1.0.2" />
-    <PackageVersion Include="Rocket.OPML" Version="0.1.0-alpha" />
+    <!-- RSS reader: RSS/Atom parsing and OPML import, both by the repository owner. -->
+    <PackageVersion Include="Rocket.Syndication" Version="0.2.0" />
+    <PackageVersion Include="Rocket.OPML" Version="0.2.0" />
     <!-- RSS reader full-text search: embedded index of the articles. -->
     <PackageVersion Include="LeanCorpus" Version="4.0.2" />
     <!-- Image editing and thumbnails (PLAN2 P9 follow-up): SkiaSharp, MIT. -->

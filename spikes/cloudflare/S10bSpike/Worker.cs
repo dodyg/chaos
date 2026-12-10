@@ -1,9 +1,10 @@
 using System.Text;
 using System.Text.Json;
-using Chaos.Feeds;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rocket.Syndication.Parsing;
 using SharpFlare;
 
-namespace S10Spike;
+namespace S10bSpike;
 
 [Worker]
 public sealed class Worker : WorkerEntrypoint
@@ -32,37 +33,31 @@ public sealed class Worker : WorkerEntrypoint
         </feed>
         """;
 
-    private static readonly CfRouter Router = new CfRouter()
-        .Get("/s10/rss", _ => Json(FeedParser.Parse(Rss)))
-        .Get("/s10/atom", _ => Json(FeedParser.Parse(Atom)))
-        .Get("/s10/bad", _ =>
-        {
-            try { FeedParser.Parse("<html><body/></html>"); return CfResponse.OkText("no error?"); }
-            catch (FeedFormatException e) { return CfResponse.OkText("FeedFormatException: " + e.Message); }
-        });
+    private static readonly FeedParserPipeline Pipeline = new([new RssFeedParser(), new AtomFeedParser()], NullLogger<FeedParserPipeline>.Instance);
 
-    private static CfResponse Json(FeedDocument feed)
+    private static readonly CfRouter Router = new CfRouter()
+        .Get("/s10b/rss", _ => Describe(Rss))
+        .Get("/s10b/atom", _ => Describe(Atom))
+        .Get("/s10b/bad", _ => Describe("<html><body/></html>"));
+
+    private static CfResponse Describe(string text)
     {
-        var ms = new MemoryStream();
-        using (var w = new Utf8JsonWriter(ms))
+        var result = Pipeline.Parse(text);
+        if (!result.IsSuccess || result.Feed is not { } feed)
         {
-            w.WriteStartObject();
-            w.WriteString("title", feed.Title);
-            w.WriteString("site", feed.SiteUrl);
-            w.WriteStartArray("entries");
-            foreach (var e in feed.Entries)
-            {
-                w.WriteStartObject();
-                w.WriteString("id", e.Id); w.WriteString("title", e.Title); w.WriteString("link", e.Link); w.WriteString("author", e.Author);
-                w.WriteString("published", e.PublishedUtc?.ToString("O")); w.WriteString("html", e.Html); w.WriteString("image", e.ImageUrl);
-                w.WriteString("enclosure", e.EnclosureUrl); w.WriteString("enclosureType", e.EnclosureType);
-                w.WriteString("text", FeedHtml.StripHtml(e.Html));
-                w.WriteEndObject();
-            }
-            w.WriteEndArray();
-            w.WriteEndObject();
+            return CfResponse.OkText("not a feed");
         }
-        return CfResponse.OkText(Encoding.UTF8.GetString(ms.ToArray()));
+
+        var sb = new StringBuilder();
+        sb.Append("title=").Append(feed.Title).Append(" link=").Append(feed.Link).Append(" items=").Append(feed.Items.Count);
+        foreach (var item in feed.Items)
+        {
+            sb.Append("\n- ").Append(item.Title).Append(" | ").Append(item.Id).Append(" | ").Append(item.PublishedDate?.ToString("O"))
+              .Append(" | ").Append(item.Content?.Html ?? item.Content?.PlainText)
+              .Append(" | enclosures=").Append(item.Enclosures.Count).Append(" | thumb=").Append(item.Media?.ThumbnailUrl);
+        }
+
+        return CfResponse.OkText(sb.ToString());
     }
 
     public override Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext ctx)

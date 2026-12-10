@@ -132,11 +132,6 @@
         "resolved": "11.0.0",
         "contentHash": "rveyIUtr/2aYv4J5EEZr+0+p5kXzEMYVwVr5o6Bvt3J86+uRjgKn7J2rw9uUdpGRHaVn9NqbZvhUkJOMD4N0tA=="
       },
-      "Microsoft.Bcl.Cryptography": {
-        "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
-      },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
         "resolved": "11.0.0",
@@ -964,6 +959,11 @@
           "TUnit.Core": "1.81.16"
         }
       },
+      "XmlEssentials": {
+        "type": "Transitive",
+        "resolved": "1.0.2",
+        "contentHash": "FCzqqSVDf9gRhxllPvrmEiGdAN2kkCuKDBxxYUq77zwbSGQcj3EloOmIt3/kK3tzyiFsDaNV0vAiB7CQSxSuCg=="
+      },
       "chaos.application": {
         "type": "Project",
         "dependencies": {
@@ -987,7 +987,7 @@
         "type": "Project",
         "dependencies": {
           "Chaos.Application": "[0.2.1, )",
-          "Rocket.Syndication": "[0.1.0, )"
+          "Rocket.Syndication": "[0.2.0, )"
         }
       },
       "chaos.infrastructure": {
@@ -1000,8 +1000,7 @@
           "Ical.Net": "[5.2.4, )",
           "LeanCorpus": "[4.0.2, )",
           "Microsoft.Data.Sqlite": "[11.0.0, )",
-          "Rocket.OPML": "[0.1.0-alpha, )",
-          "Rocket.Syndication": "[0.1.0, )",
+          "Rocket.OPML": "[0.2.0, )",
           "SkiaSharp": "[4.156.1, )"
         }
       },
@@ -1028,7 +1027,8 @@
         "type": "Project",
         "dependencies": {
           "Chaos.Domain": "[0.2.1, )",
-          "Chaos.Sync": "[0.2.1, )"
+          "Chaos.Sync": "[0.2.1, )",
+          "Rocket.Syndication": "[0.2.0, )"
         }
       },
       "chaos.servicedefaults": {
@@ -1085,6 +1085,12 @@
         "requested": "[4.0.2, )",
         "resolved": "4.0.2",
         "contentHash": "3a3Jf2NNcjKgCIL4nd95dyLORCd/15/T5GNFpnOrT950/NYUL33tv2Fudhd/I7k0rBTm1NZ4bGN3C757aCAetg=="
+      },
+      "Microsoft.Bcl.Cryptography": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "FC0dFwWQH1P+oaCaHLT0pBYqzkHxEK0O7Ad1faVKx480/BFVw1t3a7q5pmWPVH/DqOsV8F+G+/BViy4oisbTAg=="
       },
       "Microsoft.Data.Sqlite": {
         "type": "CentralTransitive",
@@ -1245,23 +1251,25 @@
       },
       "Rocket.OPML": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-alpha, )",
-        "resolved": "0.1.0-alpha",
-        "contentHash": "CdiRzmC1gnrKgiN+ALVAqW5HWL78CbdBFA6gmUTrFXKqFe6YxgIJuVDaKpwyK8arYoQamJTDan1pPjsOTgje8Q==",
+        "requested": "[0.2.0, )",
+        "resolved": "0.2.0",
+        "contentHash": "8hUM4HTVGUsnozI84tAYmUKw6lRGRMb0tTk6G/zm3rQPOleDVjgEmfzOarIPSyCHzzXcKrCb93hjlpMHwyuxKw==",
         "dependencies": {
-          "Microsoft.Extensions.Http": "9.0.0"
+          "Microsoft.Extensions.Http": "9.0.0",
+          "XmlEssentials": "1.0.2"
         }
       },
       "Rocket.Syndication": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0, )",
-        "resolved": "0.1.0",
-        "contentHash": "fsuF4A16b+Hv6JsWEQOHdavH4ZteVlT6gXumMBauuD/7qmZi5ZWBpC1iPtIWMOXgNXtTaHp5Bcwyc14J83t4Kw==",
+        "requested": "[0.2.0, )",
+        "resolved": "0.2.0",
+        "contentHash": "uisoVI9wKZwwRhwRE1l2x1kPt0N1pZwGwOfBQOdchnMHx5uiE3J/eNg9q0KAYPcrYaz5dXQeB7o8nT6z6ej80Q==",
         "dependencies": {
           "Microsoft.Extensions.Http": "9.0.0",
           "Microsoft.Extensions.Http.Polly": "9.0.0",
           "Polly": "8.5.0",
-          "Polly.Extensions.Http": "3.0.0"
+          "Polly.Extensions.Http": "3.0.0",
+          "XmlEssentials": "1.0.2"
         }
       },
       "SkiaSharp": {

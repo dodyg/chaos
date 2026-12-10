@@ -9,7 +9,7 @@ using Chaos.Infrastructure.Tests.Testing;
 
 namespace Chaos.Infrastructure.Tests;
 
-/// <summary>The RSS reader against real SQLite and the real XmlEssentials feed parser and Rocket.OPML; only the network is faked.</summary>
+/// <summary>The RSS reader against real SQLite and the real Rocket.Syndication and Rocket.OPML parsers; only the network is faked.</summary>
 public sealed class FeedReaderTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
@@ -97,7 +97,7 @@ public sealed class FeedReaderTests
             _storage = storage;
             _search = new FeedSearchIndex(Path.Combine(storage.Options.DataRoot, "feed-index"));
             Commands = new FeedCommands(storage.Store, new RocketOpmlReader(), _search, new SequentialIdGenerator(), clock);
-            Refresher = new FeedRefresher(storage.Store, fetcher, new XmlFeedParser(), _search, clock);
+            Refresher = new FeedRefresher(storage.Store, fetcher, new RocketFeedParser(), _search, clock);
         }
 
         public FeedCommands Commands { get; }
@@ -152,7 +152,7 @@ public sealed class FeedReaderTests
     [Test]
     public async Task Rss_gives_the_podcast_audio_and_the_lead_image()
     {
-        var parsed = new XmlFeedParser().Parse(Rss);
+        var parsed = new RocketFeedParser().Parse(Rss);
 
         await Assert.That(parsed.Title).IsEqualTo("Example Cast");
         var episode = parsed.Items.Single(item => item.ExternalId == "ep-1");
@@ -166,7 +166,7 @@ public sealed class FeedReaderTests
     [Test]
     public async Task An_item_without_a_title_keeps_an_empty_title()
     {
-        var parsed = new XmlFeedParser().Parse("""
+        var parsed = new RocketFeedParser().Parse("""
             <?xml version="1.0"?>
             <rss version="2.0"><channel><title>Micro</title><link>https://m.example/</link><description>d</description>
               <item><link>https://m.example/1#a</link><description>Just a note</description></item>
@@ -182,7 +182,7 @@ public sealed class FeedReaderTests
     [Test]
     public async Task Atom_entries_are_read()
     {
-        var parsed = new XmlFeedParser().Parse(Atom);
+        var parsed = new RocketFeedParser().Parse(Atom);
 
         await Assert.That(parsed.Title).IsEqualTo("An Atom Blog");
         var entry = parsed.Items.Single();

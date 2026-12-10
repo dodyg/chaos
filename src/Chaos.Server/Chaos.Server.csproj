@@ -54,4 +54,6 @@
     </ItemGroup>
   </Target>
 
+  <Import Project="$(MSBuildThisFileDirectory)..\..\eng\XmlEssentialsNet10.targets" />
+
 </Project>

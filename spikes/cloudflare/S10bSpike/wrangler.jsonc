@@ -1,0 +1,7 @@
+{
+  "name": "chaos-spike-s10b",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2026-01-01",
+  
+  "build": { "command": "dotnet build S10bSpike.csproj -c Release -m:1" }
+}

@@ -49,7 +49,7 @@ project and Slopwatch. Frontend component tests run with `npm test` in
 Besides `src/Chaos.Server` (ASP.NET Core and PostgreSQL), the same HTTP API runs as a Cloudflare Worker, `src/Chaos.Cloudflare`
 (C# compiled to WebAssembly with SharpFlare and NetWasm; D1 for data, R2 for blobs, Durable Objects for push, realtime and presence). Both share
 the host-agnostic `Chaos.Server.Core` and are held to the same black-box suite, `tests/Chaos.Api.Conformance`. The Worker is not part of
-`Chaos.slnx`. Feeds are served too: the shared `Chaos.Feeds` parser (XmlEssentials, no `System.Xml`) runs in the Worker. `CLOUDFLARE.md` is the plan and its progress notes;
+`Chaos.slnx`. Feeds are served too: Rocket.Syndication 0.2.0 (XmlEssentials, no `System.Xml`) parses them in the Worker. `CLOUDFLARE.md` is the plan and its progress notes;
 `src/Chaos.Cloudflare/README.md` covers the code rules, environments, secrets, deploy and operations.
 
 ```powershell

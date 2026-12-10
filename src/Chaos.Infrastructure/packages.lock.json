@@ -30,11 +30,12 @@
       },
       "Rocket.OPML": {
         "type": "Direct",
-        "requested": "[0.1.0-alpha, )",
-        "resolved": "0.1.0-alpha",
-        "contentHash": "CdiRzmC1gnrKgiN+ALVAqW5HWL78CbdBFA6gmUTrFXKqFe6YxgIJuVDaKpwyK8arYoQamJTDan1pPjsOTgje8Q==",
+        "requested": "[0.2.0, )",
+        "resolved": "0.2.0",
+        "contentHash": "8hUM4HTVGUsnozI84tAYmUKw6lRGRMb0tTk6G/zm3rQPOleDVjgEmfzOarIPSyCHzzXcKrCb93hjlpMHwyuxKw==",
         "dependencies": {
-          "Microsoft.Extensions.Http": "9.0.0"
+          "Microsoft.Extensions.Http": "9.0.0",
+          "XmlEssentials": "1.0.2"
         }
       },
       "SkiaSharp": {
@@ -93,6 +94,16 @@
           "Microsoft.Extensions.Logging": "9.0.0"
         }
       },
+      "Microsoft.Extensions.Http.Polly": {
+        "type": "Transitive",
+        "resolved": "9.0.0",
+        "contentHash": "c9cq28bSsycDoHzeIrNODdnZap/Un1B6A7M2QVRlPaIaWAtKcswkDDelhco9NwOdhhkFeVDqk5MrmAbYdfgBTw==",
+        "dependencies": {
+          "Microsoft.Extensions.Http": "9.0.0",
+          "Polly": "7.2.4",
+          "Polly.Extensions.Http": "3.0.0"
+        }
+      },
       "Microsoft.Extensions.Logging": {
         "type": "Transitive",
         "resolved": "9.0.0",
@@ -113,6 +124,27 @@
         "type": "Transitive",
         "resolved": "3.2.2",
         "contentHash": "dmju5W0UYC3QP/UJM0juKAZkH0HSDMp0gH91A0+mT9M0kgyM2Jm67hUZPl/WRQLq8Lijjqmdk8kyAViWFWM7dA=="
+      },
+      "Polly": {
+        "type": "Transitive",
+        "resolved": "8.5.0",
+        "contentHash": "GBNZPy7i7OpkaIruWPRJ0+AWzdGDQDnKY91b7Ic2aAch4lKhPjUc5KSffpH9krIWe0MoyghqaRxwRC0Uwz2PkA==",
+        "dependencies": {
+          "Polly.Core": "8.5.0"
+        }
+      },
+      "Polly.Core": {
+        "type": "Transitive",
+        "resolved": "8.5.0",
+        "contentHash": "VYYMZNitZ85UEhwOKkTQI63WEMvzUqwQc74I2mm8h/DBVAMcBBxqYPni4DmuRtbCwngmuONuK2yBJfWNRKzI+A=="
+      },
+      "Polly.Extensions.Http": {
+        "type": "Transitive",
+        "resolved": "3.0.0",
+        "contentHash": "drrG+hB3pYFY7w1c3BD+lSGYvH2oIclH8GRSehgfyP5kjnFnHKQuuBhuHLv+PWyFuaTDyk/vfRpnxOzd11+J8g==",
+        "dependencies": {
+          "Polly": "7.1.0"
+        }
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
@@ -164,6 +196,11 @@
         "resolved": "11.0.0",
         "contentHash": "thx6y1hMzB6LumB/aLcZoLHWq8wr+dbldk/FiNghyT+4ynxo9u2oCTFfb5iDMDG6hykDXLorXuaf4EPEij2BBg=="
       },
+      "XmlEssentials": {
+        "type": "Transitive",
+        "resolved": "1.0.2",
+        "contentHash": "FCzqqSVDf9gRhxllPvrmEiGdAN2kkCuKDBxxYUq77zwbSGQcj3EloOmIt3/kK3tzyiFsDaNV0vAiB7CQSxSuCg=="
+      },
       "chaos.application": {
         "type": "Project",
         "dependencies": {
@@ -175,17 +212,11 @@
       "chaos.domain": {
         "type": "Project"
       },
-      "chaos.feeds": {
-        "type": "Project",
-        "dependencies": {
-          "XmlEssentials": "[1.0.2, )"
-        }
-      },
       "chaos.feedsources": {
         "type": "Project",
         "dependencies": {
           "Chaos.Application": "[0.2.1, )",
-          "Chaos.Feeds": "[0.2.1, )"
+          "Rocket.Syndication": "[0.2.0, )"
         }
       },
       "chaos.sync": {
@@ -201,11 +232,18 @@
           "System.Numerics.Tensors": "11.0.0"
         }
       },
-      "XmlEssentials": {
+      "Rocket.Syndication": {
         "type": "CentralTransitive",
-        "requested": "[1.0.2, )",
-        "resolved": "1.0.2",
-        "contentHash": "FCzqqSVDf9gRhxllPvrmEiGdAN2kkCuKDBxxYUq77zwbSGQcj3EloOmIt3/kK3tzyiFsDaNV0vAiB7CQSxSuCg=="
+        "requested": "[0.2.0, )",
+        "resolved": "0.2.0",
+        "contentHash": "uisoVI9wKZwwRhwRE1l2x1kPt0N1pZwGwOfBQOdchnMHx5uiE3J/eNg9q0KAYPcrYaz5dXQeB7o8nT6z6ej80Q==",
+        "dependencies": {
+          "Microsoft.Extensions.Http": "9.0.0",
+          "Microsoft.Extensions.Http.Polly": "9.0.0",
+          "Polly": "8.5.0",
+          "Polly.Extensions.Http": "3.0.0",
+          "XmlEssentials": "1.0.2"
+        }
       }
     },
     "net11.0/win-x64": {
