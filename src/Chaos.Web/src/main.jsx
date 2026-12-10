@@ -23,6 +23,7 @@ import { WeekAgenda } from "./PlanningViews.jsx";
 import { CalendarAgenda, calendarHref } from "./CalendarAgenda.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
 import { FeedViews } from "./FeedViews.jsx";
+import { DailyPagePanel, DayDisplayToggles, DayTasks, DiaryPanel, useDayDisplay } from "./MyDayParts.jsx";
 import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -390,6 +391,7 @@ function App() {
 
 function Screen({ route, view, canWrite, act, save, edit }) {
   const { mode, lists, spaces } = view;
+  const [display, toggleDisplay] = useDayDisplay();
   const onlineReference = ["pad", "pages", "view", "views", "standard", "feeds", "calendar"].includes(route.kind);
   const data = onlineReference && !view.connected ? null : view.data;
   if (route.kind === "search" && mode !== "loading" && mode !== "error")
@@ -539,6 +541,15 @@ function Screen({ route, view, canWrite, act, save, edit }) {
           {space.name} · {roleSentence(space.role)}
         </p>
       )}
+      {today && (
+        <DayDisplayToggles
+          display={display}
+          toggle={toggleDisplay}
+          sections={data.sections ?? []}
+          dailyPage={Boolean(data.dailyPage)}
+          diary={data.diary ?? []}
+        />
+      )}
       {today && data.meetings?.length > 0 && (
         <section className="meetings" aria-label="Meetings today">
           <h2>Meetings today</h2>
@@ -576,19 +587,28 @@ function Screen({ route, view, canWrite, act, save, edit }) {
           </p>
         </div>
       )}
+      {today && display.dailyPage && data.dailyPage && <DailyPagePanel page={data.dailyPage} />}
+      {today && display.diary && data.diary?.length > 0 && <DiaryPanel entries={data.diary} from={route.href} />}
       {today && mode === "ready" && <CarryDay key={data.date} date={data.date} canWrite={canWrite} save={save} />}
       {open.length > 0 && (
-        <TaskList
+        <DayTasks
           tasks={open}
-          route={route}
-          canWrite={canWrite}
-          act={act}
-          move={
-            today
-              ? (taskId, relativeTo, before) =>
-                  save("/today/move", { date: data.date, taskId, relativeTo, before }, "My Day order updated.")
-              : undefined
-          }
+          sections={today ? (data.sections ?? []) : []}
+          showSections={display.sections}
+          renderList={(group) => (
+            <TaskList
+              tasks={group}
+              route={route}
+              canWrite={canWrite}
+              act={act}
+              move={
+                today
+                  ? (taskId, relativeTo, before) =>
+                      save("/today/move", { date: data.date, taskId, relativeTo, before }, "My Day order updated.")
+                  : undefined
+              }
+            />
+          )}
         />
       )}
       {closed.length > 0 && (

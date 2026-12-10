@@ -46,6 +46,18 @@
     "date": "date",
     "fromDate": "date"
   },
+  "WebDailyPage": {
+    "id": "guid",
+    "markdown": "string"
+  },
+  "WebDayDiaryUpdate": {
+    "at": "datetime",
+    "id": "guid",
+    "localTime": "string",
+    "markdown": "string",
+    "taskId": "guid",
+    "taskTitle": "string"
+  },
   "WebDayMember": {
     "entity": "WebEntity?",
     "isActive": "boolean",
@@ -57,8 +69,13 @@
     "exists": "boolean",
     "key": "string",
     "members": "list<WebDayMember>",
+    "sections": "list<WebDaySection>",
     "weekKey": "string?",
     "weekRevision": "number?"
+  },
+  "WebDaySection": {
+    "id": "string",
+    "name": "string"
   },
   "WebDelegation": {
     "canRespond": "boolean",
@@ -210,6 +227,7 @@
   "WebTask": {
     "assignees": "list<WebPerson>",
     "canChange": "boolean",
+    "daySectionId": "string?",
     "delegation": "WebDelegation?",
     "dueDate": "date?",
     "dueTime": "time?",
@@ -237,8 +255,11 @@
     "requestId": "guid"
   },
   "WebToday": {
+    "dailyPage": "WebDailyPage?",
     "date": "date",
+    "diary": "list<WebDayDiaryUpdate>",
     "meetings": "list<WebMeeting>",
+    "sections": "list<WebDaySection>",
     "tasks": "list<WebTask>"
   },
   "WebUpdate": {

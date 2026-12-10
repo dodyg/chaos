@@ -18,7 +18,11 @@ internal sealed record WebDayMember(string Key, string TaskKey, long Position, W
     public bool IsActive => Entity?.Text("removed", "RemovedAtUtc") is null;
 }
 
-internal sealed record WebDayPlan(string Key, bool Exists, string? WeekKey, long? WeekRevision, IReadOnlyList<WebDayMember> Members);
+internal sealed record WebDayPlan(string Key, bool Exists, string? WeekKey, long? WeekRevision, IReadOnlyList<WebDayMember> Members)
+{
+    /// <summary>The plan's My Day sections, in order. A week-seeded plan that does not exist yet has none.</summary>
+    public IReadOnlyList<WebDaySection> Sections { get; init; } = [];
+}
 
 /// <summary>A shared space the caller belongs to, with the caller's role there.</summary>
 internal sealed record SpaceAccess(Guid Id, string Name, short Role, string? ColorKey, string? Icon)
@@ -161,17 +165,109 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
         var meetings = MeetingsOn(await MeetingCachesAsync(scope.Account, ct), today, zone);
         var plan = await DayPlanAsync(scope, today, ct);
         var members = plan is null ? [] : OrderedDayMembers(plan).ToArray();
+        var sections = plan?.Sections ?? [];
+        var dailyPage = await DailyPageAsync(scope, today, ct);
+        var diary = await DiaryOnAsync(scope, today, zone, ct);
         if (members.Length == 0)
         {
-            return new WebToday(today, [], meetings);
+            return new WebToday(today, [], meetings) { Sections = sections, DailyPage = dailyPage, Diary = diary };
         }
 
         var lists = (await ListsAsync(scope, ct)).Spaces.SelectMany(space => space.Lists).Select(list => list.Id).ToHashSet();
         var tasks = (await TasksByKeyAsync(scope, members.Select(member => member.TaskKey).Distinct().ToArray(), ct))
             .Where(task => lists.Contains(task.ListId)).ToDictionary(task => task.Id.ToString("D"));
+        var sectionIds = sections.Select(section => section.Id).ToHashSet(StringComparer.Ordinal);
+        var sectionOf = new Dictionary<string, string?>();
+        foreach (var member in members)
+        {
+            // The first membership row of a task decides, as the order does; a section that no longer exists leaves the task unsectioned.
+            var section = member.Entity?.Text("section", "SectionId");
+            sectionOf.TryAdd(member.TaskKey, section is not null && sectionIds.Contains(section) ? section : null);
+        }
+
         var ordered = members.Select(item => item.TaskKey).Distinct().Where(tasks.ContainsKey)
-            .Select(key => tasks[key] with { IsOnMyDay = true }).ToArray();
-        return new WebToday(today, [.. TasksWithAssignees(scope, ordered, await AssigneesAsync(scope, ordered, ct))], meetings);
+            .Select(key => tasks[key] with { IsOnMyDay = true, DaySectionId = sectionOf.GetValueOrDefault(key) }).ToArray();
+        return new WebToday(today, [.. TasksWithAssignees(scope, ordered, await AssigneesAsync(scope, ordered, ct))], meetings)
+        {
+            Sections = sections,
+            DailyPage = dailyPage,
+            Diary = diary,
+        };
+    }
+
+    /// <summary>The day's daily page of the Personal space, when it has text. Its id is the name-based one the desktop derives from the space and date.</summary>
+    private async Task<WebDailyPage?> DailyPageAsync(ReadScope scope, DateOnly date, CancellationToken ct)
+    {
+        if (scope.Account.PersonalSpaceId is not { } space) return null;
+        var key = NameBasedId.Create(NameBasedId.Names.DailyPage(space.ToString("D"), date));
+        var row = await store.EntityAsync([scope.Account.Id], "page", key.ToString("D"), false, ct);
+        if (row is null) return null;
+        var entity = new WebEntity(row);
+        var text = entity.Text("text", "RawMarkdown");
+        return entity.IsDeleted || !InPersonalSpace(entity, scope.Account) || string.IsNullOrWhiteSpace(text) ? null : new WebDailyPage(key, text);
+    }
+
+    /// <summary>The diary entries the caller wrote on their own tasks during the local day, oldest first, with each task's title.</summary>
+    private async Task<IReadOnlyList<WebDayDiaryUpdate>> DiaryOnAsync(ReadScope scope, DateOnly date, ChaosZone zone, CancellationToken ct)
+    {
+        if (scope.Account.ProfileId is not { } profile) return [];
+        // A zone's offset is at most a day, so entries of the neighbouring UTC dates cover the whole local day; the exact bounds are applied below.
+        var from = date.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var before = date.AddDays(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var rows = await store.DiaryBetweenAsync(scope.Account.Id, profile.ToString("D"), from, before, ct);
+        if (rows.Count == 0) return [];
+
+        var start = ChaosZone.ConvertTimeToUtc(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone);
+        var end = ChaosZone.ConvertTimeToUtc(date.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone);
+        var entries = new List<(Guid Id, Guid Task, DateTimeOffset At, string Markdown)>();
+        foreach (var row in rows)
+        {
+            var entity = new WebEntity(row);
+            var at = entity.Instant("create", "EntryAtUtc");
+            var task = entity.Id("create", "TaskId");
+            if (entity.IsDeleted || at is not { } instant || task is not { } taskId || instant.UtcDateTime < start || instant.UtcDateTime >= end) continue;
+            if (!Guid.TryParse(row.EntityKey, out var id)) continue;
+            if (entity.Text("entry", "RawMarkdown") is { Length: > 0 } markdown) entries.Add((id, taskId, instant, markdown));
+        }
+
+        if (entries.Count == 0) return [];
+        var titles = (await TasksByKeyAsync(scope, [.. entries.Select(entry => entry.Task.ToString("D")).Distinct()], ct)).ToDictionary(task => task.Id, task => task.Title);
+        return [.. entries.Where(entry => titles.ContainsKey(entry.Task)).OrderBy(entry => entry.At).ThenBy(entry => entry.Id)
+            .Select(entry => new WebDayDiaryUpdate(entry.Id, entry.Task, titles[entry.Task], entry.At,
+                ChaosZone.ConvertTime(entry.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture), entry.Markdown))];
+    }
+
+    /// <summary>The sections the day plan row stores, in order; a value that is not a list of {id, name} counts as none.</summary>
+    internal static IReadOnlyList<WebDaySection> ReadSections(WebEntity plan)
+    {
+        if (plan.Text("sections", "SectionsJson") is not { Length: > 0 } json) return [];
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return [];
+            var sections = new List<WebDaySection>();
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                string? id = null, name = null;
+                if (element.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var property in element.EnumerateObject())
+                    {
+                        if (property.Value.ValueKind != JsonValueKind.String) continue;
+                        if (property.Name.Equals("id", StringComparison.OrdinalIgnoreCase)) id = property.Value.GetString();
+                        else if (property.Name.Equals("name", StringComparison.OrdinalIgnoreCase)) name = property.Value.GetString();
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(name)) sections.Add(new WebDaySection(id, name));
+            }
+
+            return sections;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     internal static IOrderedEnumerable<WebDayMember> OrderedDayMembers(WebDayPlan plan) =>
@@ -450,7 +546,7 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
             }
         }
 
-        return new WebDayPlan(plan.EntityKey, true, null, null, members);
+        return new WebDayPlan(plan.EntityKey, true, null, null, members) { Sections = ReadSections(new WebEntity(plan)) };
     }
 
     private async Task<WebDayPlan> WeekSeedAsync(ReadScope scope, string profile, DateOnly date, string day, CancellationToken ct)

@@ -124,6 +124,16 @@ public sealed class EfWebReadStore(ChaosDbContext db) : IWebWriteStore
               AND "Groups" -> 'create' -> 'values' ->> 'TaskId' = {taskKey}
             """).AsNoTracking().ToListAsync(ct);
 
+    public Task<List<SyncEntityRow>> DiaryBetweenAsync(Guid stream, string author, string from, string before, CancellationToken ct) =>
+        db.SyncEntities.FromSqlInterpolated($"""
+            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
+            FROM "SyncEntities"
+            WHERE "StreamId" = {stream} AND "Kind" = 'diary_entry' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
+              AND "Groups" -> 'create' -> 'values' ->> 'AuthorProfileId' = {author}
+              AND ("Groups" -> 'create' -> 'values' ->> 'EntryAtUtc') COLLATE "C" >= {from}
+              AND ("Groups" -> 'create' -> 'values' ->> 'EntryAtUtc') COLLATE "C" < {before}
+            """).AsNoTracking().ToListAsync(ct);
+
     public Task<List<SyncEntityRow>> OccurrencesInSeriesAsync(Guid stream, string seriesId, CancellationToken ct) =>
         db.SyncEntities.FromSqlInterpolated($"""
             SELECT * FROM "SyncEntities" WHERE "StreamId" = {stream} AND "Kind" = 'recurrence_occurrence'

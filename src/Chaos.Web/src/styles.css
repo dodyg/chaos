@@ -1221,3 +1221,69 @@ h2 {
   background: var(--accent);
   color: var(--accent-foreground);
 }
+
+.day-display {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.day-display-count {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+}
+.day-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+.day-panel h2,
+.day-section h2 {
+  font-size: 1rem;
+  margin-bottom: 10px;
+}
+.day-panel h2 span,
+.day-section h2 span {
+  color: var(--muted-foreground);
+  padding-left: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.day-panel-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.day-panel-heading a {
+  color: var(--primary);
+  font-size: 0.85rem;
+}
+.daily-page-body.clipped {
+  max-height: 7rem;
+  overflow: hidden;
+}
+.day-diary ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+.day-diary-meta {
+  display: flex;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+  margin-bottom: 4px;
+}
+.day-diary-meta a {
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+.day-section {
+  margin-top: 18px;
+}

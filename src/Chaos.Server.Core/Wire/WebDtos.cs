@@ -42,6 +42,9 @@ public sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes, 
 
     public bool IsOnMyDay { get; init; }
 
+    /// <summary>The My Day section the task sits in on the day shown, or null (My Day responses only).</summary>
+    public string? DaySectionId { get; init; }
+
     /// <summary>False in a space where the caller is a viewer: the service refuses changes to the task there.</summary>
     public bool CanChange { get; init; }
 
@@ -75,7 +78,26 @@ public sealed record WebSearchItem(string Kind, Guid Id, string Title, string? S
 public sealed record WebSearchResult(IReadOnlyList<WebSearchItem> Items, bool Truncated);
 public sealed record WebAppearance(string? Theme, string? Background);
 public sealed record WebMeeting(string Id, string Title, bool AllDay, DateTimeOffset StartUtc, DateTimeOffset EndUtc, string Start, string End, string? VideoUrl, string? WebUrl, string? Color, bool Busy);
-public sealed record WebToday(DateOnly Date, IReadOnlyList<WebTask> Tasks, IReadOnlyList<WebMeeting> Meetings);
+/// <summary>A named group of the day's tasks on My Day ("Morning", "Deep work"). Sections belong to one day plan and never change a task.</summary>
+public sealed record WebDaySection(string Id, string Name);
+
+/// <summary>The day's daily page: its id (to open it) and its Markdown text.</summary>
+public sealed record WebDailyPage(Guid Id, string Markdown);
+
+/// <summary>A diary entry the signed-in person wrote on a task during the day, with the local time it was written.</summary>
+public sealed record WebDayDiaryUpdate(Guid Id, Guid TaskId, string TaskTitle, DateTimeOffset At, string LocalTime, string Markdown);
+
+public sealed record WebToday(DateOnly Date, IReadOnlyList<WebTask> Tasks, IReadOnlyList<WebMeeting> Meetings)
+{
+    /// <summary>The day plan's sections in order; each open task names its section in <see cref="WebTask.DaySectionId"/>.</summary>
+    public IReadOnlyList<WebDaySection> Sections { get; init; } = [];
+
+    /// <summary>The day's daily page, or null when none has text.</summary>
+    public WebDailyPage? DailyPage { get; init; }
+
+    /// <summary>The diary entries written during the day, oldest first.</summary>
+    public IReadOnlyList<WebDayDiaryUpdate> Diary { get; init; } = [];
+}
 public sealed record WebSavedView(Guid Id, Guid SpaceId, string Name);
 public sealed record WebSavedViewPage(WebSavedView View, IReadOnlyList<WebTask> Tasks, int Offset, int Total);
 public sealed record WebStandardViewPage(IReadOnlyList<WebTask> Tasks, int Offset, int Total);

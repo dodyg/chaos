@@ -302,6 +302,9 @@ internal static partial class D1Queries
     public const string WebDiaryRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'diary_entry' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.TaskId') = ?2";
     public static CfD1PreparedStatement WebDiaryRowsStatement(CfD1Database db, Guid stream, string task) => db.Prepare(WebDiaryRows).Bind(stream.ToString("D"), task);
 
+    public const string WebDiaryBetween = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'diary_entry' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.AuthorProfileId') = ?2 AND json_extract(\"Groups\", '$.create.values.EntryAtUtc') >= ?3 AND json_extract(\"Groups\", '$.create.values.EntryAtUtc') < ?4 ORDER BY \"EntityKey\"";
+    public static CfD1PreparedStatement WebDiaryBetweenStatement(CfD1Database db, Guid stream, string author, string from, string before) => db.Prepare(WebDiaryBetween).Bind(stream.ToString("D"), author, from, before);
+
     public const string WebOccurrencesInSeries = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'recurrence_occurrence' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.SeriesId') = ?2";
     public static CfD1PreparedStatement WebOccurrencesInSeriesStatement(CfD1Database db, Guid stream, string series) => db.Prepare(WebOccurrencesInSeries).Bind(stream.ToString("D"), series);
 

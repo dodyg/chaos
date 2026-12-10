@@ -70,6 +70,9 @@ internal class D1WebReadStore(CfD1Database db) : IWebReadStore
 
     public Task<List<SyncEntityRow>> DiaryRowsAsync(Guid stream, string taskKey, CancellationToken ct) => Many(D1Queries.WebDiaryRowsStatement(db, stream, taskKey));
 
+    public Task<List<SyncEntityRow>> DiaryBetweenAsync(Guid stream, string author, string from, string before, CancellationToken ct) =>
+        Many(D1Queries.WebDiaryBetweenStatement(db, stream, author, from, before));
+
     public Task<List<SyncEntityRow>> OccurrencesInSeriesAsync(Guid stream, string seriesId, CancellationToken ct) => Many(D1Queries.WebOccurrencesInSeriesStatement(db, stream, seriesId));
 
     public Task<SyncEntityRow?> DayPlanAsync(Guid account, string profile, string day, CancellationToken ct) => One(D1Queries.WebDayPlanStatement(db, account, profile, day));
