@@ -114,6 +114,19 @@ test("the indicator follows the engine as the status changes", async () => {
   await waitFor(() => assert.ok(screen.getByText("Offline — 2 changes waiting")), { timeout: 6000 });
 });
 
+test("the Sync page animates while a sync is running and stops when it ends", async () => {
+  const { api, state } = fake(status({ kind: "Syncing", pending: 3 }));
+  render(<SyncPanel api={api} />);
+  await screen.findByTestId("sync-spinner");
+  const button = () => screen.getByText("Sync now").closest("button")!;
+  assert.equal(button().getAttribute("aria-busy"), "true");
+  assert.match(button().querySelector("svg")?.getAttribute("class") ?? "", /animate-spin/);
+  state.current = status({ kind: "Synced" });
+  await waitFor(() => assert.ok(screen.queryByTestId("sync-spinner") === null), { timeout: 6000 });
+  assert.equal(button().getAttribute("aria-busy"), "false");
+  assert.doesNotMatch(button().querySelector("svg")?.getAttribute("class") ?? "", /animate-spin/);
+});
+
 test("the Sync page shows the pending count and Sync now asks for a cycle", async () => {
   const { api, state } = fake(status({ kind: "Offline", pending: 4, detail: "Offline. 4 changes are waiting." }));
   render(<SyncPanel api={api} />);

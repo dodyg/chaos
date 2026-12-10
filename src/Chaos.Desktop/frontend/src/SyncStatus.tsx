@@ -118,6 +118,8 @@ export function SyncPanel({ api = syncStatusRpc }: { api?: SyncApi }) {
   const { status, setStatus } = useSyncStatus(api);
   const [busy, setBusy] = React.useState(false);
   if (status.kind === "Hidden") return null;
+  // A cycle the engine is running, or one this page just asked for: the icon turns until the status says it is over.
+  const syncing = busy || status.kind === "Syncing";
 
   async function run(action: () => Promise<SyncStatusResponse>) {
     setBusy(true);
@@ -134,7 +136,10 @@ export function SyncPanel({ api = syncStatusRpc }: { api?: SyncApi }) {
     <section aria-label="Sync" className="grid gap-2 rounded-md border p-3">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="text-sm font-semibold">Sync</h4>
-        <span data-sync-state={status.kind} className="text-sm">
+        <span data-sync-state={status.kind} className="inline-flex items-center gap-1.5 text-sm">
+          {syncing && (
+            <RefreshCw aria-hidden="true" data-testid="sync-spinner" className="size-3.5 animate-spin motion-reduce:animate-none" />
+          )}
           {statusLabel(status)}
         </span>
         <Button
@@ -143,9 +148,10 @@ export function SyncPanel({ api = syncStatusRpc }: { api?: SyncApi }) {
           variant="outline"
           className="ml-auto"
           disabled={busy || status.kind === "SignedOut"}
+          aria-busy={syncing}
           onClick={() => void run(() => api.syncNow({}))}
         >
-          <RefreshCw />
+          <RefreshCw className={cn(syncing && "animate-spin motion-reduce:animate-none")} />
           Sync now
         </Button>
       </div>
