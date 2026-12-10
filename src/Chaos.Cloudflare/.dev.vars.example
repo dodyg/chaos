@@ -7,3 +7,7 @@ CHAOS_DEV_OUTBOX=1
 CHAOS_BLOB_MASTER_KEY=
 # "none" accepts uploads without a malware scan (development, until a scanner is deployed, D-CF3). Any other value refuses uploads.
 CHAOS_BLOB_SCAN=none
+# Limits per hour (default 20 each). Raise them for the conformance suite, which signs in and accepts invites from one address many times.
+CHAOS_SIGNIN_IP_PER_HOUR=100000
+CHAOS_INVITE_IP_PER_HOUR=100000
+CHAOS_INVITE_ACCOUNT_PER_HOUR=100000

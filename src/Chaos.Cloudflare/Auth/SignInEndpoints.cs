@@ -67,6 +67,11 @@ internal static class SignInEndpoints
 
         var (field, set) = Csrf(ctx);
         var ret = SafeReturn(form.GetValueOrDefault("returnUrl"));
+        if (!await RateLimits.TryAcquireAsync(ctx.Env, "signin:" + RateLimits.Address(ctx.Request), RateLimits.SignInIp))
+        {
+            return With(SignInPages.EmailPage(field, NoProviders, ret, "Too many sign-in attempts from this network. Try again in an hour.", 429), set);
+        }
+
         if (!TryParseEmail(form.GetValueOrDefault("email"), out var address))
         {
             return With(SignInPages.EmailPage(field, NoProviders, ret, "Enter a valid email address.", 400), set);
@@ -90,6 +95,11 @@ internal static class SignInEndpoints
 
         var (field, set) = Csrf(ctx);
         var ret = SafeReturn(form.GetValueOrDefault("returnUrl"));
+        if (!await RateLimits.TryAcquireAsync(ctx.Env, "signin:" + RateLimits.Address(ctx.Request), RateLimits.SignInIp))
+        {
+            return With(SignInPages.EmailPage(field, NoProviders, ret, "Too many sign-in attempts from this network. Try again in an hour.", 429), set);
+        }
+
         if (!TryParseEmail(form.GetValueOrDefault("email"), out var address))
         {
             return With(SignInPages.EmailPage(field, NoProviders, ret, "Enter a valid email address.", 400), set);

@@ -725,6 +725,12 @@ internal static partial class D1Queries
     public const string CronDeleteStreamLeases = "DELETE FROM \"StreamLeases\" WHERE \"ExpiresAt\" < ?1";
     public static CfD1PreparedStatement CronDeleteStreamLeasesStatement(CfD1Database db, long now) => db.Prepare(CronDeleteStreamLeases).Bind(now);
 
+    public const string RateHit = "INSERT INTO \"RateCounters\" (\"Key\", \"WindowStart\", \"Count\") VALUES (?1, ?2, 1) ON CONFLICT (\"Key\") DO UPDATE SET \"WindowStart\" = CASE WHEN ?2 - \"WindowStart\" >= ?3 THEN ?2 ELSE \"WindowStart\" END, \"Count\" = CASE WHEN ?2 - \"WindowStart\" >= ?3 THEN 1 ELSE \"Count\" + 1 END RETURNING \"Count\" AS \"Value\"";
+    public static CfD1PreparedStatement RateHitStatement(CfD1Database db, string key, long now, long window) => db.Prepare(RateHit).Bind(key, now, window);
+
+    public const string CronDeleteRateCounters = "DELETE FROM \"RateCounters\" WHERE \"WindowStart\" < ?1";
+    public static CfD1PreparedStatement CronDeleteRateCountersStatement(CfD1Database db, long before) => db.Prepare(CronDeleteRateCounters).Bind(before);
+
     public const string InsertAccount = "INSERT INTO \"Accounts\" (\"Id\", \"CreatedAt\", \"DeletedAt\", \"DisplayName\", \"InboxId\", \"MembershipVersion\", \"PersonalSpaceId\", \"PrimaryEmail\", \"ProfileId\", \"StorageBytes\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
     public static CfD1PreparedStatement InsertAccountStatement(CfD1Database db, Account e) => db.Prepare(InsertAccount).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.DeletedAt?.ToUnixTimeMilliseconds(), e.DisplayName, e.InboxId?.ToString("D"), (long)e.MembershipVersion, e.PersonalSpaceId?.ToString("D"), e.PrimaryEmail, e.ProfileId?.ToString("D"), (long)e.StorageBytes);
     public const string UpdateAccount = "UPDATE \"Accounts\" SET \"CreatedAt\" = ?1, \"DeletedAt\" = ?2, \"DisplayName\" = ?3, \"InboxId\" = ?4, \"MembershipVersion\" = ?5, \"PersonalSpaceId\" = ?6, \"PrimaryEmail\" = ?7, \"ProfileId\" = ?8, \"StorageBytes\" = ?9 WHERE \"Id\" = ?10";
@@ -850,6 +856,13 @@ internal static partial class D1Queries
     public static CfD1PreparedStatement UpdatePendingLinkRowStatement(CfD1Database db, PendingLinkRow e) => db.Prepare(UpdatePendingLinkRow).Bind(e.CreatedAt.ToUnixTimeMilliseconds(), e.ExpiresAt.ToUnixTimeMilliseconds(), e.Payload, e.Id);
     public const string DeletePendingLinkRow = "DELETE FROM \"PendingLinks\" WHERE \"Id\" = ?1";
     public static CfD1PreparedStatement DeletePendingLinkRowStatement(CfD1Database db, PendingLinkRow e) => db.Prepare(DeletePendingLinkRow).Bind(e.Id);
+
+    public const string InsertRateCounterRow = "INSERT INTO \"RateCounters\" (\"Key\", \"Count\", \"WindowStart\") VALUES (?1, ?2, ?3)";
+    public static CfD1PreparedStatement InsertRateCounterRowStatement(CfD1Database db, RateCounterRow e) => db.Prepare(InsertRateCounterRow).Bind(e.Key, (long)e.Count, (long)e.WindowStart);
+    public const string UpdateRateCounterRow = "UPDATE \"RateCounters\" SET \"Count\" = ?1, \"WindowStart\" = ?2 WHERE \"Key\" = ?3";
+    public static CfD1PreparedStatement UpdateRateCounterRowStatement(CfD1Database db, RateCounterRow e) => db.Prepare(UpdateRateCounterRow).Bind((long)e.Count, (long)e.WindowStart, e.Key);
+    public const string DeleteRateCounterRow = "DELETE FROM \"RateCounters\" WHERE \"Key\" = ?1";
+    public static CfD1PreparedStatement DeleteRateCounterRowStatement(CfD1Database db, RateCounterRow e) => db.Prepare(DeleteRateCounterRow).Bind(e.Key);
 
     public const string InsertSpaceInvite = "INSERT INTO \"SpaceInvites\" (\"Id\", \"CreatedAt\", \"CreatedByMemberId\", \"Email\", \"ExpiresAt\", \"LastUsedAt\", \"MaxUses\", \"RevokedAt\", \"Role\", \"SpaceId\", \"TokenHash\", \"Uses\") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
     public static CfD1PreparedStatement InsertSpaceInviteStatement(CfD1Database db, SpaceInvite e) => db.Prepare(InsertSpaceInvite).Bind(e.Id.ToString("D"), e.CreatedAt.ToUnixTimeMilliseconds(), e.CreatedByMemberId.ToString("D"), e.Email, e.ExpiresAt?.ToUnixTimeMilliseconds(), e.LastUsedAt?.ToUnixTimeMilliseconds(), (long?)e.MaxUses, e.RevokedAt?.ToUnixTimeMilliseconds(), (long)e.Role, e.SpaceId.ToString("D"), e.TokenHash, (long)e.Uses);

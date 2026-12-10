@@ -53,7 +53,7 @@ internal static class CronJobs
             {
                 D1Queries.CronDeleteEmailCodesStatement(db, at), D1Queries.CronDeleteOAuthTokensStatement(db, at), D1Queries.CronDeleteUnusedGrantsStatement(db, at),
                 D1Queries.CronDeleteDeletedTokensStatement(db, at), D1Queries.CronDeleteWebSessionsStatement(db, at), D1Queries.CronDeletePendingLinksStatement(db, at),
-                D1Queries.CronDeleteStreamLeasesStatement(db, at),
+                D1Queries.CronDeleteStreamLeasesStatement(db, at), D1Queries.CronDeleteRateCountersStatement(db, at - 7_200_000),
             })
             {
                 removed += (int)(await statement.RunAsync()).Meta.Changes;

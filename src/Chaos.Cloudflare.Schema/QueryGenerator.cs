@@ -54,7 +54,7 @@ public static class QueryGenerator
         .. StreamQueries.Define(db),
         .. OAuthQueries.Define(db),
         .. SignInQueries.Define(db),
-        .. ApiQueries.Define(db), .. WebReadQueries.Define(), .. PushQueries.Define(db), .. SpaceQueries.Define(), .. BlobQueries.Define(), .. AgentQueries.Define(), .. DeletionQueries.Define(), .. CronQueries.Define(),
+        .. ApiQueries.Define(db), .. WebReadQueries.Define(), .. PushQueries.Define(db), .. SpaceQueries.Define(), .. BlobQueries.Define(), .. AgentQueries.Define(), .. DeletionQueries.Define(), .. CronQueries.Define(), .. RateQueries.Define(),
     ];
 
     /// <summary>Every generated query as (name, D1 SQL, number of parameters), to prepare against a real SQLite in tests.</summary>

@@ -85,6 +85,17 @@ public sealed class DeletedTokenRow
     public DateTimeOffset ExpiresAt { get; set; }
 }
 
+/// <summary>A fixed-window counter for a limit shared by every Worker instance (sign-in posts and invite accepts per address; CF15 follow-up).</summary>
+public sealed class RateCounterRow
+{
+    public required string Key { get; set; }
+
+    /// <summary>When the current window began, in Unix milliseconds.</summary>
+    public long WindowStart { get; set; }
+
+    public long Count { get; set; }
+}
+
 /// <summary>A short lease that serializes an operation across several streams (3.4 point 2).</summary>
 public sealed class StreamLeaseRow
 {

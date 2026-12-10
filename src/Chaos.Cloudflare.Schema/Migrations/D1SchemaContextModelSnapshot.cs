@@ -205,6 +205,25 @@ namespace Chaos.Cloudflare.Schema.Migrations
                     b.ToTable("PendingLinks", (string)null);
                 });
 
+            modelBuilder.Entity("Chaos.Cloudflare.Data.RateCounterRow", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Count")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("WindowStart")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Key");
+
+                    b.HasIndex("WindowStart")
+                        .HasDatabaseName("IX_RateCounters_WindowStart");
+
+                    b.ToTable("RateCounters", (string)null);
+                });
+
             modelBuilder.Entity("Chaos.Cloudflare.Data.StreamLeaseRow", b =>
                 {
                     b.Property<string>("StreamId")

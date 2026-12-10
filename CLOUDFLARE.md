@@ -1542,6 +1542,13 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     `PermissionMatrix_EveryKindGroupHasARow`, is not from this branch: `src/Chaos.Sync/SyncKinds.cs` gives the `tag` kind an `organize`
     group that the test's expected list lacks (the test and `SyncKinds.cs` are unchanged by CF1 to CF16). `Chaos.Server.Core.Tests` pass 112 of
     112 after adding `BlobRange` (a service result, never on the wire) to the exclusions of `ServerJsonContextTests`, which CF12 had broken.
+  - **Rate limits (2026-12-10, after CF16):** the two gaps recorded in the CF6 and CF11 notes are closed. Sign-in form posts per address
+    (`POST /signin/email` and `/signin/verify`, 429 page) and invite accepts per address and per account (`POST /v2/invites/accept`, 429
+    `rate-limited`) are counted in a new D1 table `RateCounters` (migration `0004_rate_counters.sql`; one `INSERT … ON CONFLICT … RETURNING`
+    per hit, a fixed one-hour window shared by every instance), default 20 an hour, from `cf-connecting-ip`, changeable with the variables
+    in `README.md`. A cron job deletes counters older than two hours. Checked locally: with the limit at 3, posts 4 and 5 answered 429.
+    Conformance against the Worker 148 of 148 (the events flake did not recur), D1 tests 5 of 5. Not deployed: staging still has migration
+    0003 and the earlier Worker; the conformance suite against staging needs these limits raised there.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)

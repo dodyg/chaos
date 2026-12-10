@@ -142,6 +142,12 @@ internal static class SpaceEndpoints
     private static Task<CfResponse> Accept(CfRouteContext ctx) =>
         V2(ctx, async (who, db) =>
         {
+            if (!await RateLimits.TryAcquireAsync(ctx.Env, "invite-account:" + who.AccountId.ToString("N"), RateLimits.InviteAccount)
+                | !await RateLimits.TryAcquireAsync(ctx.Env, "invite-ip:" + RateLimits.Address(ctx.Request), RateLimits.InviteIp))
+            {
+                return ProblemResults.Problem(429, "Too many invite attempts. Try again in an hour.", SyncRejection.RateLimited);
+            }
+
             AcceptInviteRequest? body;
             try
             {

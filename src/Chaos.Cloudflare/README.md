@@ -59,6 +59,7 @@ until D-CF2 is answered, so the sign-in tests cannot run there yet.
 | `CHAOS_BLOB_MASTER_KEY` | secret | Base64 of 32 random bytes; wraps each blob's data key. **Losing it makes every stored blob unreadable**: keep a copy outside Cloudflare. |
 | `CHAOS_BLOB_SCAN` | var | `none` accepts uploads unscanned (staging, until D-CF3). Absent or any other value: uploads are refused. |
 | `CHAOS_PUBLIC_BASE_URL` | var | The public address (D-CF7), for invite links and the OAuth metadata. Absent: the address of the request. |
+| `CHAOS_SIGNIN_IP_PER_HOUR`, `CHAOS_INVITE_IP_PER_HOUR`, `CHAOS_INVITE_ACCOUNT_PER_HOUR` | var | Limits per hour for sign-in form posts per address, invite accepts per address and invite accepts per account (default 20 each; counted in D1, `RateCounters`). Raise them only for the conformance suite. |
 | `CHAOS_DEV_OUTBOX` | var | `1` writes mail to the `DevOutbox` table and serves `/__dev/outbox`. Local only; never set it in staging or production. |
 | `CHAOS_ENV` | var | A label (`staging`, `production`). |
 
