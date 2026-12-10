@@ -41,8 +41,7 @@ internal static class SignInEndpoints
     private static EmailCodeService Codes(CfRouteContext ctx)
     {
         var db = ctx.Env.GetD1("DB");
-        var dev = ctx.Env.TryGetVar("CHAOS_DEV_OUTBOX") == "1";
-        return new EmailCodeService(new D1EmailCodeStore(db), new DevOutboxEmailSender(db, dev, TimeProvider.System), TimeProvider.System, new SignInOptions(), new NullLog());
+        return new EmailCodeService(new D1EmailCodeStore(db), MailSenders.Create(ctx.Env, db), TimeProvider.System, new SignInOptions(), new NullLog());
     }
 
     private static Task<CfResponse> ShowEmailPage(CfRouteContext ctx)

@@ -59,10 +59,9 @@ internal static class SpaceEndpoints
     {
         var unit = new D1SpaceUnit(db);
         var notifier = new HubNotifier(env, db);
-        var dev = env.TryGetVar("CHAOS_DEV_OUTBOX") == "1";
         var changes = new ServerChangeWriter(unit, Clock, SyncPushEndpoints.Kinds);
         return new SpaceService(new D1SpaceStore(unit), Clock, changes, WebReadEndpoints.Memberships, notifier, notifier,
-            new DevOutboxEmailSender(db, dev, Clock), new SharingOptions { PublicBaseUrl = env.TryGetVar("CHAOS_PUBLIC_BASE_URL") ?? baseUrl }, new NullLog(), AgentEndpoints.Service(env, db, unit, changes, notifier));
+            MailSenders.Create(env, db), new SharingOptions { PublicBaseUrl = env.TryGetVar("CHAOS_PUBLIC_BASE_URL") ?? baseUrl }, new NullLog(), AgentEndpoints.Service(env, db, unit, changes, notifier));
     }
 
     /// <summary>Authenticate (401), then the v2 protocol header (400), as the v2 group does in Chaos.Server.</summary>

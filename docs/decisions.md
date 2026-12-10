@@ -1328,7 +1328,7 @@ plan provides one, and each blocking package stays unticked until the owner conf
 ## 2026-12-10 (Cloudflare backend: D-CF2 to D-CF7, names)
 
 - **D-CF1 and D-CF5 are answered above** (NetWasm license; Workers Paid).
-- **D-CF2 (email provider) is open.** The Worker sends no real mail. Sign-in codes and invites go through `DevOutboxEmailSender`, which writes the
+- **D-CF2 (email provider): Cloudflare Email Service, domain `chaos.dabd.xyz` (answered 2026-12-10; the sender is built, not yet used with a real token).** Until the token is set the Worker sends no real mail. Sign-in codes and invites go through `DevOutboxEmailSender`, which writes the
   `DevOutbox` table only when `CHAOS_DEV_OUTBOX=1` (local runs and the conformance suite). Staging and production have no outbox, so email sign-in
   cannot be completed there until a provider is chosen and wired through `CfFetch`.
 - **D-CF3 (malware scanning) is open; the default (b) is not built.** `CHAOS_BLOB_SCAN=none` accepts uploads unscanned and is set in staging only;

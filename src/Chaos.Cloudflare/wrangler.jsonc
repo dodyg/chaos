@@ -22,7 +22,7 @@
   "env": {
     "staging": {
       "name": "chaos-staging",
-      "vars": { "CHAOS_ENV": "staging", "CHAOS_BLOB_SCAN": "none" },
+      "vars": { "CHAOS_ENV": "staging", "CHAOS_BLOB_SCAN": "none", "CHAOS_MAIL_ACCOUNT_ID": "b420f3cbff7eee378509babfaf52cb19", "CHAOS_MAIL_FROM": "noreply@chaos.dabd.xyz" },
       "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
       "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
       "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
@@ -39,7 +39,7 @@
     "production": {
       "name": "chaos-production",
       // No CHAOS_BLOB_SCAN here: uploads are refused until a scanner is chosen (D-CF3).
-      "vars": { "CHAOS_ENV": "production" },
+      "vars": { "CHAOS_ENV": "production", "CHAOS_MAIL_ACCOUNT_ID": "b420f3cbff7eee378509babfaf52cb19", "CHAOS_MAIL_FROM": "noreply@chaos.dabd.xyz" },
       "durable_objects": { "bindings": [ { "name": "PUSH", "class_name": "PushDO" }, { "name": "HUB", "class_name": "AccountHubDO" }, { "name": "PRESENCE", "class_name": "PresenceDO" } ] },
       "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
       "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },

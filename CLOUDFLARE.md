@@ -1548,6 +1548,17 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     per hit, a fixed one-hour window shared by every instance), default 20 an hour, from `cf-connecting-ip`, changeable with the variables
     in `README.md`. A cron job deletes counters older than two hours. Checked locally: with the limit at 3, posts 4 and 5 answered 429.
     Conformance against the Worker 148 of 148 (the events flake did not recur), D1 tests 5 of 5. Deployed to staging on 2026-12-10 (migration 0004 applied, `/health/ready`, `/signin` and `/app/` answer 200, a sign-in post answers 400 for a bad address so the counter works); the conformance suite against staging still needs these limits raised there and a mail provider (D-CF2).
+  - **D-CF2 answered 2026-12-10: Cloudflare Email Service, sending domain `chaos.dabd.xyz`.** `Auth/CloudflareEmailSender.cs` posts to
+    `https://api.cloudflare.com/client/v4/accounts/{id}/email/sending/send` through `CfFetch` (body `from {address,name}`, `to`, `subject`, `text`,
+    optional `html`; bearer token). `MailSenders.Create` picks the dev outbox when `CHAOS_DEV_OUTBOX=1`, else this sender when
+    `CHAOS_MAIL_ACCOUNT_ID`, `CHAOS_MAIL_FROM` and the secret `CHAOS_EMAIL_API_TOKEN` are all set, else the refusing sender. The vars are in
+    `wrangler.jsonc` for staging and production (sender `noreply@chaos.dabd.xyz`, assumed; account id as in the deploy). A refusal throws with the
+    status and Cloudflare's numeric error code only; nothing about a message is logged. Local conformance (`AuthTests`, `SpaceTests`,
+    `WebSessionTests`, which use the dev outbox) 32 of 32.
+  - **Not done:** nothing was sent through Email Service. It needs the owner to onboard `chaos.dabd.xyz` (Compute, Email Service, Email Sending, Onboard Domain; DNS
+    verification 5 minutes to 24 hours), create an API token with the Email Sending permission and run
+    `wrangler secret put CHAOS_EMAIL_API_TOKEN --env staging`. Then redeploy staging and check a real sign-in. The conformance suite reads codes
+    from `CHAOS_CONFORMANCE_MAILBOX`, so it cannot run against staging with real mail unless a staging-only mailbox is arranged.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)

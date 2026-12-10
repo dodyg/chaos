@@ -60,10 +60,12 @@ until D-CF2 is answered, so the sign-in tests cannot run there yet.
 | `CHAOS_BLOB_SCAN` | var | `none` accepts uploads unscanned (staging, until D-CF3). Absent or any other value: uploads are refused. |
 | `CHAOS_PUBLIC_BASE_URL` | var | The public address (D-CF7), for invite links and the OAuth metadata. Absent: the address of the request. |
 | `CHAOS_SIGNIN_IP_PER_HOUR`, `CHAOS_INVITE_IP_PER_HOUR`, `CHAOS_INVITE_ACCOUNT_PER_HOUR` | var | Limits per hour for sign-in form posts per address, invite accepts per address and invite accepts per account (default 20 each; counted in D1, `RateCounters`). Raise them only for the conformance suite. |
+| `CHAOS_EMAIL_API_TOKEN` | secret | A Cloudflare API token with the Email Sending permission, for the account in `CHAOS_MAIL_ACCOUNT_ID`. Without it (and without `CHAOS_DEV_OUTBOX`) no mail is sent. |
+| `CHAOS_MAIL_ACCOUNT_ID`, `CHAOS_MAIL_FROM`, `CHAOS_MAIL_FROM_NAME` | var | The Cloudflare account id, the sender address (its domain must be onboarded under Email Service, Email Sending; staging and production use `noreply@chaos.dabd.xyz`) and the sender name (default `Chaos`). Mail goes through the Email Service REST API (D-CF2). |
 | `CHAOS_DEV_OUTBOX` | var | `1` writes mail to the `DevOutbox` table and serves `/__dev/outbox`. Local only; never set it in staging or production. |
 | `CHAOS_ENV` | var | A label (`staging`, `production`). |
 
-Not yet used, and added by the work that needs them: the email API key (D-CF2), the OAuth provider secrets (external sign-in) and the
+Not yet used, and added by the work that needs them: the OAuth provider secrets (external sign-in) and the
 Apple key (D-CF6).
 
 ### Scheduled jobs
