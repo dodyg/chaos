@@ -200,6 +200,7 @@ function App() {
       {route.kind === "today" && personalBackground && (
         <div className="feed-backdrop day-backdrop" aria-hidden="true" style={personalBackground} />
       )}
+      {pageBackground && <div className="feed-backdrop day-backdrop" aria-hidden="true" style={pageBackground} />}
       <a
         className="skip"
         href="#content"

@@ -1418,7 +1418,7 @@ function PageEditor({
           {showContents && headings.length > 0 && (
             <nav
               aria-label="Contents"
-              className="order-first grid content-start gap-1 rounded-lg border p-3 text-sm xl:order-none xl:sticky xl:top-[56px]"
+              className="order-first grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-1 rounded-lg border p-3 text-sm xl:order-none xl:sticky xl:top-[56px]"
             >
               <h2 className="text-[0.7rem] font-semibold tracking-wider text-muted-foreground uppercase">Contents</h2>
               <ol className="grid gap-0.5">
@@ -1429,7 +1429,7 @@ function PageEditor({
                   >
                     <button
                       type="button"
-                      className="w-full truncate rounded px-1 py-0.5 text-left hover:bg-accent"
+                      className="w-full rounded px-1 py-0.5 text-left break-words hover:bg-accent"
                       title={heading.text}
                       onClick={() => jumpTo(index)}
                     >
