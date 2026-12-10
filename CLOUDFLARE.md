@@ -1507,6 +1507,17 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   - Observed locally: after the first scheduled run, `Console.WriteLine` from later scheduled runs prints a "different request context"
     warning and the line is lost, though the work runs; job logs may therefore be missing in Workers Logs. Not checked on a deployment.
 
+- **Progress (CF15, staging created 2026-12-10, owner confirmed the names):**
+  - Created on the owner's Cloudflare account: D1 `chaos-staging` (id in `wrangler.jsonc`), R2 bucket `chaos-blobs-staging`, the Worker
+    `chaos-staging` at `https://chaos-staging.dodyg.workers.dev` (workers.dev and preview URLs are on by default; set `workers_dev` and
+    `preview_urls` in `wrangler.jsonc` to change that), the two crons, and the secrets `CHAOS_COOKIE_KEY` and `CHAOS_BLOB_MASTER_KEY`
+    (generated here; a copy is in the git-ignored `src/Chaos.Cloudflare/.staging-secrets`; staging holds test data only). The three
+    migrations are applied remotely. Production resources are not created.
+  - Checked on staging: `/health/ready` 200, `/signin` 200, `/app/` 200. A conformance subset (`StaticHealthTests`, `WebSessionTests`) gives 10
+    of 15; the 5 that fail need an email sign-in, and staging has no mail until D-CF2 (no outbox on staging by design). The full suite
+    against staging, the `wrangler tail` log check, the 100 MiB upload check and the custom domain (D-CF7) are not done.
+  - The first remote deploy took about 14 minutes, nearly all of it the wasm build and `wasm-opt` (36.8 MB module).
+
 ### CF16. Documentation and gate
 
 - Update `README.md` (a short "Cloudflare backend" section), `docs/mobile-web.md` (the PWA is served by either

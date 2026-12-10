@@ -29,7 +29,7 @@
       "observability": { "enabled": true, "head_sampling_rate": 1 },
       "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-staging" } ],
       "d1_databases": [
-        { "binding": "DB", "database_name": "chaos-staging", "database_id": "REPLACE-after-wrangler-d1-create-chaos-staging", "migrations_dir": "migrations" }
+        { "binding": "DB", "database_name": "chaos-staging", "database_id": "d5b9c5a3-c5bc-44dc-b19a-2859a39db1b7", "migrations_dir": "migrations" }
       ],
       "assets": {
         "directory": "public",
