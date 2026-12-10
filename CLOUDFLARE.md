@@ -1534,7 +1534,14 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
   - Not done (the exit): the full gate including both conformance runs. Last counts, all local: Worker conformance 147 of 148 (the
     server-sent-event test `WebEvents_SendATickFirst_AndAnotherAfterAChange` fails in full runs and passes alone), D1 tests 5 of 5. The
     conformance suite against Chaos.Server and its PostgreSQL-backed tests were not rerun after the shared-code changes of CF12 to CF15
-    (`OAuthPrincipal.SignedAt`, `ByteRanges`, `AesKeyWrapper`, `BlobService`). Run them before merging.
+    (`OAuthPrincipal.SignedAt`, `ByteRanges`, `AesKeyWrapper`, `BlobService`). (Rerun: see the next item.)
+  - **Chaos.Server checks after the shared-code changes (2026-12-10):** conformance against Chaos.Server (`eng/conformance-server.ps1`,
+    PostgreSQL and Mailpit through `wslc`) passes 148 of 148. `Chaos.Server.Tests` on a disposable PostgreSQL pass 285 of 286 with
+    `--maximum-parallel-tests 4`; at the default parallelism 95 tests failed with Windows socket exhaustion (error 10048 "Only one usage of
+    each socket address") before reaching PostgreSQL, so that is the machine, not the code. The one failure,
+    `PermissionMatrix_EveryKindGroupHasARow`, is not from this branch: `src/Chaos.Sync/SyncKinds.cs` gives the `tag` kind an `organize`
+    group that the test's expected list lacks (the test and `SyncKinds.cs` are unchanged by CF1 to CF16). `Chaos.Server.Core.Tests` pass 112 of
+    112 after adding `BlobRange` (a service result, never on the wire) to the exclusions of `ServerJsonContextTests`, which CF12 had broken.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
