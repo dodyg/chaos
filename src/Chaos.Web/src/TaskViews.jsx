@@ -17,6 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TaskConversation } from "./PlanningViews.jsx";
+import { DiaryDialog } from "./DiaryDialog.jsx";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 
 // The server's roles in a shared space (WebSpace.role): owner, editor, viewer. Personal has none.
@@ -201,6 +202,7 @@ export function TaskList({ tasks, route, canWrite, act, move }) {
 
 /** One task: its fields, notes, updates with their authors, and the actions the person's role allows. */
 export function TaskDetail({ task, list, space, back, canWrite, offline, act, edit, send }) {
+  const [diaryOpen, setDiaryOpen] = React.useState(false);
   const shared = Boolean(space?.isShared);
   const viewer = shared && space.role === VIEWER;
   const readOnly = task.canChange === false || (shared && space.canChange === false);
@@ -283,9 +285,7 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
           </ol>
         )}
       </section>
-      {send && !offline && (task.delegation || shared) && (
-        <TaskConversation key={task.id} task={task} canWrite={canWrite} send={send} showReply={shared} />
-      )}
+      {send && !offline && (task.delegation || shared) && <TaskConversation key={task.id} task={task} canWrite={canWrite} send={send} />}
       {task.eachMustComplete && !task.isTerminal && remaining.length > 0 && (
         <p className="inline-hint">
           <UserCheck size={17} /> Waiting for {namesOf(remaining)}
@@ -304,6 +304,11 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
         {edit && !readOnly && (
           <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => edit(task)}>
             Edit task
+          </Button>
+        )}
+        {send && !offline && !readOnly && (
+          <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDiaryOpen(true)}>
+            Add diary
           </Button>
         )}
         {task.isRecurring && task.isTerminal ? (
@@ -335,6 +340,7 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
           </Button>
         )}
       </div>
+      {diaryOpen && <DiaryDialog task={task} disabled={!canWrite} onCancel={() => setDiaryOpen(false)} send={send} />}
     </>
   );
 }

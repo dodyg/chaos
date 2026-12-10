@@ -1,6 +1,5 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { MarkdownField } from "./MarkdownField.jsx";
 
 export function useSubmissionId() {
   const pending = useRef(new Map());
@@ -63,9 +62,8 @@ export function WeekAgenda({ week }) {
 
 const delegationStates = ["Pending", "Accepted", "Question", "Declined", "Done", "Closed", "Withdrawn"];
 
-export function TaskConversation({ task, canWrite, send, showReply }) {
+export function TaskConversation({ task, canWrite, send }) {
   const [idFor, resetId] = useSubmissionId();
-  const [markdown, setMarkdown] = useState("");
   const [reason, setReason] = useState("");
   const [declining, setDeclining] = useState(false);
   const [error, setError] = useState("");
@@ -138,21 +136,6 @@ export function TaskConversation({ task, canWrite, send, showReply }) {
               </div>
             ))}
         </section>
-      )}
-      {showReply && (
-        <form
-          className="task-conversation"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (await submit(`/tasks/${task.id}/reply`, { markdown: markdown.trim() }, "Update posted.")) setMarkdown("");
-          }}
-        >
-          <label htmlFor="task-update">Write an update</label>
-          <MarkdownField id="task-update" label="Write an update" rows={3} maxLength={4000} value={markdown} onChange={setMarkdown} />
-          <Button type="submit" disabled={!canWrite || !markdown.trim()}>
-            Post update
-          </Button>
-        </form>
       )}
       {error && (
         <p className="form-error" role="alert">

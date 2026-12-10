@@ -742,3 +742,51 @@ test("Pages opens subpages in sibling order and keeps links to their parent", as
     await found.close();
   }
 });
+
+test("Add diary posts a Markdown entry to the task, keeping its request ID across a retry", async () => {
+  const sent = [];
+  const view = await render(
+    <TaskDetail
+      task={task({ title: "Write report", canChange: true })}
+      back="#my-day"
+      canWrite
+      send={(path, body) => {
+        sent.push({ path, ...body });
+        return sent.length > 1;
+      }}
+    />,
+  );
+  try {
+    const open = [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Add diary");
+    await act(async () => open.click());
+    const field = view.host.querySelector("dialog textarea");
+    await act(async () => {
+      const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+      set.call(field, "Called the client");
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    const submit = () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => submit());
+    assert.match(view.host.querySelector("dialog [role=alert]").textContent, /Could not confirm/);
+    await act(async () => submit());
+    assert.equal(sent[0].path.endsWith("/reply"), true);
+    assert.equal(sent[0].markdown, "Called the client");
+    assert.equal(sent[1].requestId, sent[0].requestId);
+    assert.equal(view.host.querySelector("dialog"), null);
+  } finally {
+    await view.close();
+  }
+});
+
+test("Add diary is hidden from people who cannot change the task", async () => {
+  const view = await render(<TaskDetail task={task({ canChange: false })} back="#my-day" canWrite send={() => true} />);
+  try {
+    assert.equal(
+      [...view.host.querySelectorAll("button")].some((button) => button.textContent.trim() === "Add diary"),
+      false,
+    );
+  } finally {
+    await view.close();
+  }
+});
