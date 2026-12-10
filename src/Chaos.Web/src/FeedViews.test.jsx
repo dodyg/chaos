@@ -116,3 +116,40 @@ test("opening the Feeds page reads the cache and only Refresh asks the publisher
     await act(async () => root.unmount());
   }
 });
+
+test("articles show as each feed answers, so a slow publisher does not hold the page back", async () => {
+  const feeds = [
+    { id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", title: "Quick", url: "https://quick.example/rss" },
+    { id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Slow", url: "https://slow.example/rss" },
+  ];
+  let release;
+  const slow = new Promise((resolve) => (release = resolve));
+  const loadArticles = async (_session, id) => {
+    if (id === feeds[1].id) return slow;
+    return { articles: [{ id: "q1", title: "From the quick feed", publishedAt: "2026-12-05T13:00:00Z", link: null, excerpt: null }] };
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    await act(async () => root.render(<FeedViews feeds={feeds} session={{ deviceId: "phone" }} loadArticles={loadArticles} />));
+    assert.deepEqual(
+      [...container.querySelectorAll("article h2")].map((heading) => heading.textContent),
+      ["From the quick feed"],
+    );
+    assert.match(container.querySelector('[role="status"]').textContent, /Loading more articles/);
+    assert.equal(container.querySelector("button.feed-refresh").disabled, true);
+
+    await act(async () =>
+      release({ articles: [{ id: "s1", title: "From the slow feed", publishedAt: "2026-12-06T13:00:00Z", link: null, excerpt: null }] }),
+    );
+    assert.deepEqual(
+      [...container.querySelectorAll("article h2")].map((heading) => heading.textContent),
+      ["From the slow feed", "From the quick feed"],
+    );
+    assert.equal(container.querySelector('[role="status"]'), null);
+    assert.equal(container.querySelector("button.feed-refresh").disabled, false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

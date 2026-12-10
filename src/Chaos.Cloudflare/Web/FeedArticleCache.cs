@@ -7,13 +7,15 @@ using SharpFlare.Bindings;
 
 namespace Chaos.Cloudflare.Web;
 
-/// <summary>What the cache keeps of a feed: its newest articles and when the publisher was last asked.</summary>
-internal sealed record CachedFeedArticles(DateTimeOffset FetchedAt, IReadOnlyList<WebFeedArticle> Articles);
+/// <summary>What the cache keeps of a feed: its newest articles and when the publisher was last asked, or the reason it could not be read.</summary>
+internal sealed record CachedFeedArticles(DateTimeOffset FetchedAt, IReadOnlyList<WebFeedArticle> Articles, string? Error = null);
 
 /// <summary>
 /// The Feeds page reads articles from Workers KV instead of asking the publisher each time it opens. The key is the feed address, so every
 /// account following the same feed shares one entry (feeds are public). An entry is served as it is; the publisher is asked again only when
 /// the person presses Refresh, when nothing is cached yet, or in the background once an entry is older than <see cref="StaleAfter"/>.
+/// A feed the publisher refused or that is not a feed is remembered for <see cref="ErrorSeconds"/> too, so a broken feed answers at once instead of
+/// making every open wait for the publisher again; Refresh tries it anyway.
 /// KV is a cache here: if it cannot be read or written, the feed is simply fetched as before.
 /// </summary>
 internal static class FeedArticleCache
@@ -24,6 +26,9 @@ internal static class FeedArticleCache
     /// <summary>KV drops an entry nobody has refreshed for this long, so unfollowed feeds do not pile up.</summary>
     private const int KeepSeconds = 14 * 24 * 60 * 60;
 
+    /// <summary>How long a failure is remembered (KV allows 60 seconds at the least).</summary>
+    private const int ErrorSeconds = 10 * 60;
+
     public static async Task<IReadOnlyList<WebFeedArticle>> GetAsync(CfRouteContext ctx, Uri url, bool refresh)
     {
         var kv = ctx.Env.GetKv("FEEDS");
@@ -32,6 +37,11 @@ internal static class FeedArticleCache
 
         if (!refresh && cached is not null)
         {
+            if (cached.Error is { } problem)
+            {
+                throw new FeedProblemException(problem);
+            }
+
             if (Clock.GetUtcNow() - cached.FetchedAt > StaleAfter)
             {
                 // Stamp it first so the opens that follow do not each start a refresh; a failed refresh is retried after another hour.
@@ -46,10 +56,16 @@ internal static class FeedArticleCache
         {
             return await FetchAndStoreAsync(kv, key, url);
         }
-        catch (Exception error) when (cached is not null && (error is FeedProblemException || error is WebFeedFormatException))
+        catch (Exception error) when (error is FeedProblemException || error is WebFeedFormatException)
         {
-            // Pressing Refresh while the publisher is unreachable still shows what was read last.
-            return cached.Articles;
+            if (cached is { Error: null })
+            {
+                // Pressing Refresh while the publisher is unreachable still shows what was read last.
+                return cached.Articles;
+            }
+
+            await WriteAsync(kv, key, new CachedFeedArticles(Clock.GetUtcNow(), [], error.Message), ErrorSeconds);
+            throw;
         }
     }
 
@@ -88,11 +104,11 @@ internal static class FeedArticleCache
         }
     }
 
-    private static async Task WriteAsync(CfKvNamespace kv, string key, CachedFeedArticles value)
+    private static async Task WriteAsync(CfKvNamespace kv, string key, CachedFeedArticles value, int keepSeconds = KeepSeconds)
     {
         try
         {
-            await kv.PutAsync(key, JsonSerializer.Serialize(value, WebReadJsonContext.Default.CachedFeedArticles), new CfKvPutOptions { ExpirationTtl = KeepSeconds });
+            await kv.PutAsync(key, JsonSerializer.Serialize(value, WebReadJsonContext.Default.CachedFeedArticles), new CfKvPutOptions { ExpirationTtl = keepSeconds });
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

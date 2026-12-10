@@ -38,14 +38,18 @@ export function FeedViews({ feeds, id, manage, session, loadArticles, canWrite, 
 function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canWrite, save }) {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState(null);
-  const checking = Boolean(feedIds) && result?.revision !== revision;
+  // `result` fills in as each feed answers; `done` is set once all have, so one slow publisher does not hold the page back.
+  const checking = Boolean(feedIds) && (result?.revision !== revision || !result.done);
   useEffect(() => {
     if (!feedIds) return;
     const request = new AbortController();
     // The first load (revision 0) reads the cache; Refresh and Check feeds ask the publishers again.
-    loadTimeline(feedIds, deviceId, loadArticles, request.signal, revision > 0).then((data) => {
-      if (!request.signal.aborted) setResult({ ...data, revision });
-    });
+    const show = (data, done) => {
+      if (!request.signal.aborted) setResult({ ...data, revision, done });
+    };
+    loadTimeline(feedIds, deviceId, loadArticles, request.signal, revision > 0, (data) => show(data, false)).then((data) =>
+      show(data, true),
+    );
     return () => request.abort();
   }, [deviceId, feedIds, loadArticles, revision]);
 
@@ -66,7 +70,13 @@ function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canW
         )}
       </div>
       {feedIds ? (
-        <FeedArticles key={revision} feeds={feeds} individual={Boolean(feed)} result={checking ? null : result} onRefresh={refresh} />
+        <FeedArticles
+          key={revision}
+          feeds={feeds}
+          individual={Boolean(feed)}
+          result={result?.revision === revision ? result : null}
+          onRefresh={refresh}
+        />
       ) : (
         <p className="reading-meta">Add an RSS or Atom feed to start reading.</p>
       )}
@@ -164,11 +174,17 @@ export function FeedManagement({ feeds, canWrite, save, errors, checking, onChec
   );
 }
 
-async function loadTimeline(feedIds, deviceId, loadArticles, signal, refresh) {
+async function loadTimeline(feedIds, deviceId, loadArticles, signal, refresh, onProgress) {
   const ids = feedIds.split(",");
   const entries = [];
   const errors = new Map();
   let next = 0;
+  const snapshot = () => ({
+    entries: [...entries].sort(
+      (a, b) => b.published - a.published || a.feedId.localeCompare(b.feedId) || a.article.id.localeCompare(b.article.id),
+    ),
+    errors: new Map(errors),
+  });
   // Limit simultaneous publisher requests while letting one failed feed leave the others readable.
   await Promise.all(
     Array.from({ length: Math.min(6, ids.length) }, async () => {
@@ -183,11 +199,11 @@ async function loadTimeline(feedIds, deviceId, loadArticles, signal, refresh) {
         } catch (error) {
           errors.set(feedId, error?.message || "An unexpected error occurred.");
         }
+        if (!signal.aborted) onProgress?.(snapshot());
       }
     }),
   );
-  entries.sort((a, b) => b.published - a.published || a.feedId.localeCompare(b.feedId) || a.article.id.localeCompare(b.article.id));
-  return { entries, errors };
+  return snapshot();
 }
 
 function FeedArticles({ feeds, individual, result, onRefresh }) {
@@ -197,12 +213,12 @@ function FeedArticles({ feeds, individual, result, onRefresh }) {
   const failures = result?.errors.size ?? 0;
   return (
     <>
-      <button className="back feed-refresh" type="button" disabled={!result} onClick={onRefresh}>
+      <button className="back feed-refresh" type="button" disabled={!result?.done} onClick={onRefresh}>
         {individual ? "Refresh feed" : "Refresh feeds"}
       </button>
-      {!result && (
+      {!result?.done && (
         <p role="status" className="reading-meta">
-          Loading articles…
+          {result?.entries.length > 0 ? "Loading more articles…" : "Loading articles…"}
         </p>
       )}
       {failures > 0 && (
@@ -238,7 +254,7 @@ function FeedArticles({ feeds, individual, result, onRefresh }) {
           ))}
         </ul>
       ) : (
-        result && failures === 0 && <p className="reading-meta">No articles are available yet.</p>
+        result?.done && failures === 0 && <p className="reading-meta">No articles are available yet.</p>
       )}
       {result?.entries.length > visible && (
         <Button type="button" variant="outline" className="feed-show-more" onClick={() => setVisible((count) => count + pageSize)}>
