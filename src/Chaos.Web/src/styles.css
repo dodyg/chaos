@@ -1287,3 +1287,17 @@ h2 {
 .day-section {
   margin-top: 18px;
 }
+
+/* On a wide screen My Day's background fills the window behind a translucent column; phones keep the background inside the column. */
+.day-backdrop {
+  display: none;
+}
+@media (min-width: 900px) {
+  .day-backdrop {
+    display: block;
+  }
+  .day-content {
+    background: color-mix(in srgb, var(--background) 90%, transparent) !important;
+    min-height: calc(100dvh - 64px - env(safe-area-inset-top));
+  }
+}
