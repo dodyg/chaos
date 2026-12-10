@@ -84,3 +84,35 @@ test("Manage feeds shows each publisher's failure and clears recovered feeds aft
     await act(async () => root.unmount());
   }
 });
+
+test("opening the Feeds page reads the cache and only Refresh asks the publishers again", async () => {
+  const feeds = [
+    { id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", title: "First", url: "https://first.example/rss" },
+    { id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Second", url: "https://second.example/rss" },
+  ];
+  const calls = [];
+  const loadArticles = async (_session, id, _signal, refresh) => {
+    calls.push({ id, refresh });
+    return { articles: [] };
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    await act(async () => root.render(<FeedViews feeds={feeds} session={{ deviceId: "phone" }} loadArticles={loadArticles} />));
+    assert.equal(calls.length, 2);
+    assert.ok(
+      calls.every((call) => !call.refresh),
+      "opening the page must not ask for a refresh",
+    );
+
+    await act(async () => container.querySelector("button.feed-refresh").click());
+    assert.equal(calls.length, 4);
+    assert.ok(
+      calls.slice(2).every((call) => call.refresh === true),
+      "Refresh feeds must ask the publishers again",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

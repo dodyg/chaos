@@ -42,7 +42,8 @@ function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canW
   useEffect(() => {
     if (!feedIds) return;
     const request = new AbortController();
-    loadTimeline(feedIds, deviceId, loadArticles, request.signal).then((data) => {
+    // The first load (revision 0) reads the cache; Refresh and Check feeds ask the publishers again.
+    loadTimeline(feedIds, deviceId, loadArticles, request.signal, revision > 0).then((data) => {
       if (!request.signal.aborted) setResult({ ...data, revision });
     });
     return () => request.abort();
@@ -163,7 +164,7 @@ export function FeedManagement({ feeds, canWrite, save, errors, checking, onChec
   );
 }
 
-async function loadTimeline(feedIds, deviceId, loadArticles, signal) {
+async function loadTimeline(feedIds, deviceId, loadArticles, signal, refresh) {
   const ids = feedIds.split(",");
   const entries = [];
   const errors = new Map();
@@ -174,7 +175,7 @@ async function loadTimeline(feedIds, deviceId, loadArticles, signal) {
       while (next < ids.length && !signal.aborted) {
         const feedId = ids[next++];
         try {
-          const { articles } = await loadArticles({ deviceId }, feedId, signal);
+          const { articles } = await loadArticles({ deviceId }, feedId, signal, refresh);
           for (const article of articles) {
             const published = article.publishedAt ? Date.parse(article.publishedAt) : -Infinity;
             entries.push({ feedId, article, published });

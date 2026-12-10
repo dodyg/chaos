@@ -277,6 +277,7 @@ export async function searchContent(session, query, signal) {
   return request(`/search?q=${encodeURIComponent(query)}`, { session, signal });
 }
 
-export async function readFeedArticles(session, id, signal) {
-  return request(`/feeds/${id}/articles`, { session, signal });
+// Opening the Feeds page reads what the server cached; `refresh` makes it ask the publisher again (the Refresh button).
+export async function readFeedArticles(session, id, signal, refresh = false) {
+  return request(`/feeds/${id}/articles${refresh ? "?refresh=1" : ""}`, { session, signal });
 }

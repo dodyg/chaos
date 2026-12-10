@@ -11,7 +11,7 @@
   "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
   "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
   "observability": { "enabled": false },
-  "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs" } ],
+  "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs" } ], "kv_namespaces": [ { "binding": "FEEDS", "id": "00000000000040008000000000000002" } ],
   "d1_databases": [
     { "binding": "DB", "database_name": "chaos", "database_id": "local-dev-only", "migrations_dir": "migrations" }
   ],
@@ -27,7 +27,7 @@
       "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
       "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
       "observability": { "enabled": true, "head_sampling_rate": 1 },
-      "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-staging" } ],
+      "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-staging" } ], "kv_namespaces": [ { "binding": "FEEDS", "id": "1f7425279c184b0e90c9e7de33350918" } ],
       "d1_databases": [
         { "binding": "DB", "database_name": "chaos-staging", "database_id": "d5b9c5a3-c5bc-44dc-b19a-2859a39db1b7", "migrations_dir": "migrations" }
       ],
@@ -44,7 +44,7 @@
       "migrations": [ { "tag": "v1", "new_sqlite_classes": ["PushDO"] }, { "tag": "v2", "new_sqlite_classes": ["AccountHubDO", "PresenceDO"] } ],
       "triggers": { "crons": ["* * * * *", "*/15 * * * *"] },
       "observability": { "enabled": true, "head_sampling_rate": 1 },
-      "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-production" } ],
+      "r2_buckets": [ { "binding": "BLOBS", "bucket_name": "chaos-blobs-production" } ], "kv_namespaces": [ { "binding": "FEEDS", "id": "REPLACE-after-cf-kv-namespace-create-chaos-feeds-production" } ],
       "d1_databases": [
         { "binding": "DB", "database_name": "chaos-production", "database_id": "REPLACE-after-wrangler-d1-create-chaos-production", "migrations_dir": "migrations" }
       ],

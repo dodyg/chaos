@@ -52,6 +52,10 @@ export default defineConfig((ctx) => {
 						BLOBS: bindings.r2({
 							name: "chaos-blobs-staging",
 						}),
+						// Feed articles, so opening the Feeds page does not ask the publishers again (Web/FeedArticleCache.cs).
+						FEEDS: bindings.kv({
+							id: "1f7425279c184b0e90c9e7de33350918",
+						}),
 						PUSH: bindings.durableObject({
 							worker: "chaos-staging",
 							exportName: "PushDO",
@@ -122,6 +126,10 @@ export default defineConfig((ctx) => {
 						}),
 						BLOBS: bindings.r2({
 							name: "chaos-blobs-production",
+						}),
+						// Feed articles, so opening the Feeds page does not ask the publishers again (Web/FeedArticleCache.cs).
+						FEEDS: bindings.kv({
+							id: "REPLACE-after-cf-kv-namespace-create-chaos-feeds-production",
 						}),
 						PUSH: bindings.durableObject({
 							worker: "chaos-production",
@@ -194,6 +202,10 @@ export default defineConfig((ctx) => {
 						}),
 						BLOBS: bindings.r2({
 							name: "chaos-blobs",
+						}),
+						// Feed articles, so opening the Feeds page does not ask the publishers again (Web/FeedArticleCache.cs).
+						FEEDS: bindings.kv({
+							id: "00000000000040008000000000000002",
 						}),
 						PUSH: bindings.durableObject({
 							worker: "chaos",

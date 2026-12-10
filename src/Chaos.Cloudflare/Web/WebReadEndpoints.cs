@@ -17,6 +17,7 @@ namespace Chaos.Cloudflare.Web;
 [JsonSerializable(typeof(IReadOnlyList<WebSavedView>))]
 [JsonSerializable(typeof(IReadOnlyList<WebFeed>))]
 [JsonSerializable(typeof(DetailBody))]
+[JsonSerializable(typeof(CachedFeedArticles))]
 internal partial class WebReadJsonContext : JsonSerializerContext;
 
 /// <summary>The <c>{ "detail": ... }</c> body of a 400 from the read routes.</summary>
@@ -91,7 +92,7 @@ internal static class WebReadEndpoints
     private static int? Offset(CfRouteContext ctx) =>
         ctx.Request.Query.GetValueOrDefault("offset") is not { Length: > 0 } text ? 0 : int.TryParse(text, out var offset) ? offset : null;
 
-    /// <summary>Downloads the feed with <c>fetch</c> and lists its newest articles, as Chaos.Server does: the same parser (Rocket.Syndication) and the same address rules.</summary>
+    /// <summary>Lists the feed's newest articles from the KV cache, asking the publisher (with <c>fetch</c>) only when nothing is cached or <c>?refresh=1</c> is sent. Same parser (Rocket.Syndication) and address rules as Chaos.Server.</summary>
     private static async Task<CfResponse> FeedArticles(CfRouteContext ctx, WebReadModel model, ReadScope scope)
     {
         if (!Id(ctx, out var id) || await model.FeedAddressAsync(scope.AccountId, id, default) is not { } url)
@@ -101,8 +102,8 @@ internal static class WebReadEndpoints
 
         try
         {
-            var text = await CloudflareFeedFetcher.FetchAsync(url);
-            return Ok(new WebFeedArticles(WebFeedArticleReader.Read(text)), ServerJsonContext.Default.WebFeedArticles);
+            var articles = await FeedArticleCache.GetAsync(ctx, url, refresh: ctx.Request.Query.GetValueOrDefault("refresh") == "1");
+            return Ok(new WebFeedArticles(articles), ServerJsonContext.Default.WebFeedArticles);
         }
         catch (FeedProblemException error)
         {
