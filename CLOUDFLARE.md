@@ -1559,6 +1559,11 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     verification 5 minutes to 24 hours), create an API token with the Email Sending permission and run
     `wrangler secret put CHAOS_EMAIL_API_TOKEN --env staging`. Then redeploy staging and check a real sign-in. The conformance suite reads codes
     from `CHAOS_CONFORMANCE_MAILBOX`, so it cannot run against staging with real mail unless a staging-only mailbox is arranged.
+  - **Real mail verified on staging (2026-12-10):** `chaos.dabd.xyz` was onboarded for Email Sending, the secret `CHAOS_EMAIL_API_TOKEN` was set on
+    `chaos-staging`, and the Worker was redeployed (version `d9065f5d`). A sign-in code requested at `/signin/email` for the owner's address
+    returned the code page (200, not the 503 that a refused send gives), and the owner confirmed the message from `noreply@chaos.dabd.xyz`
+    arrived. D-CF2 is therefore closed for staging. Production has the same vars but no token and no resources yet. Still open: the
+    conformance suite against staging (it reads codes from a mailbox), the `wrangler tail` log check, and the 100 MiB upload check.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
