@@ -1,6 +1,17 @@
 const shell = "/app/index.html";
 const files = new Set(FILES);
 
+// Safari refuses a navigation answered with a redirected response ("Response served by service worker
+// has redirections"). The host can redirect /app/index.html to /app/, so rebuild such a response clean.
+async function unredirect(response) {
+  if (!response.redirected) return response;
+  return new Response(await response.blob(), {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
@@ -37,7 +48,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);
-      return (await cache.match(key)) ?? fetch(event.request);
+      return unredirect((await cache.match(key)) ?? (await fetch(event.request)));
     })(),
   );
 });
