@@ -44,6 +44,22 @@ Locked restore, Release build (which also type-checks and bundles the frontend),
 project and Slopwatch. Frontend component tests run with `npm test` in
 `src/Chaos.Desktop/frontend` after a build.
 
+## Cloudflare backend
+
+Besides `src/Chaos.Server` (ASP.NET Core and PostgreSQL), the same HTTP API runs as a Cloudflare Worker, `src/Chaos.Cloudflare`
+(C# compiled to WebAssembly with SharpFlare and NetWasm; D1 for data, R2 for blobs, Durable Objects for push, realtime and presence). Both share
+the host-agnostic `Chaos.Server.Core` and are held to the same black-box suite, `tests/Chaos.Api.Conformance`. The Worker is not part of
+`Chaos.slnx`. Feeds are the one feature it does not serve (they answer 501). `CLOUDFLARE.md` is the plan and its progress notes;
+`src/Chaos.Cloudflare/README.md` covers the code rules, environments, secrets, deploy and operations.
+
+```powershell
+pwsh -File eng/verify-cloudflare.ps1      # builds the PWA and the Worker, applies the migrations to an empty local D1, dry-run deploy
+pwsh -File eng/conformance-worker.ps1     # the conformance suite against `wrangler dev --local`
+pwsh -File eng/conformance-server.ps1     # the same suite against Chaos.Server
+```
+
+`eng/verify.ps1` does not call these. They are separate gates, and the Worker build alone takes several minutes.
+
 ## Package it
 
 ```powershell
@@ -56,7 +72,7 @@ after Chaos exits; a plain run shows reminders inside the app.
 
 ## Documents
 
-- [Mobile web](docs/mobile-web.md) covers building Chaos.Server and installing the PWA from `/app`.
+- [Mobile web](docs/mobile-web.md) covers building Chaos.Server or the Cloudflare Worker and installing the PWA from `/app`.
 - `docs/acceptance.md`: recorded checks and the interactive release checklist
 - `docs/desktop-support.md`: what the Windows shell does and its limits
 - `docs/data-transfer.md`: backup, export and import formats

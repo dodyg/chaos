@@ -1525,6 +1525,16 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
 - Add `eng/verify-cloudflare.ps1` to the documented gate. The owner decides whether `eng/verify.ps1` calls it.
 - **Exit:** the owner runs, or asks for, the full gate including both conformance runs. Record the counts.
 
+
+- **Progress (CF16, 2026-12-10):**
+  - Done: `README.md` has a "Cloudflare backend" section (what it is, the three scripts, that `eng/verify.ps1` does not call them);
+    `docs/mobile-web.md` says either backend serves the PWA and what differs; `docs/decisions.md` records D-CF2 to D-CF7 as they stand
+    (D-CF2, D-CF3 and D-CF7 open, D-CF4 and D-CF6 did not arise) and the confirmed resource names; `eng/verify-cloudflare.ps1` is documented
+    as a separate gate. `eng/verify.ps1` was left unchanged: the owner decides whether it calls the Worker gate.
+  - Not done (the exit): the full gate including both conformance runs. Last counts, all local: Worker conformance 147 of 148 (the
+    server-sent-event test `WebEvents_SendATickFirst_AndAnotherAfterAChange` fails in full runs and passes alone), D1 tests 5 of 5. The
+    conformance suite against Chaos.Server and its PostgreSQL-backed tests were not rerun after the shared-code changes of CF12 to CF15
+    (`OAuthPrincipal.SignedAt`, `ByteRanges`, `AesKeyWrapper`, `BlobService`). Run them before merging.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)

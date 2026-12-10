@@ -1,4 +1,4 @@
-# Builds and checks the Cloudflare Worker (CLOUDFLARE.md CF5): the PWA for the Worker, the Worker in Release, the D1 migrations
+# Builds and checks the Cloudflare Worker (CLOUDFLARE.md CF5, documented in README.md "Cloudflare backend"): the PWA for the Worker, the Worker in Release, the D1 migrations
 # on an empty local database, and a dry-run deploy with the gzipped size. Not part of the solution build.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent

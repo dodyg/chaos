@@ -1325,3 +1325,19 @@ plan provides one, and each blocking package stays unticked until the owner conf
 - **The owner upgraded the Cloudflare account ("pro plan").** The account's plan name was not read; the Workers behaviour (a 780 ms-CPU `Task.Delay` and a 500 ms synchronous loop now succeed) matches Workers Paid limits.
 - **S10 was repeated and passes.** The 500/503 storm, the `typeId` and nest-32 exceptions, the Durable Object 404s and the 21 s stalls were Free-plan effects as far as can be told: none recurred in about 2,300 requests (`docs/cloudflare-spikes.md`, "S10 re-test on the upgraded account").
 - **Recommendation recorded for CF3:** go, with the open caveats (no 200-change merge, no idle cold start sample, one unexplained early failure burst). Four spike Workers, a spike D1 and the R2 spike bucket are still deployed; Claude deletes them only when the owner says.
+## 2026-12-10 (Cloudflare backend: D-CF2 to D-CF7, names)
+
+- **D-CF1 and D-CF5 are answered above** (NetWasm license; Workers Paid).
+- **D-CF2 (email provider) is open.** The Worker sends no real mail. Sign-in codes and invites go through `DevOutboxEmailSender`, which writes the
+  `DevOutbox` table only when `CHAOS_DEV_OUTBOX=1` (local runs and the conformance suite). Staging and production have no outbox, so email sign-in
+  cannot be completed there until a provider is chosen and wired through `CfFetch`.
+- **D-CF3 (malware scanning) is open; the default (b) is not built.** `CHAOS_BLOB_SCAN=none` accepts uploads unscanned and is set in staging only;
+  production has no value, so uploads are refused there until a scanner is chosen.
+- **D-CF4 did not arise.** S4 showed server-sent events work through a Durable Object, so the realtime contract is unchanged.
+- **D-CF6 did not arise.** ECDSA P-256 works in managed code (S3), so no WebCrypto interop is needed. External sign-in providers (Google, Microsoft,
+  GitHub, Apple) are not built on the Worker yet.
+- **D-CF7 (public hostname) is open.** Staging runs on `https://chaos-staging.dodyg.workers.dev`. `CHAOS_PUBLIC_BASE_URL` is unset, so invite links and
+  OAuth metadata use the address of the request.
+- **Resource names confirmed by the owner:** Workers `chaos-staging` and `chaos-production`, D1 `chaos-staging` and `chaos-production`, R2 buckets
+  `chaos-blobs-staging` and `chaos-blobs-production`. Only staging exists. Production is created and deployed only on the owner's instruction.
+- **Feeds are not served by the Worker** (the four `/v1/web/feeds` endpoints answer 501): the feed parser needs `System.Xml`, which NetWasm cannot load.

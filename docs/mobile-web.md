@@ -30,6 +30,11 @@ space picker to narrow the agenda, and tap a task to edit its dates if you have 
 Meetings come from calendars synced by desktop and appear in All spaces and Personal for the
 signed-in user. The agenda requires a connection.
 
+Either backend can serve the PWA. On the Cloudflare Worker (`src/Chaos.Cloudflare`, see `CLOUDFLARE.md`) the app is built with
+`npm run build:cloudflare` in `src/Chaos.Web` and served from the Worker's static assets at `/app`, with the same security headers; the API
+routes run in the Worker. Sign in, installation and offline use are the same. Differences: no feeds (the Feeds view gets a 501) and, until an
+email provider is chosen (D-CF2), email sign-in only works where the dev outbox is on.
+
 ## Goal
 
 Open your tasks on a phone through a URL, with no app store. Installable with "Add to Home Screen".
