@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { BookOpen, FileText, Rows3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 
@@ -47,24 +48,25 @@ export function groupBySection(sections, tasks) {
 /** Buttons that hide or show the sections, the daily page and the diary; only the parts this day has are offered. */
 export function DayDisplayToggles({ display, toggle, sections, dailyPage, diary }) {
   const parts = [
-    sections.length > 0 && ["sections", "Sections", sections.length],
-    dailyPage && ["dailyPage", "Daily page"],
-    diary.length > 0 && ["diary", "Diary", diary.length],
+    sections.length > 0 && ["sections", "Sections", Rows3, sections.length],
+    dailyPage && ["dailyPage", "Daily page", FileText],
+    diary.length > 0 && ["diary", "Diary", BookOpen, diary.length],
   ].filter(Boolean);
   if (parts.length === 0) return null;
   return (
     <div className="day-display" role="group" aria-label="My Day display">
-      {parts.map(([key, label, count]) => (
+      {parts.map(([key, label, Icon, count]) => (
         <Button
           key={key}
           type="button"
           size="sm"
           variant={display[key] ? "secondary" : "outline"}
           aria-pressed={display[key]}
+          aria-label={label}
           title={(display[key] ? "Hide " : "Show ") + label.toLowerCase()}
           onClick={() => toggle(key)}
         >
-          {label}
+          <Icon size={17} aria-hidden="true" />
           {count !== undefined && <span className="day-display-count">{count}</span>}
         </Button>
       ))}
