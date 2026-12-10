@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, Palette } from "lucide-react";
+import { Check, Monitor, Moon, Palette, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { presetThemes, themeColor } from "../../Chaos.Desktop/frontend/src/appearance";
+import { effectiveScheme, presetThemes, themeColor } from "../../Chaos.Desktop/frontend/src/appearance";
 
 const storageKey = "chaos.pwa.theme.v1";
 
@@ -15,9 +15,22 @@ export function readThemeChoice(storage) {
   }
 }
 
-/** The theme to show: this device's preset when one is chosen, otherwise the account's. */
-export function pickTheme(choice, accountTheme) {
-  return presetThemes.find((theme) => theme.name === choice) ?? accountTheme;
+const modeKey = "chaos.pwa.mode.v1";
+
+/** "light" or "dark" when this device forces one; null leaves each theme to its own mode (usually the device setting). */
+export function readModeChoice(storage) {
+  try {
+    const mode = storage?.getItem(modeKey);
+    return mode === "light" || mode === "dark" ? mode : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The theme to show: this device's preset when one is chosen, otherwise the account's, in the forced mode if there is one. */
+export function pickTheme(choice, accountTheme, mode = null) {
+  const theme = presetThemes.find((preset) => preset.name === choice) ?? accountTheme;
+  return mode ? { ...theme, mode } : theme;
 }
 
 /** Kept on this device only; the account theme set on the desktop is not changed. */
@@ -34,8 +47,28 @@ export function useThemeChoice() {
   return [choice, setChoice];
 }
 
-function Swatch({ theme }) {
-  const scheme = theme.mode === "dark" ? "dark" : "light";
+export function useModeChoice() {
+  const [mode, setMode] = useState(() => readModeChoice(globalThis.localStorage));
+  useEffect(() => {
+    try {
+      if (mode) globalThis.localStorage?.setItem(modeKey, mode);
+      else globalThis.localStorage?.removeItem(modeKey);
+    } catch {
+      // Storage can be full or blocked; the choice then lasts until the page is closed.
+    }
+  }, [mode]);
+  return [mode, setMode];
+}
+
+const modes = [
+  { value: null, label: "Auto", Icon: Monitor },
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+];
+
+function Swatch({ theme, mode }) {
+  // Show the colours the theme really has here, so "system" follows the device like the page does.
+  const scheme = effectiveScheme(mode ? { mode } : theme);
   return (
     <span className="theme-swatch" aria-hidden="true" style={{ background: themeColor(theme, scheme, "background") }}>
       <i style={{ background: themeColor(theme, scheme, "surface") }} />
@@ -44,7 +77,7 @@ function Swatch({ theme }) {
   );
 }
 
-export function ThemePicker({ choice, onChoose }) {
+export function ThemePicker({ choice, onChoose, mode, onMode }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return undefined;
@@ -73,6 +106,14 @@ export function ThemePicker({ choice, onChoose }) {
         <>
           <div className="theme-scrim" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="theme-menu" role="menu" aria-label="Choose a theme">
+            <div className="theme-modes" role="group" aria-label="Light or dark">
+              {modes.map(({ value, label, Icon }) => (
+                <button key={label} type="button" aria-pressed={mode === value} onClick={() => onMode(value)}>
+                  <Icon size={16} />
+                  {label}
+                </button>
+              ))}
+            </div>
             <button type="button" role="menuitemradio" aria-checked={choice === null} onClick={() => pick(null)}>
               <span className="theme-swatch theme-swatch-account" aria-hidden="true" />
               <span>Account theme</span>
@@ -86,7 +127,7 @@ export function ThemePicker({ choice, onChoose }) {
                 aria-checked={choice === theme.name}
                 onClick={() => pick(theme.name)}
               >
-                <Swatch theme={theme} />
+                <Swatch theme={theme} mode={mode} />
                 <span>{theme.name}</span>
                 {choice === theme.name && <Check size={16} />}
               </button>

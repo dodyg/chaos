@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pickTheme, readThemeChoice } from "./ThemePicker.jsx";
+import { pickTheme, readModeChoice, readThemeChoice } from "./ThemePicker.jsx";
 
 const stored = (value) => ({ getItem: () => value });
 const blocked = {
@@ -21,4 +21,14 @@ test("the chosen preset wins over the account theme", () => {
   assert.equal(pickTheme(null, account), account);
   assert.equal(pickTheme("Unknown", account), account);
   assert.equal(pickTheme("Dracula", account).name, "Dracula");
+});
+
+test("a forced light or dark mode overrides the theme's own mode; anything else leaves it", () => {
+  assert.equal(readModeChoice(stored("dark")), "dark");
+  assert.equal(readModeChoice(stored("light")), "light");
+  assert.equal(readModeChoice(stored("system")), null);
+  assert.equal(readModeChoice(blocked), null);
+  assert.equal(pickTheme("Paper", {}, "dark").mode, "dark");
+  assert.equal(pickTheme("Paper", {}, null).mode, "light");
+  assert.equal(pickTheme(null, { name: "Mine", mode: "system" }, "light").mode, "light");
 });

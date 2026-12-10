@@ -1404,3 +1404,23 @@ h2 {
 .capture-choices button:disabled {
   opacity: 0.4;
 }
+
+.theme-menu .theme-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.theme-menu .theme-modes button {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 52px;
+  justify-content: center;
+  font-size: 0.8rem;
+}
+.theme-menu .theme-modes button[aria-pressed="true"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}

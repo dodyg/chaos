@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Capture } from "./Capture.jsx";
-import { pickTheme, ThemePicker, useThemeChoice } from "./ThemePicker.jsx";
+import { pickTheme, ThemePicker, useModeChoice, useThemeChoice } from "./ThemePicker.jsx";
 import { applyTheme, defaultTheme, parseTheme } from "../../Chaos.Desktop/frontend/src/appearance";
 import { dayBackgroundStyle, sceneBackgroundStyle } from "./appearance.js";
 import { pageContent } from "./pageContent.js";
@@ -122,6 +122,7 @@ function App() {
   const view = useMobileData(route.path);
   const pwa = usePwa();
   const [themeChoice, setThemeChoice] = useThemeChoice();
+  const [modeChoice, setModeChoice] = useModeChoice();
   useEffect(() => {
     let account = defaultTheme;
     try {
@@ -129,8 +130,8 @@ function App() {
     } catch {
       account = defaultTheme;
     }
-    applyTheme(pickTheme(themeChoice, account));
-  }, [view.appearance?.theme, themeChoice]);
+    applyTheme(pickTheme(themeChoice, account, modeChoice));
+  }, [view.appearance?.theme, themeChoice, modeChoice]);
   const [composer, setComposer] = useState(false);
   const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -234,7 +235,7 @@ function App() {
                 <Download />
               </Button>
             )}
-            <ThemePicker choice={themeChoice} onChoose={setThemeChoice} />
+            <ThemePicker choice={themeChoice} onChoose={setThemeChoice} mode={modeChoice} onMode={setModeChoice} />
             {hasNavigation && (
               <Button asChild variant="ghost" size="icon" className="icon-button">
                 <a href="#search" aria-label="Search" title="Search">
