@@ -50,6 +50,25 @@ internal static class PushQueries
             Parameters = [("streams", "string")],
             Entity = nameof(SyncStream),
         };
+        // A push reads, for the changes it carries, the rows they touch, who else holds them and which are already logged, in one batch
+        // (D1SyncPushSession.PrefetchAsync), instead of a few round trips per change.
+        yield return new QueryDef
+        {
+            Name = "PrefetchEntities",
+            RawSql = "SELECT * FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND (\"Kind\", \"EntityKey\") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?2))",
+            Parameters = [("streams", "string"), ("keys", "string")],
+            Entity = nameof(SyncEntityRow),
+        };
+        yield return new QueryDef
+        {
+            Name = "PrefetchSpaceHolders",
+            RawSql = "SELECT \"e\".\"Kind\" AS \"Kind\", \"e\".\"EntityKey\" AS \"EntityKey\", \"e\".\"StreamId\" AS \"Id\" FROM \"SyncEntities\" AS \"e\" WHERE (\"e\".\"Kind\", \"e\".\"EntityKey\") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1)) "
+                + "AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"e\".\"StreamId\" AND \"s\".\"Kind\" = 2)",
+            Parameters = [("keys", "string")],
+            RecordName = "HolderRow",
+            Columns = [("Kind", "string"), ("EntityKey", "string"), ("Id", "string")],
+        };
+        yield return Ids("PrefetchLoggedChanges", "SELECT DISTINCT \"ChangeId\" AS \"Id\" FROM \"SyncChanges\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"ChangeId\" IN (SELECT value FROM json_each(?2))", ("streams", "string"), ("changes", "string"));
         yield return Ids("AgentSpaceIds", "SELECT DISTINCT \"SpaceId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL", ("agent", "Guid"));
         yield return Ids("LoggedStream", "SELECT \"StreamId\" AS \"Id\" FROM \"SyncChanges\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"ChangeId\" = ?2 LIMIT 1", ("streams", "string"), ("change", "Guid"));
         yield return Flag("ChangeLogged", "SELECT EXISTS (SELECT 1 FROM \"SyncChanges\" WHERE \"StreamId\" = ?1 AND \"ChangeId\" = ?2) AS \"Value\"", ("stream", "Guid"), ("change", "Guid"));

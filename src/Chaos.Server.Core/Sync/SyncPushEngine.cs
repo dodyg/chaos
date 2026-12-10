@@ -72,6 +72,10 @@ public sealed class SyncPushEngine(ISyncPushStore store, IStreamNotifier notifie
             return (null, prepared.Refusal);
         }
 
+        await db.PrefetchAsync(streamIds,
+            [.. prepared.Changes.Where(entry => entry.Change is not null).Select(entry => (entry.Change!.Kind, entry.Change.EntityKey)).Distinct()],
+            [.. prepared.Changes.Select(entry => Guid.TryParse(entry.ChangeId, out var id) ? id : (Guid?)null).OfType<Guid>().Distinct()], ct);
+
         var accepted = new List<string>();
         var rejected = new List<PushRejection>();
         var acceptedStreams = new Dictionary<string, Guid>(StringComparer.Ordinal);

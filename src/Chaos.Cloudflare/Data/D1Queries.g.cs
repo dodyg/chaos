@@ -48,6 +48,8 @@ public sealed record AttachmentBlobBindingD1(string StreamId, string AttachmentI
 
 public sealed record BlobRowD1(string StreamId, string Sha256, string AccountId, long ByteSize, long CreatedAt, string? Detail, string ObjectId, string State, string StorageKey, long? UnreferencedSince, int[] WrappedKey);
 
+public sealed record HolderRow(string Kind, string EntityKey, string Id);
+
 public sealed record TextRow(string? Value);
 
 public sealed record SpaceInviteD1(string Id, long CreatedAt, string CreatedByMemberId, string? Email, long? ExpiresAt, long? LastUsedAt, long? MaxUses, long? RevokedAt, long Role, string SpaceId, int[] TokenHash, long Uses);
@@ -90,6 +92,7 @@ public sealed record ClaimCandidateRow(string StreamId, string EntityKey, string
 [JsonSerializable(typeof(MemberRoleRow))]
 [JsonSerializable(typeof(AttachmentBlobBindingD1))]
 [JsonSerializable(typeof(BlobRowD1))]
+[JsonSerializable(typeof(HolderRow))]
 [JsonSerializable(typeof(TextRow))]
 [JsonSerializable(typeof(SpaceInviteD1))]
 [JsonSerializable(typeof(ActorGroupsRow))]
@@ -334,6 +337,15 @@ internal static partial class D1Queries
 
     public const string StreamsIn = "SELECT * FROM \"SyncStreams\" WHERE \"Id\" IN (SELECT value FROM json_each(?1)) ORDER BY \"Id\"";
     public static CfD1PreparedStatement StreamsInStatement(CfD1Database db, string streams) => db.Prepare(StreamsIn).Bind(streams);
+
+    public const string PrefetchEntities = "SELECT * FROM \"SyncEntities\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND (\"Kind\", \"EntityKey\") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?2))";
+    public static CfD1PreparedStatement PrefetchEntitiesStatement(CfD1Database db, string streams, string keys) => db.Prepare(PrefetchEntities).Bind(streams, keys);
+
+    public const string PrefetchSpaceHolders = "SELECT \"e\".\"Kind\" AS \"Kind\", \"e\".\"EntityKey\" AS \"EntityKey\", \"e\".\"StreamId\" AS \"Id\" FROM \"SyncEntities\" AS \"e\" WHERE (\"e\".\"Kind\", \"e\".\"EntityKey\") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1)) AND \"e\".\"PurgedAt\" IS NULL AND \"e\".\"MovedTo\" IS NULL AND EXISTS (SELECT 1 FROM \"SyncStreams\" AS \"s\" WHERE \"s\".\"Id\" = \"e\".\"StreamId\" AND \"s\".\"Kind\" = 2)";
+    public static CfD1PreparedStatement PrefetchSpaceHoldersStatement(CfD1Database db, string keys) => db.Prepare(PrefetchSpaceHolders).Bind(keys);
+
+    public const string PrefetchLoggedChanges = "SELECT DISTINCT \"ChangeId\" AS \"Id\" FROM \"SyncChanges\" WHERE \"StreamId\" IN (SELECT value FROM json_each(?1)) AND \"ChangeId\" IN (SELECT value FROM json_each(?2))";
+    public static CfD1PreparedStatement PrefetchLoggedChangesStatement(CfD1Database db, string streams, string changes) => db.Prepare(PrefetchLoggedChanges).Bind(streams, changes);
 
     public const string AgentSpaceIds = "SELECT DISTINCT \"SpaceId\" AS \"Id\" FROM \"SpaceMembers\" WHERE \"MemberId\" = ?1 AND \"MemberKind\" = 2 AND \"RemovedAt\" IS NULL";
     public static CfD1PreparedStatement AgentSpaceIdsStatement(CfD1Database db, Guid agent) => db.Prepare(AgentSpaceIds).Bind(agent.ToString("D"));

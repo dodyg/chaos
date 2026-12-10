@@ -1565,6 +1565,15 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     arrived. D-CF2 is therefore closed for staging. Production has the same vars but no token and no resources yet. Still open: the
     conformance suite against staging (it reads codes from a mailbox), the `wrangler tail` log check, and the 100 MiB upload check.
 ---
+  - **Push speed (2026-12-10, found on staging):** the owner signed the desktop in to staging and the first sync (7581 changes) never finished.
+    `wrangler tail` showed every `POST /v2/sync/push` of about 1 MB (500 changes) using about 10 s of CPU and being cancelled by the client after
+    about 30 s. The cause: the engine reads a few rows per change (streams of the entity, whether the change is logged, the row, space holders),
+    one D1 round trip each. A probe of 500 saved views took 4047 ms against the local Worker. Now `ISyncPushSession.PrefetchAsync` (default
+    no-op, so the PostgreSQL adapter is unchanged) is called once before the changes are applied, and `D1SyncPushSession` loads the rows the
+    changes name, the space streams holding them and the change IDs already logged in one D1 batch (`PrefetchEntities`, `PrefetchSpaceHolders`,
+    `PrefetchLoggedChanges`); membership flags and stored groups are asked once per push. Everything cached is committed state, which the
+    unit never changes before its final batch, so answers are the ones D1 gave. The same probe: 420 ms. Conformance against the Worker 148 of
+    148, Core tests 112 of 112. Redeployed to staging; the desktop's retry is the check.
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
 

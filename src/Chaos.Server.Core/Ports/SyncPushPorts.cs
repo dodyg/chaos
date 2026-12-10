@@ -38,6 +38,12 @@ public interface ISyncPushSession : ISyncStreamStore, IMembershipStore, IAttachm
 {
     Task<AgentRow?> LockAgentAsync(Guid agentId, CancellationToken ct);
 
+    /// <summary>
+    /// Called once, before the changes are applied, with what they will read: the streams, the (kind, key) of each change and the change IDs.
+    /// A store with slow reads loads them together here; the default does nothing.
+    /// </summary>
+    Task PrefetchAsync(Guid[] streams, IReadOnlyList<(string Kind, string Key)> entities, IReadOnlyList<Guid> changeIds, CancellationToken ct) => Task.CompletedTask;
+
     Task<Account?> LockAccountAsync(Guid accountId, CancellationToken ct);
 
     /// <summary>The live spaces the agent is a member of.</summary>

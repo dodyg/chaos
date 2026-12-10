@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Chaos.Cloudflare.Auth;
 using Chaos.Server.Data;
@@ -86,6 +87,90 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
         public static string Sign(SyncEntityRow row) => $"{row.Groups}|{row.LastSeq}|{row.MovedTo}|{row.PurgedAt?.UtcTicks}|{row.UpdatedAt.UtcTicks}";
     }
 
+    // ---- Prefetch. A push of 500 changes would otherwise read a few rows per change, one D1 round trip each (tens of milliseconds on a
+    // deployed database, so more than the client waits). PrefetchAsync loads what the changes touch together, in one batch. Everything it
+    // loads is committed state: the unit writes nothing until its final batch, so a read answered from here is the read D1 would give.
+    private Guid[]? _prefetchedStreams;
+    private readonly HashSet<(string Kind, string Key)> _prefetchedKeys = [];
+    private readonly Dictionary<(string Kind, string Key), List<Guid>> _committedLive = [];
+    private readonly Dictionary<(string Kind, string Key), List<Guid>> _holders = [];
+    private readonly Dictionary<(Guid Stream, string Kind, string Key), string> _committedGroups = [];
+    private HashSet<Guid>? _alreadyLogged;
+    private readonly HashSet<(string Kind, string Key)> _prefetchedKeysLive = [];
+    private readonly Dictionary<string, object?> _memo = [];
+
+    private static string PairsJson(IEnumerable<(string Kind, string Key)> pairs)
+    {
+        var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var (kind, key) in pairs)
+            {
+                writer.WriteStartArray();
+                writer.WriteStringValue(kind);
+                writer.WriteStringValue(key);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private bool Prefetched(Guid[] streams) => _prefetchedStreams is { } loaded && streams.All(loaded.Contains);
+
+    public async Task PrefetchAsync(Guid[] streams, IReadOnlyList<(string Kind, string Key)> entities, IReadOnlyList<Guid> changeIds, CancellationToken ct)
+    {
+        if (entities.Count == 0)
+        {
+            return;
+        }
+
+        var streamsJson = Json(streams);
+        var pairs = PairsJson(entities);
+        var results = await db.BatchAsync([
+            D1Queries.PrefetchEntitiesStatement(db, streamsJson, pairs),
+            D1Queries.PrefetchSpaceHoldersStatement(db, pairs),
+            D1Queries.PrefetchLoggedChangesStatement(db, streamsJson, Json(changeIds)),
+        ]);
+        foreach (var row in results[0].DeserializeResults(D1JsonContext.Default.SyncEntityRowD1).Select(D1WebReadStore.ToRow))
+        {
+            Track(row);
+            if (IsLive(row))
+            {
+                Holders(_committedLive, (row.Kind, row.EntityKey)).Add(row.AccountId);
+                _committedGroups[(row.AccountId, row.Kind, row.EntityKey)] = row.Groups;
+            }
+        }
+
+        foreach (var holder in results[1].DeserializeResults(D1JsonContext.Default.HolderRow))
+        {
+            Holders(_holders, (holder.Kind, holder.EntityKey)).Add(Guid.Parse(holder.Id));
+        }
+
+        _alreadyLogged = [.. results[2].DeserializeResults(D1JsonContext.Default.IdRow).Select(row => Guid.Parse(row.Id))];
+        _prefetchedKeys.UnionWith(entities);
+        _prefetchedStreams = streams;
+    }
+
+    private static List<Guid> Holders(Dictionary<(string Kind, string Key), List<Guid>> map, (string Kind, string Key) key) =>
+        map.TryGetValue(key, out var list) ? list : map[key] = [];
+
+    /// <summary>One read of committed state, asked once per push.</summary>
+    private async Task<T> Memo<T>(string key, Func<Task<T>> read)
+    {
+        if (_memo.TryGetValue(key, out var known))
+        {
+            return (T)known!;
+        }
+
+        var value = await read();
+        _memo[key] = value;
+        return value;
+    }
+
     private static string Json(IEnumerable<Guid> ids) => JsonSerializer.Serialize(ids.Select(id => id.ToString("D")).ToArray(), WorkerJsonContext.Default.StringArray);
 
     private static bool IsLive(SyncEntityRow row) => row.PurgedAt is null && row.MovedTo is null;
@@ -119,6 +204,11 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
         if (_entities.TryGetValue((stream, kind, key), out var known))
         {
             return known.Row;
+        }
+
+        if (_prefetchedStreams is { } loaded && loaded.Contains(stream) && _prefetchedKeys.Contains((kind, key)))
+        {
+            return null;
         }
 
         return (await Rows(D1Queries.FindEntityStatement(db, stream, kind, key))).FirstOrDefault() is { } row ? Track(row) : null;
@@ -185,7 +275,8 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
 
     public async Task<bool> DeviceBelongsToAsync(Guid deviceId, Guid accountId, CancellationToken ct) => await Flag(D1Queries.DeviceBelongsToStatement(db, deviceId, accountId));
 
-    public async Task<bool> IsLiveEditorAsync(Guid spaceId, Guid memberId, CancellationToken ct) => await Flag(D1Queries.IsLiveEditorStatement(db, spaceId, memberId));
+    public async Task<bool> IsLiveEditorAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
+        await Memo($"editor|{spaceId}|{memberId}", () => Flag(D1Queries.IsLiveEditorStatement(db, spaceId, memberId)));
 
     // ---- IMembershipStore
 
@@ -275,36 +366,61 @@ internal sealed class D1SyncPushSession(CfD1Database db) : ISyncPushSession
         return result;
     }
 
-    public async Task<Guid?> LoggedStreamAsync(Guid[] streams, Guid changeId, CancellationToken ct) =>
-        (await IdList(D1Queries.LoggedStreamStatement(db, Json(streams), changeId))) is { Count: > 0 } found ? found[0]
-        : _changes.FirstOrDefault(c => c.ChangeId == changeId && streams.Contains(c.AccountId))?.AccountId;
+    public async Task<Guid?> LoggedStreamAsync(Guid[] streams, Guid changeId, CancellationToken ct)
+    {
+        // A change ID the prefetch did not find in the log is not there: only the unit's own staged changes can hold it.
+        var known = _alreadyLogged is { } logged && Prefetched(streams) && !logged.Contains(changeId)
+            ? null
+            : (await IdList(D1Queries.LoggedStreamStatement(db, Json(streams), changeId))) is { Count: > 0 } found ? found[0] : (Guid?)null;
+        return known ?? _changes.FirstOrDefault(c => c.ChangeId == changeId && streams.Contains(c.AccountId))?.AccountId;
+    }
 
     public async Task<bool> ChangeLoggedAsync(Guid stream, Guid changeId, CancellationToken ct) =>
-        _changes.Any(c => c.AccountId == stream && c.ChangeId == changeId) || await Flag(D1Queries.ChangeLoggedStatement(db, stream, changeId));
+        _changes.Any(c => c.AccountId == stream && c.ChangeId == changeId)
+        || (_alreadyLogged is { } logged && _prefetchedStreams!.Contains(stream) && !logged.Contains(changeId) ? false : await Flag(D1Queries.ChangeLoggedStatement(db, stream, changeId)));
 
     public async Task<List<Guid>> EntityStreamsAsync(Guid[] readable, string kind, string key, CancellationToken ct)
     {
-        var found = await IdList(D1Queries.EntityStreamsOfStatement(db, Json(readable), kind, key));
+        if (Prefetched(readable) && !_prefetchedKeys.Contains((kind, key)) && !_prefetchedKeysLive.Contains((kind, key)))
+        {
+            // A key the changes did not name (a parent, say): read it once for every readable stream, and answer later asks from that.
+            var rows = await IdList(D1Queries.EntityStreamsOfStatement(db, Json(_prefetchedStreams!), kind, key));
+            Holders(_committedLive, (kind, key)).AddRange(rows);
+            _prefetchedKeysLive.Add((kind, key));
+        }
+
+        var found = Prefetched(readable) && (_prefetchedKeys.Contains((kind, key)) || _prefetchedKeysLive.Contains((kind, key)))
+            ? [.. (_committedLive.TryGetValue((kind, key), out var live) ? live : []).Where(readable.Contains).Distinct()]
+            : await IdList(D1Queries.EntityStreamsOfStatement(db, Json(readable), kind, key));
         // The unit's own view wins over the committed one: a row it purged or moved is gone, a row it added is there.
         found.RemoveAll(stream => _entities.TryGetValue((stream, kind, key), out var tracked) && !IsLive(tracked.Row));
         found.AddRange(_entities.Values.Where(t => t.Added && t.Row.Kind == kind && t.Row.EntityKey == key && readable.Contains(t.Row.AccountId) && IsLive(t.Row)).Select(t => t.Row.AccountId));
         return [.. found.Distinct()];
     }
 
-    public async Task<List<Guid>> SpaceStreamsHoldingAsync(string kind, string key, CancellationToken ct) => await IdList(D1Queries.SpaceStreamsHoldingStatement(db, kind, key));
+    public async Task<List<Guid>> SpaceStreamsHoldingAsync(string kind, string key, CancellationToken ct) =>
+        _prefetchedStreams is not null && _prefetchedKeys.Contains((kind, key))
+            ? [.. _holders.TryGetValue((kind, key), out var held) ? held : []]
+            : await IdList(D1Queries.SpaceStreamsHoldingStatement(db, kind, key));
 
-    public async Task<bool> SpaceStreamLiveAsync(Guid spaceId, CancellationToken ct) => await Flag(D1Queries.SpaceStreamLiveStatement(db, spaceId));
+    public async Task<bool> SpaceStreamLiveAsync(Guid spaceId, CancellationToken ct) =>
+        await Memo($"spacelive|{spaceId}", () => Flag(D1Queries.SpaceStreamLiveStatement(db, spaceId)));
 
-    public async Task<bool> IsLiveRecipientAsync(Guid spaceId, Guid memberId, CancellationToken ct) => await Flag(D1Queries.IsLiveRecipientStatement(db, spaceId, memberId));
+    public async Task<bool> IsLiveRecipientAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
+        await Memo($"recipient|{spaceId}|{memberId}", () => Flag(D1Queries.IsLiveRecipientStatement(db, spaceId, memberId)));
 
-    public async Task<bool> IsLiveAgentAsync(Guid spaceId, Guid memberId, CancellationToken ct) => await Flag(D1Queries.IsLiveAgentStatement(db, spaceId, memberId));
+    public async Task<bool> IsLiveAgentAsync(Guid spaceId, Guid memberId, CancellationToken ct) =>
+        await Memo($"agent|{spaceId}|{memberId}", () => Flag(D1Queries.IsLiveAgentStatement(db, spaceId, memberId)));
 
     public async Task<string?> AllowedContainersAsync(Guid spaceId, Guid agentId, CancellationToken ct) =>
         (await D1Queries.AllowedContainersOfStatement(db, spaceId, agentId).AllAsync()).DeserializeResults(D1JsonContext.Default.TextRow) is { Count: > 0 } rows ? rows[0].Value : null;
 
     // The committed row, not this unit's changes to it (the contract of the PostgreSQL adapter, which reads without tracking).
     public async Task<string?> StoredGroupsAsync(Guid stream, string kind, string key, CancellationToken ct) =>
-        (await D1Queries.StoredGroupsOfStatement(db, stream, kind, key).AllAsync()).DeserializeResults(D1JsonContext.Default.TextRow) is { Count: > 0 } rows ? rows[0].Value : null;
+        _prefetchedStreams is { } loaded && loaded.Contains(stream) && _prefetchedKeys.Contains((kind, key))
+            ? _committedGroups.GetValueOrDefault((stream, kind, key))
+            : await Memo($"groups|{stream}|{kind}|{key}", async () =>
+                (await D1Queries.StoredGroupsOfStatement(db, stream, kind, key).AllAsync()).DeserializeResults(D1JsonContext.Default.TextRow) is { Count: > 0 } rows ? rows[0].Value : null);
 
     public async Task<List<string>> LiveGroupsAsync(Guid stream, string kind, CancellationToken ct) =>
         [.. (await D1Queries.LiveGroupsOfKindStatement(db, stream, kind).AllAsync()).DeserializeResults(D1JsonContext.Default.TextRow).Select(row => row.Value ?? "{}")];
