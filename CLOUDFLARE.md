@@ -1573,6 +1573,8 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     `PrefetchLoggedChanges`); membership flags and stored groups are asked once per push. Everything cached is committed state, which the
     unit never changes before its final batch, so answers are the ones D1 gave. The same probe: 420 ms. Conformance against the Worker 148 of
     148, Core tests 112 of 112. Redeployed to staging; the desktop's retry is the check.
+  - **Desktop sync to staging confirmed (2026-12-10):** after the push-speed fix and the redeploy (version `e7a1595e`), the owner's desktop
+    finished its first upload to `chaos-staging` ("Synced"). This is the first real-desktop sync check against the Worker.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
