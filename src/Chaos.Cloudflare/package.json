@@ -1,0 +1,15 @@
+{
+  "name": "chaos-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "Tooling for the Chaos Worker (src/Chaos.Cloudflare): the cf CLI and the Wrangler bundler it uses.",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy:staging": "cf deploy --mode staging"
+  },
+  "devDependencies": {
+    "cf": "^1.0.0",
+    "wrangler": "^4.172.1"
+  }
+}
