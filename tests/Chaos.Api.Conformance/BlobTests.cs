@@ -106,7 +106,7 @@ public sealed class BlobTests
     }
 
     /// <summary>
-    /// Only against a Worker run by <c>wrangler dev</c>, where the bucket is a folder: set CHAOS_CONFORMANCE_R2_DIR to its <c>.wrangler/state/v3/r2/&lt;bucket&gt;/blobs</c>.
+    /// Only against a Worker run by <c>cf dev</c>, where the bucket is a folder: set CHAOS_CONFORMANCE_R2_DIR to its <c>.cloudflare/state/v3/r2/&lt;bucket&gt;/blobs</c>.
     /// A stored chunk that fails its tag must end the download short, never deliver the tampered bytes as a complete body.
     /// </summary>
     [Test]

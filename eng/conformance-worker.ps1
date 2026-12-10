@@ -1,8 +1,11 @@
 # Runs the black-box API conformance suite (CLOUDFLARE.md, CF2) against the Cloudflare Worker in local development.
 #
-# Resets the local D1 state, applies the migrations with --local, starts `wrangler dev` with the dev outbox switched on,
+# Resets the local D1 state, applies the migrations with --local, starts `cf dev` (the dev outbox is switched on in .dev.vars),
 # waits for the port, runs tests/Chaos.Api.Conformance and stops what it started. It touches only local state under
-# .wrangler/state; it never uses --remote and never deploys.
+# .cloudflare/state; it never touches a remote database and never deploys.
+#
+# The Worker reads CHAOS_DEV_OUTBOX=1 and the raised limits CHAOS_SIGNIN_IP_PER_HOUR, CHAOS_INVITE_IP_PER_HOUR and CHAOS_INVITE_ACCOUNT_PER_HOUR from
+# src/Chaos.Cloudflare/.dev.vars (see .dev.vars.example); cf dev passes on only the names cloudflare.config.ts declares.
 #
 #   pwsh eng/conformance-worker.ps1                 # reset, migrate, start, run, stop
 #   pwsh eng/conformance-worker.ps1 -KeepRunning    # leave the Worker up and print how to run the suite by hand
@@ -15,49 +18,51 @@ param(
     [switch]$NoReset,
     [string]$Filter,
     [string]$Project = "src/Chaos.Cloudflare",
-    [int]$Port = 8787
+    [int]$Port = 8787,
+    # The local D1 database id in cloudflare.config.ts (cf d1 migrations apply takes an id, not a name).
+    [string]$DatabaseId = "00000000-0000-4000-8000-000000000001"
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $worker = Join-Path $root $Project
-$config = Join-Path $worker "wrangler.jsonc"
+$config = Join-Path $worker "cloudflare.config.ts"
+$devVars = Join-Path $worker ".dev.vars"
 $log = Join-Path $root "tests/Chaos.Api.Conformance/worker.log"
 $process = $null
 
 function Stop-Worker {
     if ($script:process -and -not $script:process.HasExited) {
-        # wrangler dev starts workerd under node: stop the whole tree.
+        # cf dev starts workerd under node: stop the whole tree.
         & taskkill /F /T /PID $script:process.Id 2>&1 | Out-Null
     }
 }
 
-function Invoke-Wrangler([string[]]$Arguments) {
+function Invoke-Cf([string[]]$Arguments) {
     Push-Location $worker
     try {
-        & npx --yes wrangler @Arguments
-        if ($LASTEXITCODE -ne 0) { throw "wrangler $($Arguments -join ' ') failed with exit code $LASTEXITCODE." }
+        & npx cf @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "cf $($Arguments -join ' ') failed with exit code $LASTEXITCODE." }
     }
     finally { Pop-Location }
 }
 
 try {
     if (-not (Test-Path $config)) {
-        Write-Host "The Worker is not built yet: $Project/wrangler.jsonc does not exist (it arrives with CF3 and later packages)."
+        Write-Host "The Worker is not built yet: $Project/cloudflare.config.ts does not exist (it arrives with CF3 and later packages)."
         Write-Host "Nothing was started and no tests ran. Skipped is not passed."
         exit 3
     }
 
-    # The database name comes from the D1 binding in wrangler.jsonc (comments stripped).
-    $text = (Get-Content $config -Raw) -replace '(?m)^\s*//.*$', '' -replace '(?s)/\*.*?\*/', ''
-    $parsed = $text | ConvertFrom-Json
-    $database = @($parsed.d1_databases)[0]
-    if (-not $database) { throw "wrangler.jsonc declares no d1_databases binding." }
-    $migrations = Join-Path $worker ($database.migrations_dir ?? "migrations")
+    if (-not (Select-String -Path $config -SimpleMatch "id: `"$DatabaseId`"" -Quiet)) { throw "cloudflare.config.ts has no D1 database with id $DatabaseId (the local one)." }
+    $migrations = Join-Path $worker "migrations"
     if (-not (Test-Path $migrations)) { throw "The migrations folder $migrations does not exist." }
+    if (-not (Test-Path $devVars) -or -not (Select-String -Path $devVars -Pattern '^CHAOS_DEV_OUTBOX=1\s*$' -Quiet)) {
+        throw "$devVars must set CHAOS_DEV_OUTBOX=1 (and, for the whole suite, CHAOS_SIGNIN_IP_PER_HOUR, CHAOS_INVITE_IP_PER_HOUR and CHAOS_INVITE_ACCOUNT_PER_HOUR to 100000). See .dev.vars.example."
+    }
 
     if (-not $NoReset) {
-        $state = Join-Path $worker ".wrangler/state"
+        $state = Join-Path $worker ".cloudflare/state"
         if (Test-Path $state) {
             # Local only: this is the miniflare copy, never the real database.
             Remove-Item -Recurse -Force $state
@@ -65,17 +70,17 @@ try {
         }
     }
 
-    Write-Host "Applying migrations to local D1 ($($database.database_name))..."
-    Invoke-Wrangler @("d1", "migrations", "apply", $database.database_name, "--local")
+    Write-Host "Applying migrations to local D1 ($DatabaseId)..."
+    Invoke-Cf @("d1", "migrations", "apply", $DatabaseId, "--local")
 
-    Write-Host "Starting wrangler dev on port $Port..."
-    $argumentLine = "--yes wrangler dev --local --port $Port --var CHAOS_DEV_OUTBOX:1"
+    Write-Host "Starting cf dev on port $Port..."
+    $argumentLine = "cf dev --port $Port"
     $process = Start-Process npx.cmd -ArgumentList $argumentLine -WorkingDirectory $worker -PassThru `
         -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden
 
     $ready = $false
     for ($attempt = 1; $attempt -le 180 -and -not $ready; $attempt++) {
-        if ($process.HasExited) { throw "wrangler dev exited early. See $log." }
+        if ($process.HasExited) { throw "cf dev exited early. See $log." }
         # Any HTTP answer means the Worker is listening; the suite decides what the answers should be.
         try { $ready = (Invoke-WebRequest "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2 -SkipHttpErrorCheck).StatusCode -gt 0 }
         catch { Start-Sleep -Seconds 1 }

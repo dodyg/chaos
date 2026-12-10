@@ -5,7 +5,7 @@
 #
 # 1. dotnet ef migrations add <Name> on src/Chaos.Cloudflare.Schema (the EF Core SQLite model of D1).
 # 2. Builds it and writes src/Chaos.Cloudflare/migrations/NNNN_<name>.sql (the delta from the previous migration, without
-#    the EF history table or BEGIN/COMMIT). Regenerates src/Chaos.Cloudflare/Data/D1Queries.g.cs. Apply it with wrangler d1 migrations apply <database> --local.
+#    the EF history table or BEGIN/COMMIT). Regenerates src/Chaos.Cloudflare/Data/D1Queries.g.cs. Apply it with cf d1 migrations apply <database id> --local (the id is in cloudflare.config.ts).
 param(
     [Parameter(Mandatory = $true)][string]$Name
 )

@@ -54,7 +54,7 @@ the host-agnostic `Chaos.Server.Core` and are held to the same black-box suite, 
 
 ```powershell
 pwsh -File eng/verify-cloudflare.ps1      # builds the PWA and the Worker, applies the migrations to an empty local D1, dry-run deploy
-pwsh -File eng/conformance-worker.ps1     # the conformance suite against `wrangler dev --local`
+pwsh -File eng/conformance-worker.ps1     # the conformance suite against `cf dev`
 pwsh -File eng/conformance-server.ps1     # the same suite against Chaos.Server
 ```
 

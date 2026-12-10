@@ -5,7 +5,7 @@ namespace Chaos.Cloudflare;
 
 /// <summary>
 /// The Worker's entry point. Cloudflare serves the PWA (<c>/app/*</c>) from static assets without running this code; every
-/// other path in <c>wrangler.jsonc</c> <c>run_worker_first</c> lands here.
+/// other path in <c>cloudflare.config.ts</c> <c>assets.runWorkerFirst</c> lands here.
 /// </summary>
 [Worker]
 public sealed class Worker : WorkerEntrypoint
@@ -23,7 +23,7 @@ public sealed class Worker : WorkerEntrypoint
         return request.Path.EndsWith("/events", StringComparison.Ordinal) && response.Status == 200 ? response : SecurityHeaders.Apply(response, request.Path);
     }
 
-    /// <summary>Cron triggers (<c>wrangler.jsonc</c> <c>triggers.crons</c>): the background work of Chaos.Server.</summary>
+    /// <summary>Cron triggers (<c>cloudflare.config.ts</c> <c>triggers</c>): the background work of Chaos.Server.</summary>
     public override Task ScheduledAsync(CfScheduledEvent controller, CfEnv env, CfExecutionContext ctx) => Jobs.CronJobs.RunAsync(controller.Cron, env);
 
     /// <summary>Same body and caching as ASP.NET Core's health checks (the headers come from <see cref="SecurityHeaders"/>).</summary>

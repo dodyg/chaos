@@ -1,5 +1,5 @@
 # Builds and checks the Cloudflare Worker (CLOUDFLARE.md CF5, documented in README.md "Cloudflare backend"): the PWA for the Worker, the Worker in Release, the D1 migrations
-# on an empty local database, and a dry-run deploy with the gzipped size. Not part of the solution build.
+# on an empty local database, and a dry-run deploy (cf) with the gzipped size. Not part of the solution build.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $worker = Join-Path $root 'src/Chaos.Cloudflare'
@@ -17,16 +17,16 @@ Step 'Worker (Release)' { dotnet build (Join-Path $worker 'Chaos.Cloudflare.cspr
 Step 'D1 migrations (empty local database)' {
     Push-Location $worker
     try {
-        Remove-Item -Recurse -Force '.wrangler/state' -ErrorAction SilentlyContinue
-        npx wrangler d1 migrations apply chaos --local
+        Remove-Item -Recurse -Force '.cloudflare/state' -ErrorAction SilentlyContinue
+        npx cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local
     } finally { Pop-Location }
 }
-Step 'wrangler deploy --dry-run' {
+Step 'cf deploy --dry-run --mode staging' {
     Push-Location $worker
-    try { npx wrangler deploy --dry-run --outdir dist } finally { Pop-Location }
+    try { npx cf deploy --dry-run --mode staging } finally { Pop-Location }
 }
 
-$bundle = Get-ChildItem (Join-Path $worker 'dist') -Recurse -File | Where-Object { $_.Extension -in '.wasm', '.mjs', '.js' }
+$bundle = Get-ChildItem (Join-Path $worker '.cloudflare/output') -Recurse -File | Where-Object { $_.Extension -in '.wasm', '.mjs', '.js' -and $_.FullName -notmatch '[\\/]assets[\\/]' }
 $total = 0
 foreach ($file in $bundle) {
     $input = [IO.File]::OpenRead($file.FullName)

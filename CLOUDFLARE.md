@@ -1575,6 +1575,16 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     148, Core tests 112 of 112. Redeployed to staging; the desktop's retry is the check.
   - **Desktop sync to staging confirmed (2026-12-10):** after the push-speed fix and the redeploy (version `e7a1595e`), the owner's desktop
     finished its first upload to `chaos-staging` ("Synced"). This is the first real-desktop sync check against the Worker.
+  - **Tooling moved to the `cf` CLI (2026-12-10).** `cf migrate` wrote `cloudflare.config.ts` (modes `staging` and `production`, none for local
+    development) and `wrangler.config.ts` (build command, assets folder); its TODOs are resolved: D1 migrations need no config
+    (`cf d1 migrations apply <database id>` reads `./migrations`, remote unless `--local`, same `d1_migrations` table), the Durable Objects stay
+    named `env` bindings because the C# code finds them by name, secrets are declared with `bindings.secret()`, and the local D1 has a UUID id
+    (`00000000-0000-4000-8000-000000000001`) because `cf d1` rejects names. `cf dev` passes on only the declared bindings, so the `.dev.vars`
+    names (`CHAOS_DEV_OUTBOX`, the limits) are declared too. `package.json` pins `cf` 1.0.0 (its engines want Node 26.12; this machine has 26.8.2)
+    and `wrangler` (the bundler). Local state moved to `.cloudflare/state`. Scripts (`eng/conformance-worker.ps1`, `eng/verify-cloudflare.ps1`,
+    `eng/cloudflare-schema.ps1`) and `src/Chaos.Cloudflare/README.md` use `cf`; `wrangler.jsonc` stays until a real `cf deploy` has been checked,
+    and `cf` has no D1 export, so backups use `npx wrangler d1 export`. Earlier notes in this file name the Wrangler commands of their day.
+    Checked: conformance against `cf dev` 148 of 148, the changed scripts, `cf deploy --dry-run --mode staging`.
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
