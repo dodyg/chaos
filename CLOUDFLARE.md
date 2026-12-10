@@ -1547,8 +1547,7 @@ Tests: Domain 340, Application 146, Sync 85, Server.Core 1 pass. `Chaos.Server.T
     `rate-limited`) are counted in a new D1 table `RateCounters` (migration `0004_rate_counters.sql`; one `INSERT … ON CONFLICT … RETURNING`
     per hit, a fixed one-hour window shared by every instance), default 20 an hour, from `cf-connecting-ip`, changeable with the variables
     in `README.md`. A cron job deletes counters older than two hours. Checked locally: with the limit at 3, posts 4 and 5 answered 429.
-    Conformance against the Worker 148 of 148 (the events flake did not recur), D1 tests 5 of 5. Not deployed: staging still has migration
-    0003 and the earlier Worker; the conformance suite against staging needs these limits raised there.
+    Conformance against the Worker 148 of 148 (the events flake did not recur), D1 tests 5 of 5. Deployed to staging on 2026-12-10 (migration 0004 applied, `/health/ready`, `/signin` and `/app/` answer 200, a sign-in post answers 400 for a bad address so the counter works); the conformance suite against staging still needs these limits raised there and a mail provider (D-CF2). Earlier text: staging had migration
 ---
 
 ## 9. Endpoint inventory (checklist for CF2 and the packages)
