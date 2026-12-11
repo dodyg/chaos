@@ -1495,3 +1495,51 @@ h2 {
 .audio-attachment audio {
   width: 100%;
 }
+
+.standard-icons {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+.standard-icons a {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--primary);
+}
+.standard-icons a:hover,
+.standard-icons a:focus-visible {
+  background: var(--accent);
+}
+
+.capture-choices button svg {
+  flex: none;
+}
+.voice-panel,
+.photo-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 6px;
+}
+.voice-time {
+  margin: 0;
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.voice-panel audio {
+  width: 100%;
+}
+.photo-panel img {
+  max-width: 100%;
+  max-height: 40vh;
+  justify-self: center;
+  border-radius: var(--radius);
+}

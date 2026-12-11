@@ -386,9 +386,23 @@ function App() {
             disabled={!canWrite || busy}
             onCancel={() => setComposer(false)}
             onSubmit={async (kind, body) => {
+              if (kind === "voice" || kind === "photo") {
+                // The file is the request body; the rest goes in the query.
+                const { blob, requestId, name, title, width, height } = body;
+                const query = new URLSearchParams({ requestId, name, type: blob.type || "application/octet-stream" });
+                if (title) query.set("title", title);
+                if (width && height) {
+                  query.set("width", width);
+                  query.set("height", height);
+                }
+                const stored = await save(`/pad/media?${query}`, blob, kind === "voice" ? "Voice note saved." : "Photo saved.");
+                if (stored) setComposer(false);
+                return stored;
+              }
               const [path, message] = {
                 task: ["/tasks", "Task added."],
                 pad: ["/pad", "Pad note saved."],
+                site: ["/pad", "Site saved."],
                 daily: ["/pages/daily/append", "Daily page updated."],
               }[kind];
               const saved = await save(path, body, message);

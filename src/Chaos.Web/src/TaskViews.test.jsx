@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 // The shadcn primitives these views share with the desktop resolve through the aliases in tsconfig.json, as in vite.config.js.
-import { Capture } from "./Capture.jsx";
+import { Capture, siteAddress } from "./Capture.jsx";
+import { preparePhoto } from "./CaptureMedia.jsx";
 import { CalendarAgenda } from "./CalendarAgenda.jsx";
 import { FeedManagement, FeedViews } from "./FeedViews.jsx";
 import { isAudioFile, ReadingView, StandardViewIcons, ViewResults } from "./ReferenceViews.jsx";
@@ -556,6 +557,9 @@ test("quick capture keeps a daily draft and its request ID while retrying", asyn
         ["Task", true],
         ["Pad note", false],
         ["Daily page", false],
+        ["Pad voice", false],
+        ["Pad site", false],
+        ["Pad photo", false],
       ],
     );
     assert.equal(view.host.querySelector("textarea"), null);
@@ -1132,6 +1136,84 @@ test("a voice note's audio attachment gets a player pointing at the attachment, 
     assert.equal(player.hasAttribute("controls"), true);
     assert.equal(view.host.querySelectorAll("audio").length, 1);
     assert.equal(view.host.querySelector(`a[href="/v1/web/attachments/${ids.removed}"]`).textContent, "budget.pdf");
+  } finally {
+    await view.close();
+  }
+});
+
+test("capture offers six choices; Pad site saves the address as a note and Pad photo sends the picked file", async () => {
+  assert.equal(siteAddress("example.com/a b"), null);
+  assert.equal(siteAddress("ftp://example.com"), null);
+  assert.equal(siteAddress("example.com/x"), "https://example.com/x");
+  assert.equal(siteAddress(" http://example.com/x?y=1 "), "http://example.com/x?y=1");
+
+  const sent = [];
+  const view = await render(
+    <Capture
+      lists={[]}
+      spaces={[]}
+      hasWritableList={false}
+      onCancel={() => {}}
+      onSubmit={(kind, body) => (sent.push({ kind, ...body }), true)}
+    />,
+  );
+  try {
+    const labels = () => [...view.host.querySelectorAll(".capture-choices button")].map((button) => button.textContent.trim());
+    assert.deepEqual(labels(), ["Task", "Pad note", "Daily page", "Pad voice", "Pad site", "Pad photo"]);
+    const choose = (name) =>
+      act(async () => [...view.host.querySelectorAll(".capture-choices button")].find((b) => b.textContent.trim() === name).click());
+    const type = (input, value) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, value);
+        input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+    const submit = () =>
+      act(async () => view.host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+
+    await choose("Pad site");
+    await type(view.host.querySelector("#site-address"), "not a web address");
+    await submit();
+    assert.equal(sent.length, 0);
+    assert.match(view.host.querySelector("[role=alert]").textContent, /http/);
+    await type(view.host.querySelector("#site-address"), "example.com/read");
+    await submit();
+    assert.equal(sent[0].kind, "site");
+    assert.equal(sent[0].markdown, "https://example.com/read\n");
+
+    await act(async () => view.host.querySelector("button[aria-label='Back to capture choices']").click());
+    await choose("Pad photo");
+    const save = () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Save photo");
+    assert.equal(save().disabled, true);
+    const file = new dom.window.File([new Uint8Array([1, 2, 3])], "beach.jpg", { type: "image/jpeg" });
+    const input = view.host.querySelector("input[type=file]");
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    assert.equal(save().disabled, false);
+    await submit();
+    assert.equal(sent[1].kind, "photo");
+    assert.equal(sent[1].name, "beach.jpg");
+    assert.equal(sent[1].blob.size, 3);
+    assert.match(sent[1].requestId, /^[0-9a-f-]{36}$/);
+  } finally {
+    await view.close();
+  }
+});
+
+test("photos that cannot be sent are refused with a reason", async () => {
+  await assert.rejects(() => preparePhoto(new dom.window.File([new Uint8Array([1])], "x.heic", { type: "image/heic" })), /JPEG/);
+  const big = { type: "image/png", size: 11 * 1024 * 1024, name: "big.png" };
+  await assert.rejects(() => preparePhoto(big), /10 MB/);
+});
+
+test("Pad voice says when this browser cannot record", async () => {
+  const view = await render(<Capture lists={[]} spaces={[]} hasWritableList={false} onCancel={() => {}} onSubmit={() => true} />);
+  try {
+    await act(async () =>
+      [...view.host.querySelectorAll(".capture-choices button")].find((b) => b.textContent.trim() === "Pad voice").click(),
+    );
+    assert.ok(view.host.querySelector("[role=status]") || view.host.querySelector("button")); // a recorder or the "cannot record" notice
+    const save = [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Save voice note");
+    assert.equal(save.disabled, true);
   } finally {
     await view.close();
   }

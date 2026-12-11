@@ -210,6 +210,35 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task PadMedia_StoresTheFile_CreatesTheNote_AndServesItInRanges()
+    {
+        using var web = await WebClient.SeededAsync();
+        var bytes = Enumerable.Range(0, 3000).Select(i => (byte)(i % 251)).ToArray();
+        var request = Guid.NewGuid();
+        var query = $"/pad/media?requestId={request}&name=memo.webm&type=audio%2Fwebm&title={Uri.EscapeDataString("🎙️ Voice note, 10:38")}";
+        static ByteArrayContent Body(byte[] data) => new(data) { Headers = { ContentType = new("audio/webm") } };
+
+        using var saved = await web.PostAsync(query, Body(bytes));
+        using var again = await web.PostAsync(query, Body(bytes));
+        var notes = (await web.GetJsonAsync("/pad")).EnumerateArray().Where(n => n.GetProperty("markdown").GetString()!.Contains("chaos:attachment/")).ToList();
+        var note = notes.First(n => n.GetProperty("markdown").GetString()!.Contains("Voice note, 10:38"));
+        var file = (await web.GetJsonAsync($"/pad/{note.GetProperty("id").GetGuid()}")).GetProperty("attachments").EnumerateArray().Single();
+        using var whole = await web.GetAsync($"/attachments/{file.GetProperty("id").GetGuid()}");
+        using var ranged = new HttpRequestMessage(HttpMethod.Get, $"/v1/web/attachments/{file.GetProperty("id").GetGuid()}") { Headers = { Range = new(100, 199) } };
+        using var part = await web.Browser.SendAsync(ranged);
+        using var refused = await web.PostAsync("/pad/media?requestId=" + Guid.NewGuid() + "&name=x.exe&type=application%2Foctet-stream", Body([1, 2, 3]));
+
+        await Assert.That(saved.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(notes.Count(n => n.GetProperty("markdown").GetString()!.Contains("Voice note, 10:38"))).IsEqualTo(1);
+        await Assert.That(file.GetProperty("name").GetString()).IsEqualTo("memo.webm");
+        await Assert.That(await whole.Content.ReadAsByteArrayAsync()).IsEquivalentTo(bytes);
+        await Assert.That(part.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+        await Assert.That(await part.Content.ReadAsByteArrayAsync()).IsEquivalentTo(bytes[100..200]);
+        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

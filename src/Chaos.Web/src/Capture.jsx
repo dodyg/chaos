@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, ChevronLeft, ListTodo, Plus, StickyNote, X } from "lucide-react";
+import { BookOpen, Camera, ChevronLeft, Globe, ListTodo, Mic, Plus, StickyNote, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -7,12 +7,29 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useSubmissionId } from "./PlanningViews.jsx";
 import { spaceOf } from "./TaskViews.jsx";
 import { MarkdownField } from "./MarkdownField.jsx";
+import { PhotoPanel, VoicePanel } from "./CaptureMedia.jsx";
+import { voiceTitle } from "../../Chaos.Desktop/frontend/src/voice";
 
 const kinds = {
   task: { label: "Task", heading: "New task", Icon: ListTodo },
   pad: { label: "Pad note", heading: "Personal pad", Icon: StickyNote },
   daily: { label: "Daily page", heading: "Daily page entry", Icon: BookOpen },
+  voice: { label: "Pad voice", heading: "Pad voice note", Icon: Mic },
+  site: { label: "Pad site", heading: "Pad site", Icon: Globe },
+  photo: { label: "Pad photo", heading: "Pad photo", Icon: Camera },
 };
+
+/** Accepts "example.com/x" too; only http and https addresses are saved. Returns null for anything else. */
+export function siteAddress(text) {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  try {
+    const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+    return ["http:", "https:"].includes(url.protocol) && url.hostname ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCancel, onSubmit }) {
   const dialog = useRef(null);
@@ -24,6 +41,9 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
   const [title, setTitle] = useState("");
   const [list, setList] = useState(lists.find((item) => item.id === listId)?.id ?? lists.find((item) => item.isInbox)?.id ?? "");
   const [planned, setPlanned] = useState("");
+  const [site, setSite] = useState("");
+  // A recording or photo, once ready: { blob, name, ... }.
+  const [media, setMedia] = useState(null);
   useEffect(() => {
     dialog.current.showModal();
   }, []);
@@ -36,8 +56,26 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
       setError("Enter a task title of up to 500 characters.");
       return;
     }
+    if (kind === "site" && !siteAddress(site)) {
+      setError("Enter a web address that starts with http:// or https://.");
+      return;
+    }
     setError(null);
-    const input = kind === "task" ? { title: cleaned, listId: list || null, plannedDate: planned || null } : { markdown };
+    if (kind === "voice" || kind === "photo") {
+      if (!media) return;
+      const { blob, name, width, height, startedAt } = media;
+      const title = kind === "voice" ? voiceTitle(startedAt) : "";
+      const requestId = idFor([kind, name, blob.size, blob.type, title]);
+      const saved = await onSubmit(kind, { blob, name, title, width, height, requestId });
+      if (!saved) setError("Could not confirm the save. Try again when connected.");
+      return;
+    }
+    const input =
+      kind === "site"
+        ? { markdown: `${siteAddress(site)}\n` }
+        : kind === "task"
+          ? { title: cleaned, listId: list || null, plannedDate: planned || null }
+          : { markdown };
     const saved = await onSubmit(kind, { ...input, requestId: idFor([kind, input]) });
     if (!saved) setError("Could not confirm the save. Try again when connected.");
   }
@@ -56,6 +94,7 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
               onClick={() => {
                 setKind(null);
                 setError(null);
+                setMedia(null);
               }}
             >
               <ChevronLeft />
@@ -117,6 +156,28 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
               </div>
             </div>
           </>
+        ) : kind === "voice" ? (
+          <VoicePanel onChange={setMedia} onError={setError} />
+        ) : kind === "photo" ? (
+          <PhotoPanel onChange={setMedia} onError={setError} />
+        ) : kind === "site" ? (
+          <>
+            <Label htmlFor="site-address">Web address</Label>
+            <Input
+              id="site-address"
+              autoFocus
+              type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={site}
+              onChange={(event) => setSite(event.target.value)}
+              placeholder="https://example.com/article"
+            />
+            <p className="reading-meta">
+              Saved as a pad note with the address. The summary the desktop writes is not made for sites added here.
+            </p>
+          </>
         ) : (
           <div className="task-conversation">
             <Label htmlFor="capture-text">{kind === "pad" ? "Note" : "Daily page entry"}</Label>
@@ -136,9 +197,22 @@ export function Capture({ lists, spaces, listId, hasWritableList, disabled, onCa
           </p>
         )}
         {kind && (
-          <Button className="mobile-action" disabled={disabled || (kind === "task" ? !title.trim() || !list : !markdown.trim())}>
+          <Button
+            className="mobile-action"
+            disabled={
+              disabled ||
+              (kind === "task"
+                ? !title.trim() || !list
+                : kind === "voice" || kind === "photo"
+                  ? !media
+                  : kind === "site"
+                    ? !site.trim()
+                    : !markdown.trim())
+            }
+          >
             <Plus size={20} />
-            {kind === "task" ? "Add task" : kind === "pad" ? "Save note" : "Append entry"}
+            {{ task: "Add task", pad: "Save note", voice: "Save voice note", site: "Save site", photo: "Save photo" }[kind] ??
+              "Append entry"}
           </Button>
         )}
       </form>

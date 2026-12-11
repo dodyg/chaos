@@ -118,7 +118,7 @@ internal sealed class WebClient : IDisposable
             request.Headers.Add(Session.AntiforgeryHeader, Session.AntiforgeryToken);
         }
 
-        request.Content = body is null ? null : JsonContent.Create(body, options: Json);
+        request.Content = body switch { null => null, HttpContent raw => raw, _ => JsonContent.Create(body, options: Json) };
         return await Browser.SendAsync(request);
     }
 

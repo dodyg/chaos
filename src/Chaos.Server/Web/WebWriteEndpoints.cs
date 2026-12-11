@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Chaos.Server.Blobs;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Chaos.Server.Web;
 
@@ -33,6 +35,19 @@ internal static class WebWriteEndpoints
             (await writes.EditPadAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pad/{id:guid}/delete", async (Guid id, ClaimsPrincipal user, WebDeletePadRequest request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.DeletePadAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        // A photo or voice note: the body is the file, everything else is in the query (the bytes cannot ride in JSON).
+        web.MapPost("/pad/media", async (HttpRequest http, ClaimsPrincipal user, WebTaskWrites writes, BlobService blobs, CancellationToken ct) =>
+        {
+            var query = http.Query;
+            if (!Guid.TryParse(query["requestId"], out var requestId)) return Results.Problem("Send a request ID.", statusCode: 400);
+            if (http.ContentLength is { } announced && announced > WebTaskWrites.MaxMediaBytes) return Results.Problem("Choose a photo or recording of up to 10 MB.", statusCode: 413);
+
+            using var body = new MemoryStream();
+            await http.Body.CopyToAsync(body, ct);
+            var media = new WebPadMedia(requestId, query["name"].ToString(), query["type"].ToString(), query["title"].ToString(),
+                int.TryParse(query["width"], out var width) ? width : null, int.TryParse(query["height"], out var height) ? height : null);
+            return (await writes.CreatePadMediaAsync(WebCallers.From(user), blobs, media, body.ToArray(), ct)).ToResult();
+        }).AddEndpointFilter<WebAntiforgery>().WithMetadata(new RequestSizeLimitAttribute(WebTaskWrites.MaxMediaBytes + 1024));
         web.MapPost("/pad", async (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.CaptureTextAsync(WebCallers.From(user), request, daily: false, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pages/daily/append", async (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>

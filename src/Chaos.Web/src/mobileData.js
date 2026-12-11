@@ -121,12 +121,14 @@ async function request(path, { signal, session, method = "GET", body } = {}) {
   const abort = () => attempt.abort();
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
-  const timeout = setTimeout(abort, 8000);
+  // A file (a Blob) is sent as it is, and gets longer than a JSON write to cross a phone connection.
+  const raw = typeof Blob !== "undefined" && body instanceof Blob;
+  const timeout = setTimeout(abort, raw ? 60000 : 8000);
   try {
     const headers = {};
     if (session) headers[deviceHeader] = session.deviceId;
     if (method === "POST") headers[session.antiforgeryHeader] = session.antiforgeryToken;
-    if (body) headers["Content-Type"] = "application/json";
+    if (body && !raw) headers["Content-Type"] = "application/json";
     let response;
     try {
       response = await fetch(api + path, {
@@ -134,7 +136,7 @@ async function request(path, { signal, session, method = "GET", body } = {}) {
         headers,
         signal: attempt.signal,
         cache: "no-store",
-        body: body ? JSON.stringify(body) : undefined,
+        body: raw ? body : body ? JSON.stringify(body) : undefined,
       });
     } catch (cause) {
       throw new ConnectionError("Could not reach Chaos.", { cause });

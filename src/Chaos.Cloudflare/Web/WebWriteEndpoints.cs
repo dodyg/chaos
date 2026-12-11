@@ -5,6 +5,7 @@ using Chaos.Server;
 using Chaos.Server.Sync;
 using Chaos.Server.Web;
 using SharpFlare;
+using SharpFlare.Bindings;
 
 namespace Chaos.Cloudflare.Web;
 
@@ -25,6 +26,7 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/tasks/:id/reply", Forward)
         .Post("/v1/web/tasks/:id/delegations/:delegation/respond", Forward)
         .Post("/v1/web/pad", Forward)
+        .Post("/v1/web/pad/media", Forward)
         .Post("/v1/web/pad/:id/edit", Forward)
         .Post("/v1/web/pad/:id/delete", Forward)
         .Post("/v1/web/pages", Forward)
@@ -99,6 +101,7 @@ internal static class WebWriteEndpoints
                     await Body(request, ServerJsonContext.Default.WebDeletePadRequest, body => writes.DeletePadAsync(who, removed, body, default)),
                 ["v1", "web", "pad", var id, "edit"] when Guid.TryParse(id, out var note) =>
                     await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.EditPadAsync(who, note, body, default)),
+                ["v1", "web", "pad", "media"] => await PadMedia(request, env, db, writes, who),
                 ["v1", "web", "pad"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: false, default)),
                 ["v1", "web", "pages", "daily", "append"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: true, default)),
                 ["v1", "web", "feeds", "follow"] => await Body(request, ServerJsonContext.Default.WebFollowFeed, body => writes.FollowFeedAsync(who, body, default)),
@@ -112,6 +115,19 @@ internal static class WebWriteEndpoints
         {
             return ProblemResults.Problem(503, "The stream is busy. Try again.", "busy");
         }
+    }
+
+    /// <summary>A photo or voice note: the body is the file and the query carries the rest. The blob goes through Core's BlobService over R2.</summary>
+    private static async Task<WriteOutcome> PadMedia(CfRequest request, CfEnv env, CfD1Database db, WebTaskWrites writes, Chaos.Server.Web.WebCaller who)
+    {
+        var query = request.Query;
+        if (!Guid.TryParse(query.GetValueOrDefault("requestId"), out var requestId)) return WriteOutcome.Problem("Send a request ID.", 400);
+        if (long.TryParse(request.Headers["Content-Length"], out var announced) && announced > WebTaskWrites.MaxMediaBytes)
+            return WriteOutcome.Problem("Choose a photo or recording of up to 10 MB.", 413);
+
+        var media = new WebPadMedia(requestId, query.GetValueOrDefault("name") ?? "", query.GetValueOrDefault("type") ?? "", query.GetValueOrDefault("title"),
+            int.TryParse(query.GetValueOrDefault("width"), out var width) ? width : null, int.TryParse(query.GetValueOrDefault("height"), out var height) ? height : null);
+        return await writes.CreatePadMediaAsync(who, Blobs.BlobEndpoints.Service(env, db), media, await request.BytesAsync(), default);
     }
 
     private static WebTaskAction? Action(string route) => route switch
