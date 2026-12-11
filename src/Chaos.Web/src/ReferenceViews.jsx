@@ -15,6 +15,7 @@ import {
   Trash2,
   StickyNote,
   User,
+  Ellipsis,
 } from "lucide-react";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 import DrawingView from "./DrawingView.jsx";
@@ -189,6 +190,9 @@ function pageHierarchy(pages) {
 export function ReadingView({ route, data, spaces, pages, canWrite = false, save }) {
   const [editing, setEditing] = React.useState(false);
   const [dialog, setDialog] = React.useState(null);
+  // The commands stay hidden so the page has the room; each page starts with them hidden.
+  const [actionsOpen, setActionsOpen] = React.useState(false);
+  React.useEffect(() => setActionsOpen(false), [route.id]);
   const isPad = route.kind === "pad";
   const label = isPad ? "Pad" : "Pages";
   const selected = route.id ? data : null;
@@ -254,7 +258,19 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
             )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
             {selected.canChange && save && (
-              <div className="page-actions">
+              <button
+                type="button"
+                className="page-actions-toggle"
+                aria-expanded={actionsOpen}
+                aria-controls="page-actions"
+                onClick={() => setActionsOpen((open) => !open)}
+              >
+                <Ellipsis size={17} aria-hidden="true" />
+                {actionsOpen ? "Hide actions" : "Actions"}
+              </button>
+            )}
+            {selected.canChange && save && actionsOpen && (
+              <div className="page-actions" id="page-actions">
                 {/* A drawing is not text, so it can be deleted but not edited here. */}
                 {!(isPad && selected.kind === 1) && (
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setEditing(true)}>

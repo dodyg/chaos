@@ -1645,3 +1645,24 @@ button.subtask-check:focus-visible {
   background: var(--accent);
   border-color: var(--primary);
 }
+
+.page-actions-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 2px 8px;
+  padding: 4px 10px 4px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+.page-actions-toggle:hover,
+.page-actions-toggle:focus-visible,
+.page-actions-toggle[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}

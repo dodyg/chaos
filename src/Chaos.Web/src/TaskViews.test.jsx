@@ -105,6 +105,9 @@ for (const group of spaces) {
 assertServerShape("WebPerson", person(ids.omar, "Omar"));
 assertServerShape("WebUpdate", update(ids.entry, "Omar", "Booked for Friday"));
 
+/** The page commands start hidden; this shows them. */
+const showActions = (host) => act(async () => host.querySelector(".page-actions-toggle")?.click());
+
 async function render(element) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -885,6 +888,10 @@ test("Edit page saves a changed title and text, keeps the request ID on retry, a
     />,
   );
   try {
+    assert.equal(view.host.querySelector(".page-actions"), null); // hidden by default
+    assert.equal(view.host.querySelector(".page-actions-toggle").getAttribute("aria-expanded"), "false");
+    await showActions(view.host);
+    assert.equal(view.host.querySelector(".page-actions-toggle").getAttribute("aria-expanded"), "true");
     const open = [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Edit page");
     await act(async () => open.click());
     const type = async (element, value) =>
@@ -930,6 +937,7 @@ test("Edit note rewrites a pad note's text only, and drawings cannot be edited",
     <ReadingView route={route} data={note} spaces={spaces} canWrite save={(path, body) => (sent.push({ path, ...body }), true)} />,
   );
   try {
+    await showActions(view.host);
     const open = [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Edit note");
     await act(async () => open.click());
     assert.equal(view.host.querySelector("dialog input"), null);
@@ -949,6 +957,7 @@ test("Edit note rewrites a pad note's text only, and drawings cannot be edited",
   }
   const drawing = await render(<ReadingView route={route} data={{ ...note, kind: 1 }} spaces={spaces} canWrite save={() => true} />);
   try {
+    await showActions(drawing.host);
     assert.equal(
       [...drawing.host.querySelectorAll("button")].some((button) => /^Edit/.test(button.textContent.trim())),
       false,
@@ -1045,6 +1054,7 @@ test("Move lists only valid parents, and New page / Subpage create under the rig
   try {
     const click = async (label) =>
       act(async () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === label).click());
+    await showActions(view.host);
     await click("Move");
     const select = view.host.querySelector("dialog select");
     await act(async () => {
@@ -1102,6 +1112,7 @@ test("Delete asks first, counts the pages under it, and goes back to the parent"
     />,
   );
   try {
+    await showActions(view.host);
     await act(async () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Delete").click());
     assert.match(view.host.querySelector("dialog").textContent, /and the 2 pages under it/);
     assert.equal(sent.length, 0);
@@ -1130,6 +1141,7 @@ test("Delete note asks first, then removes the pad note and returns to the Pad",
     />,
   );
   try {
+    await showActions(view.host);
     await act(async () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Delete").click());
     assert.match(view.host.querySelector("dialog").textContent, /Deleted notes/);
     assert.equal(sent.length, 0);
