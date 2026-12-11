@@ -8,8 +8,11 @@ import { pageContent } from "./pageContent.js";
 import { UnlockForm } from "./LockViews.jsx";
 import { useSubmissionId } from "./PlanningViews.jsx";
 
-/** The public link of a shared item: this app, opened on the public view, which asks the server for it without a session. */
-export const publicLink = (path, here = globalThis.location) => `${here ? here.origin + here.pathname : "/app/"}#share/${path}`;
+/**
+ * The public link of a shared item. The server answers it with the page's title and description for a chat app to show, then sends
+ * a browser on to this app's public view, which asks the server for the text without a session.
+ */
+export const publicLink = (path, here = globalThis.location) => `${here ? here.origin : ""}/share/${path}`;
 
 /** Marks a page or note that anyone with the link can read, and, for someone who can change it, gives the link and a way to stop. */
 export function PublicBanner({ path, noun, locked, canChange, onStop }) {

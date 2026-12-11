@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using Chaos.Server.Blobs;
 using Chaos.Server.Data;
@@ -15,6 +16,16 @@ internal static class WebReadEndpoints
         {
             http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
             return await model.PublicItemAsync(kind, stream, id, secret, ct) is { } item ? Results.Ok(item) : Results.NotFound();
+        });
+        // The same link as a page a chat app can unfurl: title and description in the HTML, then on to the web app.
+        app.MapGet("/share/{kind}/{stream:guid}/{id:guid}/{secret}", async (string kind, Guid stream, Guid id, string secret, HttpContext http,
+            WebReadModel model, CancellationToken ct) =>
+        {
+            http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+            return await model.PublicItemAsync(kind, stream, id, secret, ct) is { } item
+                ? Results.Content(PublicSharePreview.Html(item, kind, stream.ToString("D"), id.ToString("D"), WebUtility.UrlEncode(secret),
+                    $"{http.Request.Scheme}://{http.Request.Host}"), "text/html; charset=utf-8")
+                : Results.NotFound();
         });
         return app;
     }

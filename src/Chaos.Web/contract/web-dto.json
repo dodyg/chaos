@@ -227,6 +227,10 @@
     "markdown": "string",
     "title": "string"
   },
+  "WebPublicShare": {
+    "item": "WebPublicItem",
+    "token": "string"
+  },
   "WebReferenceFile": {
     "id": "guid",
     "name": "string"

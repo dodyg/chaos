@@ -1562,7 +1562,7 @@ test("a public page is marked as public with its link, and sharing and stopping 
     assert.match(banner.textContent, /Public/);
     assert.match(banner.textContent, /Anyone with the link can read this page/);
     assert.equal(banner.querySelector("input").value, publicLink(publicPath));
-    assert.match(banner.querySelector("input").value, /#share\/page\//);
+    assert.match(banner.querySelector("input").value, /\/share\/page\//);
     const toggle = banner.querySelector(".public-toggle");
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
     await act(async () => toggle.click());

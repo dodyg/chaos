@@ -36,6 +36,7 @@ internal static class WebReadEndpoints
     public static CfRouter Map(CfRouter router) => router
         // Public links: no session, no cookie. The secret in the path is the only credential.
         .Get("/v1/public/:kind/:stream/:id/:secret", PublicItem)
+        .Get("/share/:kind/:stream/:id/:secret", PublicSharePage)
         .Get("/v1/web/today", ctx => Scoped(ctx, async (model, scope) => Ok(await model.TodayAsync(scope, default), ServerJsonContext.Default.WebToday)))
         .Get("/v1/web/calendar", ctx => Scoped(ctx, (model, scope) => Calendar(ctx, model, scope)))
         .Get("/v1/web/week", ctx => Scoped(ctx, async (model, scope) => Ok(await model.WeekAsync(scope, default), ServerJsonContext.Default.WebWeek)))
@@ -97,6 +98,28 @@ internal static class WebReadEndpoints
         return await PublicItemCache.GetAsync(ctx.Env, kind, stream, id, ctx.GetRequiredParam("secret"), () => model.PublicShareAsync(kind, stream, id, default)) is { } item
             ? Ok(item, ServerJsonContext.Default.WebPublicItem).WithHeader("x-robots-tag", "noindex, nofollow")
             : NotFound;
+    }
+
+    /// <summary>The public link as HTML a chat app can unfurl (title and description), which then sends a browser on to the web app.</summary>
+    private static async Task<CfResponse> PublicSharePage(CfRouteContext ctx)
+    {
+        if (!Guid.TryParse(ctx.GetRequiredParam("stream"), out var stream) || !Guid.TryParse(ctx.GetRequiredParam("id"), out var id))
+        {
+            return NotFound;
+        }
+
+        var kind = ctx.GetRequiredParam("kind");
+        var secret = ctx.GetRequiredParam("secret");
+        var model = new WebReadModel(new D1WebReadStore(ctx.Env.GetD1("DB")), Memberships, Clock);
+        if (await PublicItemCache.GetAsync(ctx.Env, kind, stream, id, secret, () => model.PublicShareAsync(kind, stream, id, default)) is not { } item)
+        {
+            return NotFound;
+        }
+
+        var origin = new Uri(ctx.Request.Url).GetLeftPart(UriPartial.Authority);
+        return CfResponse.Text(PublicSharePreview.Html(item, kind, stream.ToString("D"), id.ToString("D"), Uri.EscapeDataString(secret), origin), 200)
+            .WithHeader("content-type", "text/html; charset=utf-8")
+            .WithHeader("x-robots-tag", "noindex, nofollow");
     }
 
     private static CfResponse Ok<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) => CfResponse.Json(value, type);

@@ -21,6 +21,6 @@ public sealed class PublicLinks(SqliteApplicationStore store, IServiceAddressSet
             var space = find.ExecuteScalar() as string;
             return Task.FromResult(space ?? SyncSql.Text(connection, "SELECT AccountId FROM SyncState WHERE Id = 1 AND Enabled = 1;"));
         }, ct);
-        return stream is null ? null : $"{baseAddress.TrimEnd('/')}/app/#share/{kind}/{stream.ToLowerInvariant()}/{id.ToLowerInvariant()}/{token}";
+        return stream is null ? null : $"{baseAddress.TrimEnd('/')}/share/{kind}/{stream.ToLowerInvariant()}/{id.ToLowerInvariant()}/{token}";
     }
 }
