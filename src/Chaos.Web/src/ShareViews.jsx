@@ -171,29 +171,28 @@ export function PublicShare({ path, load = defaultLoad, sceneStyle = () => undef
   return (
     <main className="public-share" id="content">
       {background && <div className="feed-backdrop day-backdrop" aria-hidden="true" style={background} />}
-      <p className="public-note">
-        <Globe size={16} aria-hidden="true" /> Shared publicly, read-only
-      </p>
-      {state.status === "loading" && <p className="reading-meta">Loading…</p>}
-      {state.status === "error" && <p className="form-error">Could not load this. Check your connection and reload.</p>}
-      {state.status === "missing" && (
-        <div className="empty">
-          <h1>Not available</h1>
-          <p>This link is wrong, or the owner has stopped sharing it.</p>
-        </div>
-      )}
-      {state.status === "ready" && (
-        <>
-          {item.title && <h1>{item.title}</h1>}
-          {locked && !opened ? (
-            <UnlockForm envelope={item.markdown} onOpen={setOpened} />
-          ) : body.trim() ? (
-            <MarkdownNotes>{body}</MarkdownNotes>
-          ) : (
-            <p className="reading-meta">No content.</p>
-          )}
-        </>
-      )}
+      <div className="public-card">
+        {state.status === "loading" && <p className="reading-meta">Loading…</p>}
+        {state.status === "error" && <p className="form-error">Could not load this. Check your connection and reload.</p>}
+        {state.status === "missing" && (
+          <div className="empty">
+            <h1>Not available</h1>
+            <p>This link is wrong, or the owner has stopped sharing it.</p>
+          </div>
+        )}
+        {state.status === "ready" && (
+          <>
+            {item.title && <h1>{item.title}</h1>}
+            {locked && !opened ? (
+              <UnlockForm envelope={item.markdown} onOpen={setOpened} />
+            ) : body.trim() ? (
+              <MarkdownNotes>{body}</MarkdownNotes>
+            ) : (
+              <p className="reading-meta">No content.</p>
+            )}
+          </>
+        )}
+      </div>
     </main>
   );
 }

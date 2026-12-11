@@ -1766,6 +1766,17 @@ button.subtask-check:focus-visible {
   margin: 0 auto;
   padding: 16px;
 }
+.public-card {
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: 0 4px 24px rgb(0 0 0 / 0.12);
+}
+.public-card h1 {
+  margin-top: 8px;
+}
 .public-note {
   display: flex;
   align-items: center;

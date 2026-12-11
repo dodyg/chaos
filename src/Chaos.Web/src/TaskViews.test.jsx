@@ -1622,7 +1622,7 @@ test("a public link shows the page read-only, asks for the password of locked te
     assert.equal(open.host.querySelector("h1").textContent, "Menu");
     assert.equal(open.host.textContent.includes("Soup of the day"), true);
     assert.equal(open.host.textContent.includes("background: x"), false); // front matter is not shown
-    assert.equal(open.host.textContent.includes("Shared publicly, read-only"), true);
+    assert.equal(open.host.textContent.includes("Shared publicly"), false); // the page shows only its own content
     assert.equal(open.host.querySelector("button"), null); // nothing to change
     assert.equal(open.host.querySelector(".day-backdrop"), null); // no scene was given to draw
   } finally {
