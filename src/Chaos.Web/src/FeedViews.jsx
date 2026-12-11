@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const pageSize = 50;
 
-export function FeedViews({ feeds, id, manage, session, loadArticles, canWrite, save }) {
+export function FeedViews({ feeds, id, manage, session, loadArticles, canWrite, save, backgroundPicker }) {
   const feed = feeds.find((item) => item.id === id);
   if (id && !feed) {
     return (
@@ -31,11 +31,12 @@ export function FeedViews({ feeds, id, manage, session, loadArticles, canWrite, 
       loadArticles={loadArticles}
       canWrite={canWrite}
       save={save}
+      backgroundPicker={backgroundPicker}
     />
   );
 }
 
-function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canWrite, save }) {
+function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canWrite, save, backgroundPicker }) {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState(null);
   // `result` fills in as each feed answers; `done` is set once all have, so one slow publisher does not hold the page back.
@@ -68,6 +69,7 @@ function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canW
             Manage feeds <ChevronRight size={16} />
           </a>
         )}
+        {!feed && backgroundPicker}
       </div>
       {feedIds ? (
         <FeedArticles

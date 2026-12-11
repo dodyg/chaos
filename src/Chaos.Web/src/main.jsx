@@ -248,7 +248,6 @@ function App() {
                 <Download />
               </Button>
             )}
-            <BackgroundPicker scenes={sceneOptions} choice={backgroundChoice} onChoose={chooseBackground} />
             <ThemePicker choice={themeChoice} onChoose={setThemeChoice} mode={modeChoice} onMode={setModeChoice} />
             {hasNavigation && (
               <Button asChild variant="ghost" size="icon" className="icon-button">
@@ -327,6 +326,7 @@ function App() {
         ) : (
           <Screen
             route={route}
+            backgroundPicker={<BackgroundPicker scenes={sceneOptions} choice={backgroundChoice} onChoose={chooseBackground} />}
             view={view}
             canWrite={canWrite && !busy}
             act={act}
@@ -427,7 +427,7 @@ function App() {
   );
 }
 
-function Screen({ route, view, canWrite, act, save, edit }) {
+function Screen({ route, view, canWrite, act, save, edit, backgroundPicker }) {
   const { mode, lists, spaces } = view;
   const [display, toggleDisplay] = useDayDisplay();
   const onlineReference = ["pad", "pages", "view", "views", "standard", "feeds", "calendar"].includes(route.kind);
@@ -517,6 +517,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
         loadArticles={readFeedArticles}
         canWrite={canWrite}
         save={save}
+        backgroundPicker={backgroundPicker}
       />
     );
   if (route.kind === "lists")
@@ -564,6 +565,7 @@ function Screen({ route, view, canWrite, act, save, edit }) {
         <Badge variant="secondary" className="count">
           {open.length} open
         </Badge>
+        {today && backgroundPicker}
       </div>
       {today && (
         <nav className="list-shortcuts" aria-label="Planning shortcuts">
