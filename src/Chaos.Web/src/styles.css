@@ -1730,3 +1730,11 @@ button.subtask-check:focus-visible {
   margin: 0;
   font-weight: 600;
 }
+
+.composer #lock-again,
+.composer #lock-password {
+  margin-bottom: 14px;
+}
+.composer #lock-again {
+  margin-bottom: 4px;
+}
