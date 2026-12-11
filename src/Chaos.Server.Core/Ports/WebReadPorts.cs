@@ -45,6 +45,9 @@ public interface IWebReadStore : IMembershipStore
 
     Task<List<SyncEntityRow>> DiaryRowsAsync(Guid stream, string taskKey, CancellationToken ct);
 
+    /// <summary>The task's subtask rows (deleted ones included; the caller skips them).</summary>
+    Task<List<SyncEntityRow>> SubtaskRowsAsync(Guid stream, string taskKey, CancellationToken ct);
+
     /// <summary>
     /// Diary entries written by <paramref name="author"/> whose <c>EntryAtUtc</c> text sorts from <paramref name="from"/> up to (not including) <paramref name="before"/>.
     /// The bounds are <c>yyyy-MM-dd</c> dates, a day wider than the local day on each side; the caller keeps the entries that really fall inside it.

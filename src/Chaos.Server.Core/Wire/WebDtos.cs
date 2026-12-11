@@ -32,6 +32,10 @@ public sealed record WebNextOccurrence(Guid Id, DateOnly Date, IReadOnlyList<Web
 /// A diary entry of a task: an update or a comment, and who wrote it. An entry an owner removed keeps its place with
 /// no text (<see cref="RemovedByOwner"/>); the author's own deletion removes it.
 /// </summary>
+/// <summary>A subtask of a task. Status is the task status numbering: 0 open, 4 done, 5 cancelled.</summary>
+public sealed record WebSubtask(Guid Id, string Title, string? Notes, long Status, long Position);
+public sealed record WebAddSubtaskRequest(string? Title, Guid RequestId);
+public sealed record WebEditSubtaskRequest(string? Title, string? Notes);
 public sealed record WebUpdate(Guid Id, string Markdown, string Author, bool IsMine, DateTimeOffset At, bool RemovedByOwner);
 public sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes, long Status, DateOnly? PlannedDate,
     DateOnly? DueDate, bool IsRecurring, long Priority, long Position, TimeOnly? PlannedTime, string? PlannedZoneId,
@@ -59,6 +63,9 @@ public sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes, 
 
     /// <summary>The task's diary. Only <c>GET /tasks/{id}</c> fills it; rows in list and My Day responses leave it empty.</summary>
     public IReadOnlyList<WebUpdate> Updates { get; init; } = [];
+
+    /// <summary>The task's subtasks in order. Only <c>GET /tasks/{id}</c> fills it.</summary>
+    public IReadOnlyList<WebSubtask> Subtasks { get; init; } = [];
 
     public bool IsTerminal => Status is WebStatus.Done or WebStatus.Cancelled;
 }

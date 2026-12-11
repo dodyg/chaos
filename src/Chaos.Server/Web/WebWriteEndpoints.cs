@@ -36,6 +36,14 @@ internal static class WebWriteEndpoints
         web.MapPost("/pad/{id:guid}/delete", async (Guid id, ClaimsPrincipal user, WebDeletePadRequest request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.DeletePadAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         // A photo or voice note: the body is the file, everything else is in the query (the bytes cannot ride in JSON).
+        web.MapPost("/tasks/{id:guid}/subtasks", async (Guid id, ClaimsPrincipal user, WebAddSubtaskRequest request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.AddSubtaskAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/subtasks/{id:guid}/edit", async (Guid id, ClaimsPrincipal user, WebEditSubtaskRequest request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.EditSubtaskAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/subtasks/{id:guid}/complete", async (Guid id, ClaimsPrincipal user, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.SetSubtaskDoneAsync(WebCallers.From(user), id, done: true, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/subtasks/{id:guid}/reopen", async (Guid id, ClaimsPrincipal user, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.SetSubtaskDoneAsync(WebCallers.From(user), id, done: false, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pad/media", async (HttpRequest http, ClaimsPrincipal user, WebTaskWrites writes, BlobService blobs, CancellationToken ct) =>
         {
             var query = http.Query;

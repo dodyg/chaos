@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TaskConversation } from "./PlanningViews.jsx";
 import { DiaryDialog } from "./DiaryDialog.jsx";
+import { SubtaskSection } from "./Subtasks.jsx";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 
 // The server's roles in a shared space (WebSpace.role): owner, editor, viewer. Personal has none.
@@ -262,6 +263,7 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
         <h2>Notes</h2>
         {offline ? <p>Notes are available online.</p> : task.notes?.trim() ? <MarkdownNotes>{task.notes}</MarkdownNotes> : <p>No notes.</p>}
       </section>
+      <SubtaskSection task={task} canWrite={canWrite} readOnly={readOnly || offline} send={send} />
       <section className="task-updates" aria-labelledby="updates-heading">
         <h2 id="updates-heading">
           Updates <span>{updates.length}</span>

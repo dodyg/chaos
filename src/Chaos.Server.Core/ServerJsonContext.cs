@@ -96,6 +96,8 @@ namespace Chaos.Server;
 [JsonSerializable(typeof(WebMovePageRequest))]
 [JsonSerializable(typeof(WebDeletePageRequest))]
 [JsonSerializable(typeof(WebDeletePadRequest))]
+[JsonSerializable(typeof(WebAddSubtaskRequest))]
+[JsonSerializable(typeof(WebEditSubtaskRequest))]
 [JsonSerializable(typeof(WebDelegationResponse))]
 [JsonSerializable(typeof(ListTasksResponse))]
 [JsonSerializable(typeof(SessionInfoResponse))]

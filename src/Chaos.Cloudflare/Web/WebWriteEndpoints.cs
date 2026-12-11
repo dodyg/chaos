@@ -24,6 +24,10 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/today/move", Forward)
         .Post("/v1/web/today/carry", Forward)
         .Post("/v1/web/tasks/:id/reply", Forward)
+        .Post("/v1/web/tasks/:id/subtasks", Forward)
+        .Post("/v1/web/subtasks/:id/edit", Forward)
+        .Post("/v1/web/subtasks/:id/complete", Forward)
+        .Post("/v1/web/subtasks/:id/reopen", Forward)
         .Post("/v1/web/tasks/:id/delegations/:delegation/respond", Forward)
         .Post("/v1/web/pad", Forward)
         .Post("/v1/web/pad/media", Forward)
@@ -88,6 +92,12 @@ internal static class WebWriteEndpoints
                 ["v1", "web", "today", "carry"] => await Body(request, ServerJsonContext.Default.WebCarryDayRequest, body => writes.CarryAsync(who, body, default)),
                 ["v1", "web", "tasks", var id, "reply"] when Guid.TryParse(id, out var task) =>
                     await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.ReplyAsync(who, task, body, default)),
+                ["v1", "web", "tasks", var id, "subtasks"] when Guid.TryParse(id, out var parent) =>
+                    await Body(request, ServerJsonContext.Default.WebAddSubtaskRequest, body => writes.AddSubtaskAsync(who, parent, body, default)),
+                ["v1", "web", "subtasks", var id, "edit"] when Guid.TryParse(id, out var subtask) =>
+                    await Body(request, ServerJsonContext.Default.WebEditSubtaskRequest, body => writes.EditSubtaskAsync(who, subtask, body, default)),
+                ["v1", "web", "subtasks", var id, "complete"] when Guid.TryParse(id, out var finished) => await writes.SetSubtaskDoneAsync(who, finished, done: true, default),
+                ["v1", "web", "subtasks", var id, "reopen"] when Guid.TryParse(id, out var reopened) => await writes.SetSubtaskDoneAsync(who, reopened, done: false, default),
                 ["v1", "web", "tasks", var id, "delegations", var delegation, "respond"] when Guid.TryParse(id, out var task) && Guid.TryParse(delegation, out var link) =>
                     await Body(request, ServerJsonContext.Default.WebDelegationResponse, body => writes.RespondAsync(who, task, link, body, default)),
                 ["v1", "web", "pages"] => await Body(request, ServerJsonContext.Default.WebCreatePageRequest, body => writes.CreatePageAsync(who, body, default)),

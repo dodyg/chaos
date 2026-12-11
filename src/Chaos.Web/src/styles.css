@@ -1553,3 +1553,90 @@ h2 {
 .feed-add-site {
   margin-top: 10px;
 }
+
+.task-subtasks {
+  margin-top: 24px;
+}
+.task-subtasks h2 {
+  margin-bottom: 10px;
+}
+.task-subtasks h2 span {
+  color: var(--muted-foreground);
+  padding-left: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.subtask-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.subtask-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.subtask-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+button.subtask-check:hover:not(:disabled),
+button.subtask-check:focus-visible {
+  border-color: var(--primary);
+}
+.subtask-list li.closed .subtask-check {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.subtask-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.subtask-title {
+  margin: 4px 0 0;
+}
+.subtask-list li.closed .subtask-title {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+.subtask-body .markdown-notes {
+  margin-top: 4px;
+  font-size: 0.9rem;
+}
+.subtask-add {
+  display: flex;
+  gap: 8px;
+}
+.subtask-add input {
+  flex: 1;
+  min-width: 0;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -299,6 +299,9 @@ internal static partial class D1Queries
     public const string WebAssigneeRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'task_assignee' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND (CASE WHEN instr(\"EntityKey\", '|') > 0 THEN substr(\"EntityKey\", 1, instr(\"EntityKey\", '|') - 1) ELSE \"EntityKey\" END) IN (SELECT value FROM json_each(?2))";
     public static CfD1PreparedStatement WebAssigneeRowsStatement(CfD1Database db, Guid space, string keys) => db.Prepare(WebAssigneeRows).Bind(space.ToString("D"), keys);
 
+    public const string WebSubtaskRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'subtask' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.TaskId') = ?2";
+    public static CfD1PreparedStatement WebSubtaskRowsStatement(CfD1Database db, Guid stream, string task) => db.Prepare(WebSubtaskRows).Bind(stream.ToString("D"), task);
+
     public const string WebDiaryRows = "SELECT \"StreamId\", \"Kind\", \"EntityKey\", \"Groups\", \"LastSeq\", \"MovedTo\", \"PurgedAt\", \"UpdatedAt\" FROM \"SyncEntities\" WHERE \"StreamId\" = ?1 AND \"Kind\" = 'diary_entry' AND \"PurgedAt\" IS NULL AND \"MovedTo\" IS NULL AND json_extract(\"Groups\", '$.create.values.TaskId') = ?2";
     public static CfD1PreparedStatement WebDiaryRowsStatement(CfD1Database db, Guid stream, string task) => db.Prepare(WebDiaryRows).Bind(stream.ToString("D"), task);
 

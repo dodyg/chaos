@@ -255,6 +255,43 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task Subtasks_AddEditCompleteReopen_AndRetriesAreHarmless()
+    {
+        using var web = await WebClient.SeededAsync();
+        var taskId = Guid.NewGuid();
+        (await web.PostAsync("/tasks", new { title = "Parent", requestId = taskId })).Dispose();
+
+        var first = Guid.NewGuid();
+        using var added = await web.PostAsync($"/tasks/{taskId}/subtasks", new { title = "  One  ", requestId = first });
+        using var again = await web.PostAsync($"/tasks/{taskId}/subtasks", new { title = "  One  ", requestId = first });
+        (await web.PostAsync($"/tasks/{taskId}/subtasks", new { title = "Two", requestId = Guid.NewGuid() })).Dispose();
+        using var empty = await web.PostAsync($"/tasks/{taskId}/subtasks", new { title = "   ", requestId = Guid.NewGuid() });
+        var listed = (await web.GetJsonAsync($"/tasks/{taskId}")).GetProperty("subtasks").EnumerateArray().ToList();
+        var one = listed[0].GetProperty("id").GetGuid();
+
+        using var edited = await web.PostAsync($"/subtasks/{one}/edit", new { title = "One, renamed", notes = "Some **notes**" });
+        using var done = await web.PostAsync($"/subtasks/{one}/complete");
+        using var doneAgain = await web.PostAsync($"/subtasks/{one}/complete");
+        var afterDone = (await web.GetJsonAsync($"/tasks/{taskId}")).GetProperty("subtasks").EnumerateArray().ToList();
+        using var reopened = await web.PostAsync($"/subtasks/{one}/reopen");
+        var afterReopen = (await web.GetJsonAsync($"/tasks/{taskId}")).GetProperty("subtasks").EnumerateArray().ToList();
+        using var missing = await web.PostAsync($"/subtasks/{Guid.NewGuid()}/complete");
+
+        await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((int)empty.StatusCode).IsBetween(400, 499);
+        await Assert.That(listed.Select(item => item.GetProperty("title").GetString()!)).IsEquivalentTo(["One", "Two"]);
+        await Assert.That(edited.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(done.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(doneAgain.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(afterDone[0].GetProperty("title").GetString()).IsEqualTo("One, renamed");
+        await Assert.That(afterDone[0].GetProperty("notes").GetString()).IsEqualTo("Some **notes**");
+        await Assert.That(afterDone[0].GetProperty("status").GetInt64()).IsEqualTo(4);
+        await Assert.That(afterReopen[0].GetProperty("status").GetInt64()).IsEqualTo(0);
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

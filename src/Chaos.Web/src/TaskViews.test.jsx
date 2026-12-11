@@ -12,6 +12,7 @@ import { moveTargets } from "./PageDialogs.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
+import { isClosed } from "./Subtasks.jsx";
 import { assertServerShape } from "./contractSupport.js";
 
 globalThis.BroadcastChannel = undefined;
@@ -84,6 +85,7 @@ const task = (extra = {}) => ({
   canChange: false,
   assignees: [],
   updates: [],
+  subtasks: [],
   ...extra,
 });
 
@@ -1241,5 +1243,94 @@ test("Pad voice says when this browser cannot record", async () => {
     assert.equal(save.disabled, true);
   } finally {
     await view.close();
+  }
+});
+
+test("subtasks are listed with progress; tick, edit and add send the right writes, and a viewer only reads", async () => {
+  const subtasks = [
+    { id: ids.entry, title: "Draft outline", notes: "Keep it **short**", status: 0, position: 0 },
+    { id: ids.removed, title: "Send it", notes: null, status: 4, position: 1024 },
+  ];
+  const data = task({ subtasks, canChange: true });
+  assertServerShape("WebTask", data);
+  assert.equal(isClosed(subtasks[0]), false);
+  assert.equal(isClosed(subtasks[1]), true);
+
+  const sent = [];
+  const send = (path, body, message) => (sent.push({ path, body, message }), true);
+  const view = await render(
+    <TaskDetail task={data} list={{ name: "Inbox" }} back="#lists" canWrite send={send} act={() => {}} edit={() => {}} />,
+  );
+  try {
+    const section = view.host.querySelector(".task-subtasks");
+    assert.match(section.querySelector("h2").textContent, /1\/2/);
+    assert.deepEqual(
+      [...section.querySelectorAll(".subtask-title")].map((item) => item.textContent.trim()),
+      ["Draft outline", "Send it"],
+    );
+    assert.match(section.querySelector("strong").textContent, /short/);
+    assert.equal(section.querySelectorAll("li.closed").length, 1);
+
+    await act(async () => section.querySelector('button[aria-label="Complete subtask Draft outline"]').click());
+    await act(async () => section.querySelector('button[aria-label="Reopen subtask Send it"]').click());
+    assert.deepEqual(
+      sent.map((item) => item.path),
+      [`/subtasks/${ids.entry}/complete`, `/subtasks/${ids.removed}/reopen`],
+    );
+
+    await act(async () => section.querySelector('button[aria-label="Edit subtask Draft outline"]').click());
+    const dialog = view.host.querySelector("dialog");
+    const title = dialog.querySelector("#subtask-edit-title");
+    assert.equal(title.value, "Draft outline");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(title, "Draft the outline");
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => dialog.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(sent[2].body, { title: "Draft the outline", notes: "Keep it **short**" });
+    assert.equal(sent[2].path, `/subtasks/${ids.entry}/edit`);
+    assert.equal(view.host.querySelector("dialog"), null);
+
+    const input = section.querySelector("#subtask-title");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, "  Review  ");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      section.querySelector("form.subtask-add").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.equal(sent[3].path, `/tasks/${data.id}/subtasks`);
+    assert.equal(sent[3].body.title, "Review");
+    assert.match(sent[3].body.requestId, /^[0-9a-f-]{36}$/);
+    assert.equal(section.querySelector("#subtask-title").value, "");
+  } finally {
+    await view.close();
+  }
+
+  const reader = await render(
+    <TaskDetail task={task({ subtasks, canChange: false })} list={{ name: "Inbox" }} back="#lists" canWrite send={send} act={() => {}} />,
+  );
+  try {
+    assert.equal(reader.host.querySelectorAll(".subtask-title").length, 2);
+    assert.equal(reader.host.querySelector(".subtask-list button"), null);
+    assert.equal(reader.host.querySelector(".subtask-add"), null);
+  } finally {
+    await reader.close();
+  }
+
+  const none = await render(
+    <TaskDetail
+      task={task({ subtasks: [], canChange: false })}
+      list={{ name: "Inbox" }}
+      back="#lists"
+      canWrite
+      send={send}
+      act={() => {}}
+    />,
+  );
+  try {
+    assert.equal(none.host.querySelector(".task-subtasks"), null);
+  } finally {
+    await none.close();
   }
 });

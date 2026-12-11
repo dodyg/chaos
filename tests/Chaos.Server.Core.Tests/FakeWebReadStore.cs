@@ -70,6 +70,7 @@ internal sealed class FakeWebReadStore : IWebWriteStore
         throw new NotSupportedException();
 
     public Task<List<SyncEntityRow>> DiaryRowsAsync(Guid stream, string taskKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
+    public Task<List<SyncEntityRow>> SubtaskRowsAsync(Guid stream, string taskKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());
     public Task<List<SyncEntityRow>> OccurrencesInSeriesAsync(Guid stream, string seriesId, CancellationToken ct) => throw new NotSupportedException();
     public Task<SyncEntityRow?> DayPlanAsync(Guid account, string profile, string day, CancellationToken ct) => Task.FromResult<SyncEntityRow?>(null);
     public Task<List<SyncEntityRow>> DayPlanItemsAsync(Guid account, string planKey, CancellationToken ct) => Task.FromResult(new List<SyncEntityRow>());

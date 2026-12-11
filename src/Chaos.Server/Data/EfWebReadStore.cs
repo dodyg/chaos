@@ -124,6 +124,14 @@ public sealed class EfWebReadStore(ChaosDbContext db) : IWebWriteStore
               AND "Groups" -> 'create' -> 'values' ->> 'TaskId' = {taskKey}
             """).AsNoTracking().ToListAsync(ct);
 
+    public Task<List<SyncEntityRow>> SubtaskRowsAsync(Guid stream, string taskKey, CancellationToken ct) =>
+        db.SyncEntities.FromSqlInterpolated($"""
+            SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"
+            FROM "SyncEntities"
+            WHERE "StreamId" = {stream} AND "Kind" = 'subtask' AND "PurgedAt" IS NULL AND "MovedTo" IS NULL
+              AND "Groups" -> 'create' -> 'values' ->> 'TaskId' = {taskKey}
+            """).AsNoTracking().ToListAsync(ct);
+
     public Task<List<SyncEntityRow>> DiaryBetweenAsync(Guid stream, string author, string from, string before, CancellationToken ct) =>
         db.SyncEntities.FromSqlInterpolated($"""
             SELECT "StreamId", "Kind", "EntityKey", "Groups", "PurgedAt", "MovedTo", "LastSeq", "UpdatedAt"

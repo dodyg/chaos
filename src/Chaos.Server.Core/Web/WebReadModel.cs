@@ -314,9 +314,29 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
             Assignees = assignees,
             NextOccurrence = state.Task.IsRecurring && state.Task.IsTerminal ? await NextOccurrenceAsync(scope, state.StreamId, state.Entity, ct) : null,
             Updates = await UpdatesAsync(scope, state.StreamId, taskId, ct),
+            Subtasks = await SubtasksAsync(state.StreamId, taskId, ct),
             Delegation = state.StreamId == scope.AccountId ? null : await TaskDelegationAsync(scope, state.StreamId, taskId, ct),
         };
     }
+
+    /// <summary>A live subtask and the state of the task it belongs to, or null when either is missing or unreadable.</summary>
+    internal async Task<(WebSubtask Subtask, (WebTask Task, WebEntity Entity, Guid StreamId) Task)?> SubtaskStateAsync(ReadScope scope, Guid subtaskId, CancellationToken ct)
+    {
+        if (await store.EntityAsync(scope.StreamIds, "subtask", subtaskId.ToString("D"), false, ct) is not { } row) return null;
+        var entity = new WebEntity(row);
+        if (entity.IsDeleted || entity.Id("create", "TaskId") is not { } taskId || await TaskStateAsync(scope, taskId, ct) is not { } task) return null;
+        return (new WebSubtask(subtaskId, entity.Text("title", "Title") ?? "", entity.Text("notes", "Notes"), entity.Number("status", "Status") ?? 0,
+            entity.Number("position", "Position") ?? 0), task);
+    }
+
+    /// <summary>The task's live subtasks, in the order the desktop shows them.</summary>
+    internal async Task<IReadOnlyList<WebSubtask>> SubtasksAsync(Guid streamId, Guid taskId, CancellationToken ct) =>
+        [.. (await store.SubtaskRowsAsync(streamId, taskId.ToString("D"), ct))
+            .Select(row => (Row: row, Entity: new WebEntity(row)))
+            .Where(item => !item.Entity.IsDeleted && Guid.TryParse(item.Row.EntityKey, out _))
+            .Select(item => new WebSubtask(Guid.Parse(item.Row.EntityKey), item.Entity.Text("title", "Title") ?? "", item.Entity.Text("notes", "Notes"),
+                item.Entity.Number("status", "Status") ?? 0, item.Entity.Number("position", "Position") ?? 0))
+            .OrderBy(item => item.Position).ThenBy(item => item.Id)];
 
     private async Task<WebNextOccurrence?> NextOccurrenceAsync(ReadScope scope, Guid stream, WebEntity task, CancellationToken ct)
     {

@@ -1,4 +1,8 @@
 {
+  "WebAddSubtaskRequest": {
+    "requestId": "guid",
+    "title": "string?"
+  },
   "WebAppearance": {
     "background": "string?",
     "theme": "string?"
@@ -107,6 +111,10 @@
     "requestId": "guid",
     "title": "string?"
   },
+  "WebEditSubtaskRequest": {
+    "notes": "string?",
+    "title": "string?"
+  },
   "WebEditTaskRequest": {
     "dueDate": "date?",
     "notes": "string?",
@@ -187,6 +195,14 @@
     "spaceId": "guid?",
     "strokes": "string?"
   },
+  "WebPadMedia": {
+    "fileName": "string",
+    "height": "number?",
+    "mediaType": "string",
+    "requestId": "guid",
+    "title": "string?",
+    "width": "number?"
+  },
   "WebPage": {
     "attachments": "list<WebReferenceFile>?",
     "canChange": "boolean",
@@ -247,6 +263,13 @@
     "tasks": "list<WebTask>",
     "total": "number"
   },
+  "WebSubtask": {
+    "id": "guid",
+    "notes": "string?",
+    "position": "number",
+    "status": "number",
+    "title": "string"
+  },
   "WebTask": {
     "assignees": "list<WebPerson>",
     "canChange": "boolean",
@@ -270,6 +293,7 @@
     "priority": "number",
     "spaceId": "guid",
     "status": "number",
+    "subtasks": "list<WebSubtask>",
     "title": "string",
     "updates": "list<WebUpdate>"
   },
