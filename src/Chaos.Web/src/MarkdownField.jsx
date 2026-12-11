@@ -1,5 +1,22 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Bold, Code, Eye, Heading2, Italic, Link, List, ListChecks, PenLine, Smile } from "lucide-react";
+import {
+  Bold,
+  Code,
+  Ellipsis,
+  Eye,
+  Heading2,
+  Italic,
+  Link,
+  List,
+  ListChecks,
+  ListOrdered,
+  PenLine,
+  Quote,
+  Smile,
+  SquareCode,
+  Strikethrough,
+  Table,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { markdownAlerts } from "../../Chaos.Desktop/frontend/src/markdownAlerts";
 import { alertEdit, formatEdit } from "../../Chaos.Desktop/frontend/src/markdownEditing";
@@ -12,6 +29,7 @@ export function MarkdownField({ id, label, value, onChange, disabled, maxLength,
   const selection = useRef(null);
   const [preview, setPreview] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [more, setMore] = useState(false);
   const [search, setSearch] = useState("");
   const [completion, setCompletion] = useState(null);
   const [active, setActive] = useState(0);
@@ -163,7 +181,6 @@ export function MarkdownField({ id, label, value, onChange, disabled, maxLength,
             {tool("Heading", Heading2, (start, end) => apply(formatEdit(value, start, end, "heading")))}
             {tool("Bullet list", List, (start, end) => apply(formatEdit(value, start, end, "bullets")))}
             {tool("Link", Link, (start, end) => apply(formatEdit(value, start, end, "link")))}
-            {tool("Code", Code, (start, end) => apply(formatEdit(value, start, end, "code")))}
             {tool("Checklist", ListChecks, (start, end) => apply(formatEdit(value, start, end, "checklist")))}
             <Button
               type="button"
@@ -181,11 +198,38 @@ export function MarkdownField({ id, label, value, onChange, disabled, maxLength,
             >
               <Smile aria-hidden="true" />
             </Button>
-            <div role="group" aria-label="Markdown alerts" className="markdown-field-alerts">
-              {Object.entries(markdownAlerts).map(([type, { title, color }]) =>
-                tool(`Insert ${title} alert`, markdownAlertIcons[type], (start, end) => apply(alertEdit(value, start, end, type)), color),
-              )}
-            </div>
+            <Button
+              type="button"
+              variant={more ? "secondary" : "ghost"}
+              size="icon-sm"
+              aria-label="More formatting"
+              aria-expanded={more}
+              title="More formatting"
+              disabled={disabled}
+              onClick={() => setMore(!more)}
+            >
+              <Ellipsis aria-hidden="true" />
+            </Button>
+            {more && (
+              <div role="group" aria-label="More formatting options" className="markdown-field-more">
+                {tool("Strikethrough", Strikethrough, (start, end) => apply(formatEdit(value, start, end, "strike")))}
+                {tool("Numbered list", ListOrdered, (start, end) => apply(formatEdit(value, start, end, "numbers")))}
+                {tool("Quote", Quote, (start, end) => apply(formatEdit(value, start, end, "quote")))}
+                {tool("Code", Code, (start, end) => apply(formatEdit(value, start, end, "code")))}
+                {tool("Code block", SquareCode, (start, end) => apply(formatEdit(value, start, end, "codeBlock")))}
+                {tool("Table", Table, (start, end) => apply(formatEdit(value, start, end, "table")))}
+                <div role="group" aria-label="Markdown alerts" className="markdown-field-alerts">
+                  {Object.entries(markdownAlerts).map(([type, { title, color }]) =>
+                    tool(
+                      `Insert ${title} alert`,
+                      markdownAlertIcons[type],
+                      (start, end) => apply(alertEdit(value, start, end, type)),
+                      color,
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
           </div>
           {picker && (
             <div

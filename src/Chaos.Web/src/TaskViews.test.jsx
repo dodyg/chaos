@@ -512,6 +512,7 @@ test("task notes format checklists and alerts, pick and complete emoji, and save
       field.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
     assert.match(field.value, /Child ✨$/);
+    await act(async () => button("More formatting").click());
     await act(async () => button("Insert Note alert").click());
     assert.match(field.value, /\n\n> \[!NOTE\]\n> Alert text$/);
     await act(async () => button("Insert emoji").click());
@@ -927,8 +928,18 @@ test("the Markdown toolbar formats with bold, italic, heading, bullets, link and
       Heading: "## ",
       "Bullet list": "- ",
       Link: "[link text](https://)",
+      Strikethrough: "~~struck text~~",
+      "Numbered list": "1. ",
+      Quote: "> ",
       Code: "`code`",
+      "Code block": "```\ncode\n```\n",
     };
+    // One line of common tools; the rest open on demand.
+    assert.equal(button("Strikethrough"), null);
+    assert.equal(button("More formatting").getAttribute("aria-expanded"), "false");
+    await act(async () => button("More formatting").click());
+    assert.equal(button("More formatting").getAttribute("aria-expanded"), "true");
+    assert.equal(button("Table") !== null && button("Insert Note alert") !== null, true);
     for (const [label, text] of Object.entries(expected)) {
       await act(async () => {
         const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");

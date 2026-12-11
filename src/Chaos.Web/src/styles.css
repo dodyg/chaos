@@ -1473,3 +1473,24 @@ h2 {
   border-color: var(--primary);
   color: var(--foreground);
 }
+
+/* The first toolbar row stays on one line; "More formatting" opens the rest on the lines below. */
+.markdown-field-tools {
+  flex-wrap: wrap;
+}
+.markdown-field-more {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+}
+.markdown-field-more .markdown-field-alerts {
+  flex: 1 0 100%;
+  margin-top: 2px;
+  padding-inline-start: 0;
+  padding-top: 4px;
+  border-inline-start: 0;
+  border-top: 1px solid var(--border);
+}
