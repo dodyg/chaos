@@ -15,6 +15,7 @@ import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { isClosed } from "./Subtasks.jsx";
 import { BackgroundPicker } from "./BackgroundPicker.jsx";
 import { PublicShare, publicLink } from "./ShareViews.jsx";
+import { withBackground } from "./PageBackground.jsx";
 import { lock as lockText, unlock as unlockText } from "../../Chaos.Desktop/frontend/src/lock";
 import { assertServerShape } from "./contractSupport.js";
 
@@ -1562,6 +1563,14 @@ test("a public page is marked as public with its link, and sharing and stopping 
     assert.match(banner.textContent, /Anyone with the link can read this page/);
     assert.equal(banner.querySelector("input").value, publicLink(publicPath));
     assert.match(banner.querySelector("input").value, /#share\/page\//);
+    const toggle = banner.querySelector(".public-toggle");
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    await act(async () => toggle.click());
+    assert.equal(banner.querySelector("input"), null); // folded away
+    assert.match(banner.textContent, /Public/); // but still marked
+    assert.equal(banner.querySelector(".public-toggle").getAttribute("aria-expanded"), "false");
+    await act(async () => banner.querySelector(".public-toggle").click());
+    assert.equal(banner.querySelector("input").value, publicLink(publicPath));
     await showActions(shared.host);
     assert.equal(buttonNamed(shared.host, "Share publicly"), undefined); // already shared
     await act(async () => buttonNamed(shared.host, "Stop sharing").click());
@@ -1642,5 +1651,53 @@ test("a public link shows the page read-only, asks for the password of locked te
     await until(() => wrong.host.textContent.includes("Not available"));
   } finally {
     await wrong.close();
+  }
+});
+
+test("a page's background is one of the standard scenes written as its background property, and can be removed", async () => {
+  assert.equal(withBackground("Body", "tide"), "---\nbackground: tide\n---\nBody");
+  assert.equal(withBackground("---\nicon: star\n---\nBody", "sunset"), "---\nicon: star\nbackground: sunset\n---\nBody");
+  assert.equal(withBackground("---\nbackground: tide\n---\nBody", null).includes("background"), false);
+
+  const page = {
+    id: ids.task,
+    title: "Plan",
+    spaceId: ids.studio,
+    markdown: "---\nbackground: tide\n---\nBody",
+    position: 0,
+    canChange: true,
+    parentId: null,
+    dailyDate: null,
+  };
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={{ kind: "pages", id: page.id }}
+      data={page}
+      spaces={spaces}
+      canWrite
+      scenes={[
+        { id: "sunset", name: "Mountain sunset", url: "/s.svg" },
+        { id: "tide", name: "Ocean tide", url: "/t.svg" },
+      ]}
+      save={(path, body) => {
+        sent.push({ path, ...body });
+        return true;
+      }}
+    />,
+  );
+  try {
+    await showActions(view.host);
+    await act(async () => buttonNamed(view.host, "Background").click());
+    const tiles = [...view.host.querySelectorAll("dialog .page-background-grid button")];
+    assert.equal(tiles[0].textContent.trim(), "None");
+    assert.equal(tiles.filter((tile) => tile.getAttribute("aria-pressed") === "true").length, 1);
+    assert.match(tiles.find((tile) => tile.getAttribute("aria-pressed") === "true").textContent, /Ocean tide/); // the current one is marked
+    await act(async () => tiles.find((tile) => /Mountain sunset/.test(tile.textContent)).click());
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].path, `/pages/${page.id}/edit`);
+    assert.equal(sent[0].markdown, "---\nbackground: sunset\n---\nBody");
+  } finally {
+    await view.close();
   }
 });

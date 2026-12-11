@@ -17,6 +17,7 @@ import {
   User,
   Ellipsis,
   Globe,
+  Image as ImageIcon,
   Lock,
   LockOpen,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { isLocked } from "../../Chaos.Desktop/frontend/src/lock";
 import { LockDialog, UnlockForm } from "./LockViews.jsx";
 import { PublicBanner, ShareDialog } from "./ShareViews.jsx";
+import { PageBackgroundDialog } from "./PageBackground.jsx";
 
 const audioFile = /\.(webm|ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i;
 export const isAudioFile = (name) => audioFile.test(name ?? "");
@@ -193,7 +195,7 @@ function pageHierarchy(pages) {
   return { parents, children };
 }
 
-export function ReadingView({ route, data, spaces, pages, canWrite = false, save }) {
+export function ReadingView({ route, data, spaces, pages, canWrite = false, save, scenes = [] }) {
   const [editing, setEditing] = React.useState(false);
   const [dialog, setDialog] = React.useState(null);
   // The commands stay hidden so the page has the room; each page starts with them hidden.
@@ -314,6 +316,12 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                     Lock
                   </Button>
                 )}
+                {!isPad && !locked && scenes.length > 0 && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("background")}>
+                    <ImageIcon size={17} />
+                    Background
+                  </Button>
+                )}
                 {!isDrawing && !selected.publicPath && (
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("share")}>
                     <Globe size={17} />
@@ -353,6 +361,9 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                 onCancel={() => setDialog(null)}
                 send={save}
               />
+            )}
+            {dialog === "background" && (
+              <PageBackgroundDialog page={selected} scenes={scenes} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />
             )}
             {(dialog === "share" || dialog === "unshare") && (
               <ShareDialog

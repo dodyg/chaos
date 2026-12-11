@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, Globe, KeyRound, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, Globe, KeyRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isLocked } from "../../Chaos.Desktop/frontend/src/lock";
@@ -14,6 +14,8 @@ export const publicLink = (path, here = globalThis.location) => `${here ? here.o
 /** Marks a page or note that anyone with the link can read, and, for someone who can change it, gives the link and a way to stop. */
 export function PublicBanner({ path, noun, locked, canChange, onStop }) {
   const [copied, setCopied] = useState(false);
+  // The details can be folded away to leave room to read; the "Public" mark stays.
+  const [open, setOpen] = useState(true);
   const link = publicLink(path);
   async function copy() {
     try {
@@ -26,27 +28,44 @@ export function PublicBanner({ path, noun, locked, canChange, onStop }) {
   }
   return (
     <section className="public-banner" aria-label="Public">
-      <p className="public-title">
-        <Globe size={18} aria-hidden="true" />
-        <strong>Public</strong>
-      </p>
-      <p>
-        Anyone with the link can read this {noun}, without signing in.
-        {locked && " It is locked, so they also need its password."}
-      </p>
-      {canChange && (
-        <>
-          <Input readOnly value={link} aria-label="Public link" onFocus={(event) => event.target.select()} />
-          <div className="public-actions">
-            <Button type="button" variant="outline" size="sm" onClick={copy}>
-              {copied ? <Check size={16} /> : <Copy size={16} />}
-              {copied ? "Copied" : "Copy link"}
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={onStop}>
-              Stop sharing
-            </Button>
-          </div>
-        </>
+      <div className="public-head">
+        <p className="public-title">
+          <Globe size={18} aria-hidden="true" />
+          <strong>Public</strong>
+        </p>
+        <button
+          type="button"
+          className="public-toggle"
+          aria-expanded={open}
+          aria-controls="public-details"
+          aria-label={open ? "Hide public details" : "Show public details"}
+          title={open ? "Hide" : "Show"}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? <ChevronUp size={20} aria-hidden="true" /> : <ChevronDown size={20} aria-hidden="true" />}
+        </button>
+      </div>
+      {open && (
+        <div className="public-details" id="public-details">
+          <p>
+            Anyone with the link can read this {noun}, without signing in.
+            {locked && " It is locked, so they also need its password."}
+          </p>
+          {canChange && (
+            <>
+              <Input readOnly value={link} aria-label="Public link" onFocus={(event) => event.target.select()} />
+              <div className="public-actions">
+                <Button type="button" variant="outline" size="sm" onClick={copy}>
+                  {copied ? <Check size={16} /> : <Copy size={16} />}
+                  {copied ? "Copied" : "Copy link"}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={onStop}>
+                  Stop sharing
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
       )}
     </section>
   );
