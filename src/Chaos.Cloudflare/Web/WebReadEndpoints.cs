@@ -18,6 +18,7 @@ namespace Chaos.Cloudflare.Web;
 [JsonSerializable(typeof(IReadOnlyList<WebFeed>))]
 [JsonSerializable(typeof(DetailBody))]
 [JsonSerializable(typeof(CachedFeedArticles))]
+[JsonSerializable(typeof(WebPublicShare))]
 internal partial class WebReadJsonContext : JsonSerializerContext;
 
 /// <summary>The <c>{ "detail": ... }</c> body of a 400 from the read routes.</summary>
@@ -92,7 +93,8 @@ internal static class WebReadEndpoints
         }
 
         var model = new WebReadModel(new D1WebReadStore(ctx.Env.GetD1("DB")), Memberships, Clock);
-        return await model.PublicItemAsync(ctx.GetRequiredParam("kind"), stream, id, ctx.GetRequiredParam("secret"), default) is { } item
+        var kind = ctx.GetRequiredParam("kind");
+        return await PublicItemCache.GetAsync(ctx.Env, kind, stream, id, ctx.GetRequiredParam("secret"), () => model.PublicShareAsync(kind, stream, id, default)) is { } item
             ? Ok(item, ServerJsonContext.Default.WebPublicItem).WithHeader("x-robots-tag", "noindex, nofollow")
             : NotFound;
     }

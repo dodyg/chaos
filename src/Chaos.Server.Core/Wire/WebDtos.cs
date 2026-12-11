@@ -85,6 +85,15 @@ public sealed record WebNote(Guid Id, string Markdown, long Kind, long Position,
 public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null, bool CanChange = false, string? PublicPath = null);
 /// <summary>What anyone with a public link sees: the title (empty for a pad note) and the text, which is the encrypted envelope for locked text.</summary>
 public sealed record WebPublicItem(string Kind, string Title, string Markdown);
+
+/// <summary>A publicly shared item with its secret, as the Worker keeps it in KV; <see cref="Matches"/> compares a link's secret in constant time.</summary>
+public sealed record WebPublicShare(string Token, WebPublicItem Item)
+{
+    public bool Matches(string secret) =>
+        secret.Length is > 0 and <= 64
+        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.UTF8.GetBytes(Token), System.Text.Encoding.UTF8.GetBytes(secret));
+}
 public sealed record WebShareRequest(Guid RequestId, bool Enabled);
 public sealed record WebReferenceFile(Guid Id, string Name);
 public sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);

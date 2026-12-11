@@ -14,6 +14,8 @@ internal sealed class HubNotifier(CfEnv env, CfD1Database db) : IStreamNotifier,
 {
     public async Task NotifyAsync(Guid streamId, CancellationToken ct)
     {
+        // A committed change may edit, lock or unshare a public page of this stream, so what is kept for its public links is dropped.
+        await Web.PublicItemCache.InvalidateAsync(env, streamId);
         try
         {
             var head = await new D1SyncReadStore(db).NextSeqAsync(streamId, ct) - 1;

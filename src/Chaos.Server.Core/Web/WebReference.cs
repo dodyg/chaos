@@ -141,16 +141,19 @@ internal sealed partial class WebReadModel
     /// What a public link shows, or null for anything that does not match: another kind, a missing or deleted item, a drawing, a
     /// page that is not shared, or a wrong secret. The secret is compared in constant time and nothing says which part was wrong.
     /// </summary>
-    public async Task<WebPublicItem?> PublicItemAsync(string kind, Guid stream, Guid id, string secret, CancellationToken ct)
+    public async Task<WebPublicItem?> PublicItemAsync(string kind, Guid stream, Guid id, string secret, CancellationToken ct) =>
+        await PublicShareAsync(kind, stream, id, ct) is { } share && share.Matches(secret) ? share.Item : null;
+
+    /// <summary>The shared item and its secret as stored, or null when nothing is shared there. This is what the Worker keeps in KV.</summary>
+    public async Task<WebPublicShare?> PublicShareAsync(string kind, Guid stream, Guid id, CancellationToken ct)
     {
-        if (kind is not ("page" or "pad") || secret.Length is 0 or > 64) return null;
+        if (kind is not ("page" or "pad")) return null;
         if (await store.EntityAsync([stream], kind, id.ToString("D"), false, ct) is not { } row) return null;
         var entity = new WebEntity(row);
-        if (entity.IsDeleted || entity.Text("share", "ShareToken") is not { Length: > 0 } token
-            || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                System.Text.Encoding.UTF8.GetBytes(token), System.Text.Encoding.UTF8.GetBytes(secret)))
-            return null;
-        if (kind == "pad") return (entity.Number("create", "Kind") ?? 0) == 0 ? new("pad", "", entity.Text("text", "RawMarkdown") ?? "") : null;
-        return new("page", entity.Text("title", "Title") ?? "Untitled", entity.Text("text", "RawMarkdown") ?? "");
+        if (entity.IsDeleted || entity.Text("share", "ShareToken") is not { Length: > 0 } token) return null;
+        WebPublicItem? item = kind == "pad"
+            ? (entity.Number("create", "Kind") ?? 0) == 0 ? new("pad", "", entity.Text("text", "RawMarkdown") ?? "") : null
+            : new("page", entity.Text("title", "Title") ?? "Untitled", entity.Text("text", "RawMarkdown") ?? "");
+        return item is null ? null : new WebPublicShare(token, item);
     }
 }
