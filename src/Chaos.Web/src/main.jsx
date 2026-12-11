@@ -32,7 +32,9 @@ import { Label } from "@/components/ui/label";
 import { Capture } from "./Capture.jsx";
 import { pickTheme, ThemePicker, useModeChoice, useThemeChoice } from "./ThemePicker.jsx";
 import { applyTheme, defaultTheme, parseTheme } from "../../Chaos.Desktop/frontend/src/appearance";
-import { dayBackgroundStyle, sceneBackgroundStyle } from "./appearance.js";
+import { personalBackgroundStyle, sceneBackgroundStyle, sceneOptions } from "./appearance.js";
+import { BackgroundPicker } from "./BackgroundPicker.jsx";
+import { readBackgroundChoice, writeBackgroundChoice } from "./backgroundChoice.js";
 import { pageContent } from "./pageContent.js";
 import "./styles.css";
 
@@ -194,11 +196,19 @@ function App() {
     return save(`/tasks/${task.id}/${action}`, null, message);
   }
 
+  // Kept on this device only; the account's My Day background set on the desktop is not changed.
+  const [backgroundChoice, setBackgroundChoice] = useState(() => readBackgroundChoice(globalThis.localStorage));
+  function chooseBackground(choice) {
+    writeBackgroundChoice(globalThis.localStorage, choice);
+    setBackgroundChoice(choice);
+  }
+
   const hasNavigation = view.mode !== "signed-out";
   const busyLabel = busy ? "Saving…" : feedback?.text;
   const page = view.connected && route.kind === "pages" && route.id ? view.data : null;
   const pageBackground = page ? sceneBackgroundStyle(pageContent(page.markdown).background) : undefined;
-  const personalBackground = route.kind === "today" || route.kind === "feeds" ? dayBackgroundStyle(view.appearance?.background) : undefined;
+  const personalBackground =
+    route.kind === "today" || route.kind === "feeds" ? personalBackgroundStyle(backgroundChoice, view.appearance?.background) : undefined;
   const feedBackground = route.kind === "feeds" ? personalBackground : undefined;
   const contentBackground = route.kind === "today" ? personalBackground : pageBackground;
   return (
@@ -237,6 +247,7 @@ function App() {
                 <Download />
               </Button>
             )}
+            <BackgroundPicker scenes={sceneOptions} choice={backgroundChoice} onChoose={chooseBackground} />
             <ThemePicker choice={themeChoice} onChoose={setThemeChoice} mode={modeChoice} onMode={setModeChoice} />
             {hasNavigation && (
               <Button asChild variant="ghost" size="icon" className="icon-button">

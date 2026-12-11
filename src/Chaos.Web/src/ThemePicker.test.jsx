@@ -32,3 +32,26 @@ test("a forced light or dark mode overrides the theme's own mode; anything else 
   assert.equal(pickTheme("Paper", {}, null).mode, "light");
   assert.equal(pickTheme(null, { name: "Mine", mode: "system" }, "light").mode, "light");
 });
+
+test("the background choice is a standard scene or none; anything else follows the account", async () => {
+  const { readBackgroundChoice, writeBackgroundChoice, sceneNames } = await import("./backgroundChoice.js");
+  assert.equal(readBackgroundChoice(stored("sunset")), "sunset");
+  assert.equal(readBackgroundChoice(stored("none")), "none");
+  assert.equal(readBackgroundChoice(stored("not-a-scene")), null);
+  assert.equal(readBackgroundChoice(stored(null)), null);
+  assert.equal(readBackgroundChoice(blocked), null);
+  assert.equal(sceneNames.length, 24);
+  assert.equal(new Set(sceneNames.map(([id]) => id)).size, 24);
+
+  const kept = new Map();
+  const storage = {
+    setItem: (key, value) => kept.set(key, value),
+    removeItem: (key) => kept.delete(key),
+    getItem: (key) => kept.get(key) ?? null,
+  };
+  writeBackgroundChoice(storage, "lake");
+  assert.equal(readBackgroundChoice(storage), "lake");
+  writeBackgroundChoice(storage, null);
+  assert.equal(readBackgroundChoice(storage), null);
+  writeBackgroundChoice({ setItem: blocked.getItem, removeItem: blocked.getItem }, "lake"); // does not throw
+});

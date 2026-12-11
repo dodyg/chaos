@@ -4,6 +4,20 @@ const scenes = import.meta.glob("../../Chaos.Desktop/frontend/src/assets/day-bac
   import: "default",
 });
 
+import { sceneNames } from "./backgroundChoice.js";
+
+/** The scenes this build has, with the URL of each SVG. */
+export const sceneOptions = sceneNames.flatMap(([id, name]) => {
+  const url = scenes[`../../Chaos.Desktop/frontend/src/assets/day-backgrounds/${id}.svg`];
+  return url ? [{ id, name, url }] : [];
+});
+
+/** The style for a device choice ("none" or a scene id), or the account's My Day background when the device has not chosen. */
+export function personalBackgroundStyle(choice, accountBackground) {
+  if (choice === "none") return undefined;
+  return choice ? sceneBackgroundStyle(choice) : dayBackgroundStyle(accountBackground);
+}
+
 export function sceneBackgroundStyle(name) {
   if (typeof name !== "string" || !/^[a-z]+$/i.test(name)) return undefined;
   const url = scenes[`../../Chaos.Desktop/frontend/src/assets/day-backgrounds/${name.toLowerCase()}.svg`];

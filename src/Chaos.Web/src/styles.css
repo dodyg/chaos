@@ -1666,3 +1666,49 @@ button.subtask-check:focus-visible {
   background: var(--accent);
   color: var(--foreground);
 }
+
+.background-menu {
+  width: min(320px, calc(100vw - 24px));
+}
+.background-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.theme-menu .background-grid button {
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-height: 0;
+  padding: 6px;
+  font-size: 0.82rem;
+}
+.theme-menu .background-grid button[aria-checked="true"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.background-tile {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  object-fit: cover;
+}
+.background-tile-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: var(--background);
+}
+.background-grid button > svg {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}

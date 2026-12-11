@@ -13,6 +13,7 @@ import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { isClosed } from "./Subtasks.jsx";
+import { BackgroundPicker } from "./BackgroundPicker.jsx";
 import { assertServerShape } from "./contractSupport.js";
 
 globalThis.BroadcastChannel = undefined;
@@ -1349,5 +1350,38 @@ test("subtasks are listed with progress; tick, edit and add send the right write
     assert.equal(none.host.querySelector(".task-subtasks"), null);
   } finally {
     await none.close();
+  }
+});
+
+test("the background picker offers the account background, none and each scene, and reports the choice", async () => {
+  const scenes = [
+    { id: "sunset", name: "Mountain sunset", url: "/s.svg" },
+    { id: "tide", name: "Ocean tide", url: "/t.svg" },
+  ];
+  const chosen = [];
+  const view = await render(<BackgroundPicker scenes={scenes} choice="tide" onChoose={(value) => chosen.push(value)} />);
+  try {
+    assert.equal(view.host.querySelector("[role=menu]"), null);
+    await act(async () => view.host.querySelector('button[aria-label="Background"]').click());
+    const items = [...view.host.querySelectorAll("[role=menuitemradio]")];
+    assert.deepEqual(
+      items.map((item) => item.textContent.trim()),
+      ["Account background", "None", "Mountain sunset", "Ocean tide"],
+    );
+    assert.deepEqual(
+      items.map((item) => item.getAttribute("aria-checked")),
+      ["false", "false", "false", "true"],
+    );
+    await act(async () => items[2].click());
+    assert.deepEqual(chosen, ["sunset"]);
+    assert.equal(view.host.querySelector("[role=menu]"), null); // closes on a choice
+
+    await act(async () => view.host.querySelector('button[aria-label="Background"]').click());
+    await act(async () => view.host.querySelectorAll("[role=menuitemradio]")[1].click());
+    await act(async () => view.host.querySelector('button[aria-label="Background"]').click());
+    await act(async () => view.host.querySelectorAll("[role=menuitemradio]")[0].click());
+    assert.deepEqual(chosen, ["sunset", "none", null]);
+  } finally {
+    await view.close();
   }
 });
