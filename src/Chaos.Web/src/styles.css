@@ -1762,17 +1762,16 @@ button.subtask-check:focus-visible {
   gap: 8px;
 }
 .public-share {
-  max-width: 760px;
+  max-width: 700px;
   margin: 0 auto;
-  padding: 16px;
+  padding: 0;
 }
 .public-card {
-  padding: 20px 24px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
-  color: var(--card-foreground);
-  box-shadow: 0 4px 24px rgb(0 0 0 / 0.12);
+  /* The same translucent column the signed-in app shows over a page background. */
+  min-height: 100dvh;
+  padding: 24px 16px;
+  background: color-mix(in srgb, var(--background) 90%, transparent);
+  color: var(--foreground);
 }
 .public-card h1 {
   margin-top: 8px;
