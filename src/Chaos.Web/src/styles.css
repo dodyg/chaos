@@ -1549,3 +1549,7 @@ h2 {
 .empty + .day-section {
   margin-top: 20px;
 }
+
+.feed-add-site {
+  margin-top: 10px;
+}

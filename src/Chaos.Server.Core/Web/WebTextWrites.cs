@@ -318,18 +318,36 @@ internal sealed partial class WebTaskWrites
         var rows = await db.PadRowsAsync(scope.AccountId, ct);
         if (rows.Any(row => row.EntityKey == key)) return new([]);
 
-        var last = rows.Where(row => row.PurgedAt is null && row.MovedTo is null).Select(row => new WebEntity(row))
-            .Where(row => !row.IsDeleted && row.Id("create", "SpaceId") == space)
-            .Select(row => row.Number("position", "Position") ?? 0).DefaultIfEmpty(-1024).Max();
+        // A new note goes first, as on the desktop: a rank below the current first one. Ranks stay non-negative, so when the first note
+        // has no room above it the visible notes move down together (the desktop's own rule) and the new one takes the top.
+        const long gap = 1024, topBase = gap * 1_000_000;
+        var shown = rows.Where(row => row.PurgedAt is null && row.MovedTo is null).Select(row => (Row: row, Entity: new WebEntity(row)))
+            .Where(item => !item.Entity.IsDeleted && item.Entity.Instant("archived", "ArchivedAtUtc") is null && item.Entity.Id("create", "SpaceId") == space)
+            .Select(item => (item.Row.EntityKey, Position: item.Entity.Number("position", "Position") ?? 0))
+            .OrderBy(item => item.Position).ThenBy(item => item.EntityKey, StringComparer.Ordinal).ToList();
+        var position = shown.Count == 0 ? topBase : shown[0].Position >= gap ? shown[0].Position - gap : topBase;
         var hlc = await changes.NextHlcAsync(scope.AccountId, "pad", key, ct);
-        return new([WithId(operation, "pad", key, new()
+        var batch = new List<IncomingChange>
         {
-            ["create"] = Group(hlc, ("SpaceId", space.ToString("D")), ("Kind", 0L), ("CreatedAtUtc", Instant(now))),
-            ["text"] = Group(hlc, ("RawMarkdown", body)),
-            ["position"] = Group(hlc, ("Position", NextPosition(last))),
-            ["archived"] = Group(hlc, ("ArchivedAtUtc", null)),
-            ["deleted"] = Group(hlc, ("DeletedAtUtc", null)),
-        })], Atomic: true);
+            WithId(operation, "pad", key, new()
+            {
+                ["create"] = Group(hlc, ("SpaceId", space.ToString("D")), ("Kind", 0L), ("CreatedAtUtc", Instant(now))),
+                ["text"] = Group(hlc, ("RawMarkdown", body)),
+                ["position"] = Group(hlc, ("Position", position)),
+                ["archived"] = Group(hlc, ("ArchivedAtUtc", null)),
+                ["deleted"] = Group(hlc, ("DeletedAtUtc", null)),
+            }),
+        };
+        if (shown.Count > 0 && shown[0].Position < gap)
+        {
+            for (var index = 0; index < shown.Count; index++)
+            {
+                var moved = await changes.NextHlcAsync(scope.AccountId, "pad", shown[index].EntityKey, ct);
+                batch.Add(Upsert("pad", shown[index].EntityKey, new() { ["position"] = Group(moved, ("Position", topBase + (gap * (index + 1)))) }));
+            }
+        }
+
+        return new(batch, Atomic: true);
     }
 
     private async Task<PreparedPush> AppendDailyAsync(ReadScope scope, Guid space, Guid operation, string body, DateTimeOffset now, CancellationToken ct)

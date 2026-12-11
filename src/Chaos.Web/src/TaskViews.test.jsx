@@ -676,8 +676,33 @@ test("feed management opens individual feeds and can follow and unfollow subscri
     assert.equal(requests, 1);
     assert.equal(reader.host.querySelector("article a").getAttribute("href"), response.articles[0].link);
     assert.equal(reader.host.querySelector("article p").textContent, "<p>Excerpt</p>");
+    assert.equal(reader.host.querySelector(".feed-add-site"), null); // no write access, no button
   } finally {
     await reader.close();
+  }
+
+  const saved = [];
+  const writer = await render(
+    <FeedViews
+      feeds={[feed]}
+      id={feed.id}
+      session={{ deviceId: "device" }}
+      loadArticles={loadArticles}
+      canWrite
+      save={(path, body, message) => (saved.push({ path, ...body, message }), true)}
+    />,
+  );
+  try {
+    const add = () => writer.host.querySelector(".feed-add-site");
+    assert.match(add().textContent, /Add to Pad site/);
+    await act(async () => add().click());
+    assert.equal(saved[0].path, "/pad");
+    assert.equal(saved[0].markdown, `${response.articles[0].link}\n`);
+    assert.match(saved[0].requestId, /^[0-9a-f-]{36}$/);
+    assert.match(add().textContent, /Added to Pad/);
+    assert.equal(add().disabled, true);
+  } finally {
+    await writer.close();
   }
 });
 

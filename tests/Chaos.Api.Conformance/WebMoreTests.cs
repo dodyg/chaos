@@ -239,6 +239,22 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task NewPadNotes_AreListedFirst()
+    {
+        using var web = await WebClient.SeededAsync();
+        var first = "first-" + Guid.NewGuid().ToString("N")[..8];
+        var second = "second-" + Guid.NewGuid().ToString("N")[..8];
+        (await web.PostAsync("/pad", new { markdown = first, requestId = Guid.NewGuid() })).Dispose();
+        (await web.PostAsync("/pad", new { markdown = second, requestId = Guid.NewGuid() })).Dispose();
+
+        var texts = (await web.GetJsonAsync("/pad")).EnumerateArray().Where(n => !n.GetProperty("isArchived").GetBoolean())
+            .Select(n => n.GetProperty("markdown").GetString()!).ToList();
+
+        await Assert.That(texts[0]).Contains(second);
+        await Assert.That(texts[1]).Contains(first);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

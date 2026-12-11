@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Rss } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Globe, Rss } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -76,6 +76,8 @@ function FeedScreen({ feed, feedIds, feeds, manage, deviceId, loadArticles, canW
           individual={Boolean(feed)}
           result={result?.revision === revision ? result : null}
           onRefresh={refresh}
+          canWrite={canWrite}
+          save={save}
         />
       ) : (
         <p className="reading-meta">Add an RSS or Atom feed to start reading.</p>
@@ -206,8 +208,17 @@ async function loadTimeline(feedIds, deviceId, loadArticles, signal, refresh, on
   return snapshot();
 }
 
-function FeedArticles({ feeds, individual, result, onRefresh }) {
+function FeedArticles({ feeds, individual, result, onRefresh, canWrite, save }) {
   const [visible, setVisible] = useState(pageSize);
+  // Articles already added to the Pad in this view, and one request ID per article so a retry cannot add a second note.
+  const [added, setAdded] = useState(() => new Set());
+  const requests = useRef(new Map());
+
+  async function addToPad(key, link) {
+    if (!requests.current.has(key)) requests.current.set(key, crypto.randomUUID());
+    const saved = await save("/pad", { markdown: `${link}\n`, requestId: requests.current.get(key) }, "Added to Pad.");
+    if (saved) setAdded((current) => new Set(current).add(key));
+  }
 
   const titles = new Map(feeds.map((feed) => [feed.id, feed.title]));
   const failures = result?.errors.size ?? 0;
@@ -249,6 +260,19 @@ function FeedArticles({ feeds, individual, result, onRefresh }) {
                   )}
                 </h2>
                 {article.excerpt && <p>{article.excerpt}</p>}
+                {save && article.link && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="feed-add-site"
+                    disabled={!canWrite || added.has(feedId + "/" + article.id)}
+                    onClick={() => addToPad(feedId + "/" + article.id, article.link)}
+                  >
+                    {added.has(feedId + "/" + article.id) ? <Check size={15} /> : <Globe size={15} />}
+                    {added.has(feedId + "/" + article.id) ? "Added to Pad" : "Add to Pad site"}
+                  </Button>
+                )}
               </article>
             </li>
           ))}
