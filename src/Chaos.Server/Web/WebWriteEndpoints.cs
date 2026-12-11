@@ -23,6 +23,8 @@ internal static class WebWriteEndpoints
             (await writes.RespondAsync(WebCallers.From(user), id, delegation, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pages/{id:guid}/edit", async (Guid id, ClaimsPrincipal user, WebEditPageRequest request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.EditPageAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/pad/{id:guid}/edit", async (Guid id, ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.EditPadAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pad", async (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.CaptureTextAsync(WebCallers.From(user), request, daily: false, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pages/daily/append", async (ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>

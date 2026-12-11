@@ -113,6 +113,7 @@ internal sealed partial class WebReadModel
                 entity.Number("position", "Position") ?? 0, entity.Text("archived", "ArchivedAtUtc") is not null)
             {
                 SpaceId = scope.SpaceOf(row.AccountId, entity),
+                CanChange = scope.CanChange(scope.SpaceOf(row.AccountId, entity)),
                 Strokes = drawing?.Text("strokes", "StrokesJson"),
                 DrawingWidth = drawing?.Number("strokes", "Width"),
                 DrawingHeight = drawing?.Number("strokes", "Height"),

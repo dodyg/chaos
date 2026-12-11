@@ -25,6 +25,7 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/tasks/:id/reply", Forward)
         .Post("/v1/web/tasks/:id/delegations/:delegation/respond", Forward)
         .Post("/v1/web/pad", Forward)
+        .Post("/v1/web/pad/:id/edit", Forward)
         .Post("/v1/web/pages/:id/edit", Forward)
         .Post("/v1/web/pages/daily/append", Forward)
         .Post("/v1/web/tasks/:id/complete", Forward)
@@ -85,6 +86,8 @@ internal static class WebWriteEndpoints
                     await Body(request, ServerJsonContext.Default.WebDelegationResponse, body => writes.RespondAsync(who, task, link, body, default)),
                 ["v1", "web", "pages", var id, "edit"] when Guid.TryParse(id, out var page) =>
                     await Body(request, ServerJsonContext.Default.WebEditPageRequest, body => writes.EditPageAsync(who, page, body, default)),
+                ["v1", "web", "pad", var id, "edit"] when Guid.TryParse(id, out var note) =>
+                    await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.EditPadAsync(who, note, body, default)),
                 ["v1", "web", "pad"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: false, default)),
                 ["v1", "web", "pages", "daily", "append"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: true, default)),
                 ["v1", "web", "feeds", "follow"] => await Body(request, ServerJsonContext.Default.WebFollowFeed, body => writes.FollowFeedAsync(who, body, default)),

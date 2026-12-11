@@ -227,14 +227,21 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
               </p>
             )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
-            {!isPad && selected.canChange && save && (
+            {selected.canChange && save && !(isPad && selected.kind === 1) && (
               <Button variant="outline" className="mobile-action page-edit" disabled={!canWrite} onClick={() => setEditing(true)}>
                 <Pencil size={17} />
-                Edit page
+                {isPad ? "Edit note" : "Edit page"}
               </Button>
             )}
             {editing && (
-              <PageEditDialog key={selected.id} page={selected} disabled={!canWrite} onCancel={() => setEditing(false)} send={save} />
+              <PageEditDialog
+                key={selected.id}
+                page={selected}
+                pad={isPad}
+                disabled={!canWrite}
+                onCancel={() => setEditing(false)}
+                send={save}
+              />
             )}
             {isPad && selected.kind === 1 ? (
               selected.strokes ? (

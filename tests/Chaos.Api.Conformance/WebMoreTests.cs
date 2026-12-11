@@ -110,6 +110,31 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task EditPad_RewritesANote_AndARetryIsHarmless()
+    {
+        using var web = await WebClient.SeededAsync();
+        var marker = "pad-" + Guid.NewGuid().ToString("N")[..8];
+        (await web.PostAsync("/pad", new { markdown = marker, requestId = Guid.NewGuid() })).Dispose();
+        var notes = await web.GetJsonAsync("/pad");
+        var note = notes.EnumerateArray().First(n => n.GetProperty("markdown").GetString()!.Contains(marker));
+        var id = note.GetProperty("id").GetGuid();
+        await Assert.That(note.GetProperty("canChange").GetBoolean()).IsTrue();
+
+        var request = Guid.NewGuid();
+        using var edited = await web.PostAsync($"/pad/{id}/edit", new { markdown = "Rewritten " + marker, requestId = request });
+        using var again = await web.PostAsync($"/pad/{id}/edit", new { markdown = "Rewritten " + marker, requestId = request });
+        using var blank = await web.PostAsync($"/pad/{id}/edit", new { markdown = "  ", requestId = Guid.NewGuid() });
+        using var missing = await web.PostAsync($"/pad/{Guid.NewGuid()}/edit", new { markdown = "x", requestId = Guid.NewGuid() });
+        var after = await web.GetJsonAsync($"/pad/{id}");
+
+        await Assert.That(edited.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(blank.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(after.GetProperty("markdown").GetString()).IsEqualTo("Rewritten " + marker);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

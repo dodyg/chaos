@@ -70,6 +70,7 @@ public sealed record WebNote(Guid Id, string Markdown, long Kind, long Position,
     public string? Strokes { get; init; }
     public long? DrawingWidth { get; init; }
     public long? DrawingHeight { get; init; }
+    public bool CanChange { get; init; }
 }
 public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null, bool CanChange = false);
 public sealed record WebReferenceFile(Guid Id, string Name);

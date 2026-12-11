@@ -6,14 +6,17 @@ import { Label } from "@/components/ui/label";
 import { MarkdownField } from "./MarkdownField.jsx";
 import { useSubmissionId } from "./PlanningViews.jsx";
 
-/** Edits a page's title and Markdown (the whole file, front matter included, as on the desktop). */
-export function PageEditDialog({ page, disabled, onCancel, send }) {
+/**
+ * Edits a page's title and Markdown (the whole file, front matter included, as on the desktop), or, with `pad`,
+ * the text of a pad note, which has no title.
+ */
+export function PageEditDialog({ page, pad = false, disabled, onCancel, send }) {
   const dialog = useRef(null);
   const [idFor] = useSubmissionId();
   const [title, setTitle] = useState(page.title);
   const [markdown, setMarkdown] = useState(page.markdown);
   const [error, setError] = useState(null);
-  const daily = Boolean(page.dailyDate);
+  const untitled = pad || Boolean(page.dailyDate);
   useEffect(() => {
     dialog.current.showModal();
   }, []);
@@ -22,7 +25,7 @@ export function PageEditDialog({ page, disabled, onCancel, send }) {
     event.preventDefault();
     if (disabled) return;
     const body = {};
-    if (!daily && title.trim() !== page.title) body.title = title.trim();
+    if (!untitled && title.trim() !== page.title) body.title = title.trim();
     if (markdown !== page.markdown) body.markdown = markdown;
     if (!Object.keys(body).length) {
       onCancel();
@@ -34,8 +37,8 @@ export function PageEditDialog({ page, disabled, onCancel, send }) {
     }
     setError(null);
     // The same edit keeps the same request ID, so a retry after a dropped connection is applied once.
-    const path = `/pages/${page.id}/edit`;
-    if (await send(path, { ...body, requestId: idFor([path, body]) }, "Page saved.")) onCancel();
+    const path = `/${pad ? "pad" : "pages"}/${page.id}/edit`;
+    if (await send(path, { ...body, requestId: idFor([path, body]) }, pad ? "Note saved." : "Page saved.")) onCancel();
     else setError("Could not confirm the save. Your changes are still here. Try again when connected.");
   }
 
@@ -51,20 +54,20 @@ export function PageEditDialog({ page, disabled, onCancel, send }) {
     >
       <form onSubmit={submit}>
         <div className="composer-heading">
-          <h2 id="page-edit-heading">Edit page</h2>
+          <h2 id="page-edit-heading">{pad ? "Edit note" : "Edit page"}</h2>
           <Button type="button" variant="ghost" size="icon" className="icon-button" aria-label="Close" onClick={onCancel}>
             <X />
           </Button>
         </div>
-        {!daily && (
+        {!untitled && (
           <>
             <Label htmlFor="page-title">Title</Label>
             <Input id="page-title" value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} required />
           </>
         )}
         <div className="task-conversation">
-          <Label htmlFor="page-text">Page text</Label>
-          <MarkdownField id="page-text" label="Page text" rows={16} value={markdown} onChange={setMarkdown} />
+          <Label htmlFor="page-text">{pad ? "Note text" : "Page text"}</Label>
+          <MarkdownField id="page-text" label={pad ? "Note text" : "Page text"} rows={16} value={markdown} onChange={setMarkdown} />
         </div>
         {error && (
           <p className="form-error" role="alert">
@@ -73,7 +76,7 @@ export function PageEditDialog({ page, disabled, onCancel, send }) {
         )}
         <Button className="mobile-action" disabled={disabled}>
           <Check size={20} />
-          Save page
+          {pad ? "Save note" : "Save page"}
         </Button>
       </form>
     </dialog>

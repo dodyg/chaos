@@ -863,3 +863,40 @@ test("Edit page saves a changed title and text, keeps the request ID on retry, a
     await readOnly.close();
   }
 });
+
+test("Edit note rewrites a pad note's text only, and drawings cannot be edited", async () => {
+  const note = { id: ids.task, markdown: "Old note", kind: 0, position: 0, isArchived: false, spaceId: ids.studio, canChange: true };
+  assertServerShape("WebNote", note);
+  const route = { kind: "pad", id: note.id };
+  const sent = [];
+  const view = await render(
+    <ReadingView route={route} data={note} spaces={spaces} canWrite save={(path, body) => (sent.push({ path, ...body }), true)} />,
+  );
+  try {
+    const open = [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Edit note");
+    await act(async () => open.click());
+    assert.equal(view.host.querySelector("dialog input"), null);
+    const field = view.host.querySelector("dialog textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value").set.call(field, "New note");
+      field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.equal(sent[0].path, `/pad/${note.id}/edit`);
+    assert.equal(sent[0].markdown, "New note");
+    assert.equal("title" in sent[0], false);
+  } finally {
+    await view.close();
+  }
+  const drawing = await render(<ReadingView route={route} data={{ ...note, kind: 1 }} spaces={spaces} canWrite save={() => true} />);
+  try {
+    assert.equal(
+      [...drawing.host.querySelectorAll("button")].some((button) => /^Edit/.test(button.textContent.trim())),
+      false,
+    );
+  } finally {
+    await drawing.close();
+  }
+});

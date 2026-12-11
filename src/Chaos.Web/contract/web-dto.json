@@ -160,6 +160,7 @@
   },
   "WebNote": {
     "attachments": "list<WebReferenceFile>?",
+    "canChange": "boolean",
     "drawingHeight": "number?",
     "drawingWidth": "number?",
     "id": "guid",

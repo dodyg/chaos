@@ -25,6 +25,28 @@ internal sealed partial class WebTaskWrites
         }, ct);
     }
 
+    /// <summary>Rewrites the text of a pad note. Drawings are not text, so they are not edited here.</summary>
+    public Task<WriteOutcome> EditPadAsync(WebCaller caller, Guid noteId, WebTextCapture request, CancellationToken ct)
+    {
+        if (request.RequestId == Guid.Empty || !TryMarkdown(request.Markdown, out var body))
+            return InvalidText("Enter some text within the note length limit.");
+
+        return PushAsync(caller, null, async (scope, token) =>
+        {
+            if (await read.PadItemAsync(scope, noteId, token) is not { } note) return Refuse("not-found");
+            if (note.Kind != 0 || !note.CanChange || note.SpaceId is not { } space) return Refuse(SyncRejection.Forbidden);
+
+            var stream = scope.StreamOf(space);
+            var operation = Operation("pad-edit", scope, request.RequestId, noteId.ToString("D"));
+            if (await LoggedAsync(stream, operation, token)) return new([]);
+            if (body == note.Markdown) return new([]);
+
+            var key = noteId.ToString("D");
+            var hlc = await changes.NextHlcAsync(stream, "pad", key, token);
+            return new([WithId(operation, "pad", key, new() { ["text"] = Group(hlc, ("RawMarkdown", body)) })], Atomic: true);
+        }, ct);
+    }
+
     /// <summary>Changes a page's title and Markdown. The fields sync like the desktop's, so the later edit of each wins.</summary>
     public Task<WriteOutcome> EditPageAsync(WebCaller caller, Guid pageId, WebEditPageRequest request, CancellationToken ct)
     {
