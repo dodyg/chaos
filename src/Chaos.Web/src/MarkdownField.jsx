@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Eye, ListChecks, PenLine, Smile } from "lucide-react";
+import { Bold, Code, Eye, Heading2, Italic, Link, List, ListChecks, PenLine, Smile } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { markdownAlerts } from "../../Chaos.Desktop/frontend/src/markdownAlerts";
 import { alertEdit, formatEdit } from "../../Chaos.Desktop/frontend/src/markdownEditing";
@@ -158,6 +158,12 @@ export function MarkdownField({ id, label, value, onChange, disabled, maxLength,
       ) : (
         <>
           <div role="toolbar" aria-label={`${label} formatting`} className="markdown-field-tools">
+            {tool("Bold", Bold, (start, end) => apply(formatEdit(value, start, end, "bold")))}
+            {tool("Italic", Italic, (start, end) => apply(formatEdit(value, start, end, "italic")))}
+            {tool("Heading", Heading2, (start, end) => apply(formatEdit(value, start, end, "heading")))}
+            {tool("Bullet list", List, (start, end) => apply(formatEdit(value, start, end, "bullets")))}
+            {tool("Link", Link, (start, end) => apply(formatEdit(value, start, end, "link")))}
+            {tool("Code", Code, (start, end) => apply(formatEdit(value, start, end, "code")))}
             {tool("Checklist", ListChecks, (start, end) => apply(formatEdit(value, start, end, "checklist")))}
             <Button
               type="button"

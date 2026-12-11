@@ -900,3 +900,31 @@ test("Edit note rewrites a pad note's text only, and drawings cannot be edited",
     await drawing.close();
   }
 });
+
+test("the Markdown toolbar formats with bold, italic, heading, bullets, link and code", async () => {
+  const view = await render(<Capture lists={[]} spaces={[]} hasWritableList={false} onCancel={() => {}} onSubmit={() => true} />);
+  try {
+    await act(async () => view.host.querySelectorAll(".capture-choices button")[1].click());
+    const field = view.host.querySelector("textarea");
+    const button = (label) => view.host.querySelector(`button[aria-label="${label}"]`);
+    const expected = {
+      Bold: "**bold text**",
+      Italic: "*italic text*",
+      Heading: "## ",
+      "Bullet list": "- ",
+      Link: "[link text](https://)",
+      Code: "`code`",
+    };
+    for (const [label, text] of Object.entries(expected)) {
+      await act(async () => {
+        const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value");
+        set.call(field, "");
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+      await act(async () => button(label).click());
+      assert.equal(field.value, text, label);
+    }
+  } finally {
+    await view.close();
+  }
+});
