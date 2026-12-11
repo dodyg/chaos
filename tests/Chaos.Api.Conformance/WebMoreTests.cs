@@ -135,6 +135,36 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task CreatePage_AndMoveIt_UnderAnotherPage_ButNeverUnderItself()
+    {
+        using var web = await WebClient.SeededAsync();
+        var parent = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        using var first = await web.PostAsync("/pages", new { title = "Parent", markdown = "Body", parentId = (Guid?)null, requestId = parent });
+        using var again = await web.PostAsync("/pages", new { title = "Parent", markdown = "Body", parentId = (Guid?)null, requestId = parent });
+        using var second = await web.PostAsync("/pages", new { title = "Child", markdown = "", parentId = parent, requestId = child });
+        using var untitled = await web.PostAsync("/pages", new { title = "  ", requestId = Guid.NewGuid() });
+        using var orphan = await web.PostAsync("/pages", new { title = "Lost", parentId = Guid.NewGuid(), requestId = Guid.NewGuid() });
+
+        await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(second.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(untitled.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(orphan.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        var pages = await web.GetJsonAsync("/pages");
+        await Assert.That(pages.EnumerateArray().Count(p => p.GetProperty("title").GetString() == "Parent")).IsEqualTo(1);
+        var made = pages.EnumerateArray().First(p => p.GetProperty("id").GetGuid() == child);
+        await Assert.That(made.GetProperty("parentId").GetGuid()).IsEqualTo(parent);
+
+        using var underItself = await web.PostAsync($"/pages/{parent}/move", new { parentId = child, requestId = Guid.NewGuid() });
+        using var toTop = await web.PostAsync($"/pages/{child}/move", new { parentId = (Guid?)null, requestId = Guid.NewGuid() });
+        await Assert.That(underItself.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(toTop.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var after = await web.GetJsonAsync($"/pages/{child}");
+        await Assert.That(after.GetProperty("parentId").ValueKind).IsEqualTo(JsonValueKind.Null);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

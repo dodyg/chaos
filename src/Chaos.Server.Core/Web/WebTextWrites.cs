@@ -47,6 +47,88 @@ internal sealed partial class WebTaskWrites
         }, ct);
     }
 
+    private static string? PageTitle(string? raw)
+    {
+        var title = raw?.Trim();
+        return title is { Length: > 0 and <= 200 } && !title.Contains('\n') && !title.Contains('\r') ? title : null;
+    }
+
+    /// <summary>The page, if it can be a parent in <paramref name="space"/>: it exists, is not a daily page, and is not <paramref name="moving"/> or under it.</summary>
+    private static bool CanBeParent(IReadOnlyDictionary<Guid, WebPage> pages, Guid parent, Guid space, Guid? moving)
+    {
+        var seen = new HashSet<Guid>();
+        for (Guid? current = parent; current is { } id; current = pages.GetValueOrDefault(id)?.ParentId)
+        {
+            if (!seen.Add(id) || id == moving) return false;
+            if (!pages.TryGetValue(id, out var page)) return false;
+            if (id == parent && (page.DailyDate is not null || page.SpaceId != space)) return false;
+        }
+        return true;
+    }
+
+    private static long LastSibling(IEnumerable<WebPage> pages, Guid space, Guid? parent, Guid? except) =>
+        pages.Where(page => page.SpaceId == space && page.DailyDate is null && page.ParentId == parent && page.Id != except)
+            .Select(page => page.Position).DefaultIfEmpty(-1024).Max();
+
+    public Task<WriteOutcome> CreatePageAsync(WebCaller caller, WebCreatePageRequest request, CancellationToken ct)
+    {
+        if (request.RequestId == Guid.Empty || PageTitle(request.Title) is not { } title)
+            return InvalidText("Give the page a one-line title of up to 200 characters.");
+        var markdown = request.Markdown ?? "";
+        try { markdown = TaskNotes.Normalize(markdown); }
+        catch (DomainValidationException) { return InvalidText("This page is over the text limit."); }
+
+        return PushAsync(caller, null, async (scope, token) =>
+        {
+            if (scope.Account.PersonalSpaceId is not { } space) return Refuse("setup-required");
+            var key = request.RequestId.ToString("D");
+            var operation = Operation("page-create", scope, request.RequestId);
+            if (await LoggedAsync(scope.AccountId, operation, token) || await db.EntityExistsAsync(scope.AccountId, "page", key, token)) return new([]);
+
+            var pages = await read.PagesAsync(scope, token);
+            if (request.ParentId is { } parent && !CanBeParent(pages.ToDictionary(page => page.Id), parent, space, null)) return Refuse("parent-invalid");
+
+            var now = time.GetUtcNow();
+            var hlc = await changes.NextHlcAsync(scope.AccountId, "page", key, token);
+            return new([WithId(operation, "page", key, new()
+            {
+                ["create"] = Group(hlc, ("SpaceId", space.ToString("D")), ("DailyDate", null), ("CreatedAtUtc", Instant(now))),
+                ["title"] = Group(hlc, ("Title", title)),
+                ["text"] = Group(hlc, ("RawMarkdown", markdown)),
+                ["tree"] = Group(hlc, ("ParentPageId", request.ParentId?.ToString("D"))),
+                ["position"] = Group(hlc, ("Position", NextPosition(LastSibling(pages, space, request.ParentId, null)))),
+                ["deleted"] = Group(hlc, ("DeletedAtUtc", null)),
+            })], Atomic: true);
+        }, ct);
+    }
+
+    public Task<WriteOutcome> MovePageAsync(WebCaller caller, Guid pageId, WebMovePageRequest request, CancellationToken ct)
+    {
+        if (request.RequestId == Guid.Empty) return InvalidText("Choose where to move the page.");
+
+        return PushAsync(caller, null, async (scope, token) =>
+        {
+            if (await read.PageAsync(scope, pageId, token) is not { } page) return Refuse("not-found");
+            if (!page.CanChange || page.SpaceId is not { } space) return Refuse(SyncRejection.Forbidden);
+            if (page.DailyDate is not null) return Refuse("daily-page");
+
+            var stream = scope.StreamOf(space);
+            var operation = Operation("page-move", scope, request.RequestId, pageId.ToString("D"));
+            if (await LoggedAsync(stream, operation, token) || page.ParentId == request.ParentId) return new([]);
+
+            var pages = await read.PagesAsync(scope, token);
+            if (request.ParentId is { } parent && !CanBeParent(pages.ToDictionary(item => item.Id), parent, space, pageId)) return Refuse("parent-invalid");
+
+            var key = pageId.ToString("D");
+            var hlc = await changes.NextHlcAsync(stream, "page", key, token);
+            return new([WithId(operation, "page", key, new()
+            {
+                ["tree"] = Group(hlc, ("ParentPageId", request.ParentId?.ToString("D"))),
+                ["position"] = Group(hlc, ("Position", NextPosition(LastSibling(pages, space, request.ParentId, pageId)))),
+            })], Atomic: true);
+        }, ct);
+    }
+
     /// <summary>Changes a page's title and Markdown. The fields sync like the desktop's, so the later edit of each wins.</summary>
     public Task<WriteOutcome> EditPageAsync(WebCaller caller, Guid pageId, WebEditPageRequest request, CancellationToken ct)
     {

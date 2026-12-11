@@ -455,6 +455,8 @@ internal sealed partial class WebTaskWrites(IWebWriteStore db, WebReadModel read
                 "each" => Conflict("Use My part complete to record your completion."),
                 "day-changed" => Conflict("My Day has changed. Refresh and try again."),
                 "delegation-changed" => Conflict("This delegation has changed. Open the task again to see its current state."),
+                "parent-invalid" => Conflict("Choose a page of the same space that still exists, and not the page itself or one under it."),
+                "daily-page" => Conflict("Daily pages are listed by date and cannot be moved."),
                 "daily-page-full" => Conflict("This entry would exceed the daily page’s text limit."),
                 "task-closed" => Conflict("Reopen this task before updating it."),
                 "task-id-in-use" => Conflict("This task ID is already in use."),

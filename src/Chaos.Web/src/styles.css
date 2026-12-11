@@ -1428,3 +1428,25 @@ h2 {
 .page-edit {
   margin-block: 4px 12px;
 }
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 4px 12px;
+}
+.page-actions .mobile-action {
+  width: auto;
+}
+
+.page-select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 1rem;
+  margin-bottom: 8px;
+}

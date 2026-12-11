@@ -7,6 +7,7 @@ import { Capture } from "./Capture.jsx";
 import { CalendarAgenda } from "./CalendarAgenda.jsx";
 import { FeedManagement, FeedViews } from "./FeedViews.jsx";
 import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
+import { moveTargets } from "./PageDialogs.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
@@ -924,6 +925,84 @@ test("the Markdown toolbar formats with bold, italic, heading, bullets, link and
       await act(async () => button(label).click());
       assert.equal(field.value, text, label);
     }
+  } finally {
+    await view.close();
+  }
+});
+
+test("Move lists only valid parents, and New page / Subpage create under the right parent", async () => {
+  const page = (id, title, parentId, extra = {}) => ({
+    id,
+    title,
+    parentId,
+    position: 0,
+    spaceId: ids.personal,
+    markdown: "",
+    canChange: true,
+    dailyDate: null,
+    ...extra,
+  });
+  const a = "aaaaaaaa-0000-4000-8000-000000000001";
+  const b = "aaaaaaaa-0000-4000-8000-000000000002";
+  const c = "aaaaaaaa-0000-4000-8000-000000000003";
+  const d = "aaaaaaaa-0000-4000-8000-000000000004";
+  const day = "aaaaaaaa-0000-4000-8000-000000000005";
+  const other = "aaaaaaaa-0000-4000-8000-000000000006";
+  const pages = [
+    page(a, "Root", null),
+    page(b, "Child", a),
+    page(c, "Grandchild", b),
+    page(d, "Sibling", null),
+    page(day, "2026-12-01", null, { dailyDate: "2026-12-01" }),
+    page(other, "Elsewhere", null, { spaceId: ids.studio }),
+  ];
+  pages.forEach((item) => assertServerShape("WebPage", item));
+  assert.deepEqual(
+    moveTargets(pages[1], pages).map(({ page: target, depth }) => [target.title, depth]),
+    [
+      ["Root", 0],
+      ["Sibling", 0],
+    ],
+  );
+
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={{ kind: "pages", id: b }}
+      data={pages[1]}
+      spaces={spaces}
+      pages={pages}
+      canWrite
+      save={(path, body) => (sent.push({ path, ...body }), true)}
+    />,
+  );
+  try {
+    const click = async (label) =>
+      act(async () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === label).click());
+    await click("Move");
+    const select = view.host.querySelector("dialog select");
+    await act(async () => {
+      select.value = d;
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await act(async () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.equal(sent[0].path, `/pages/${b}/move`);
+    assert.equal(sent[0].parentId, d);
+    await click("Subpage");
+    const title = view.host.querySelector("dialog input");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(title, "Notes");
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.equal(sent[1].path, "/pages");
+    assert.equal(sent[1].parentId, b);
+    assert.equal(sent[1].title, "Notes");
+    assert.match(sent[1].requestId, /^[0-9a-f-]{36}$/);
   } finally {
     await view.close();
   }

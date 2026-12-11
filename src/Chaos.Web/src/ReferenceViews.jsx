@@ -8,8 +8,10 @@ import {
   ChevronRight,
   CircleCheck,
   Handshake,
+  FolderInput,
   Hourglass,
   Pencil,
+  Plus,
   StickyNote,
   User,
 } from "lucide-react";
@@ -18,10 +20,12 @@ import DrawingView from "./DrawingView.jsx";
 import { TaskList } from "./TaskViews.jsx";
 import { pageContent } from "./pageContent.js";
 import { PageEditDialog } from "./PageEditDialog.jsx";
+import { PageCreateDialog, PageMoveDialog } from "./PageDialogs.jsx";
 import { Button } from "@/components/ui/button";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const readDate = (date) => shortDate.format(new Date(date + "T00:00:00Z"));
+const isSharedSpace = (spaces, id) => spaces.find((space) => space.id === id)?.isShared === true;
 const spaceName = (spaces, id) => spaces.find((space) => space.id === id)?.name ?? "Personal";
 
 export const standardViews = {
@@ -165,6 +169,7 @@ function pageHierarchy(pages) {
 
 export function ReadingView({ route, data, spaces, pages, canWrite = false, save }) {
   const [editing, setEditing] = React.useState(false);
+  const [dialog, setDialog] = React.useState(null);
   const isPad = route.kind === "pad";
   const label = isPad ? "Pad" : "Pages";
   const selected = route.id ? data : null;
@@ -228,10 +233,30 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
             )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
             {selected.canChange && save && !(isPad && selected.kind === 1) && (
-              <Button variant="outline" className="mobile-action page-edit" disabled={!canWrite} onClick={() => setEditing(true)}>
-                <Pencil size={17} />
-                {isPad ? "Edit note" : "Edit page"}
-              </Button>
+              <div className="page-actions">
+                <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setEditing(true)}>
+                  <Pencil size={17} />
+                  {isPad ? "Edit note" : "Edit page"}
+                </Button>
+                {!isPad && !selected.dailyDate && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("move")}>
+                    <FolderInput size={17} />
+                    Move
+                  </Button>
+                )}
+                {!isPad && !selected.dailyDate && !isSharedSpace(spaces, selected.spaceId) && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("subpage")}>
+                    <Plus size={17} />
+                    Subpage
+                  </Button>
+                )}
+              </div>
+            )}
+            {dialog === "move" && (
+              <PageMoveDialog page={selected} pages={pages ?? []} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />
+            )}
+            {dialog === "subpage" && (
+              <PageCreateDialog parent={selected} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />
             )}
             {editing && (
               <PageEditDialog
@@ -288,7 +313,14 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
     <>
       <div className="screen-heading">
         <h1>{label}</h1>
+        {!isPad && save && (
+          <Button variant="outline" size="sm" disabled={!canWrite} onClick={() => setDialog("new")}>
+            <Plus size={16} />
+            New page
+          </Button>
+        )}
       </div>
+      {dialog === "new" && <PageCreateDialog parent={null} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />}
       {items.length === 0 && <p className="reading-meta">No synced {isPad ? "notes" : "pages"} yet.</p>}
       {groups.map(([id, name, entries]) => (
         <section className="page-section" key={id}>

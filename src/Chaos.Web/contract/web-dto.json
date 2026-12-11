@@ -46,6 +46,12 @@
     "date": "date",
     "fromDate": "date"
   },
+  "WebCreatePageRequest": {
+    "markdown": "string?",
+    "parentId": "guid?",
+    "requestId": "guid",
+    "title": "string?"
+  },
   "WebDailyPage": {
     "id": "guid",
     "markdown": "string"
@@ -152,6 +158,10 @@
     "date": "date",
     "relativeTo": "guid",
     "taskId": "guid"
+  },
+  "WebMovePageRequest": {
+    "parentId": "guid?",
+    "requestId": "guid"
   },
   "WebNextOccurrence": {
     "assignees": "list<WebPerson>",

@@ -26,6 +26,8 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/tasks/:id/delegations/:delegation/respond", Forward)
         .Post("/v1/web/pad", Forward)
         .Post("/v1/web/pad/:id/edit", Forward)
+        .Post("/v1/web/pages", Forward)
+        .Post("/v1/web/pages/:id/move", Forward)
         .Post("/v1/web/pages/:id/edit", Forward)
         .Post("/v1/web/pages/daily/append", Forward)
         .Post("/v1/web/tasks/:id/complete", Forward)
@@ -84,6 +86,9 @@ internal static class WebWriteEndpoints
                     await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.ReplyAsync(who, task, body, default)),
                 ["v1", "web", "tasks", var id, "delegations", var delegation, "respond"] when Guid.TryParse(id, out var task) && Guid.TryParse(delegation, out var link) =>
                     await Body(request, ServerJsonContext.Default.WebDelegationResponse, body => writes.RespondAsync(who, task, link, body, default)),
+                ["v1", "web", "pages"] => await Body(request, ServerJsonContext.Default.WebCreatePageRequest, body => writes.CreatePageAsync(who, body, default)),
+                ["v1", "web", "pages", var id, "move"] when Guid.TryParse(id, out var moved) =>
+                    await Body(request, ServerJsonContext.Default.WebMovePageRequest, body => writes.MovePageAsync(who, moved, body, default)),
                 ["v1", "web", "pages", var id, "edit"] when Guid.TryParse(id, out var page) =>
                     await Body(request, ServerJsonContext.Default.WebEditPageRequest, body => writes.EditPageAsync(who, page, body, default)),
                 ["v1", "web", "pad", var id, "edit"] when Guid.TryParse(id, out var note) =>

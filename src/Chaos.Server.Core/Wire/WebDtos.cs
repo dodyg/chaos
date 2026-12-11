@@ -118,6 +118,10 @@ public enum WebTaskAction
 }
 public sealed record WebTextCapture(string? Markdown, Guid RequestId);
 /// <summary>Edits a page: the title, the Markdown, or both. A field left out is kept.</summary>
+/// <summary>Creates a page in the Personal space. <c>RequestId</c> becomes the page ID, so a retry cannot create it twice.</summary>
+public sealed record WebCreatePageRequest(string? Title, string? Markdown, Guid? ParentId, Guid RequestId);
+/// <summary>Moves a page under another page of its space, or to the top level (no parent), after its new siblings.</summary>
+public sealed record WebMovePageRequest(Guid? ParentId, Guid RequestId);
 public sealed record WebEditPageRequest(string? Title, string? Markdown, Guid RequestId);
 public sealed record WebDelegationResponse(bool Accept, string? Reason, Guid RequestId);
 
