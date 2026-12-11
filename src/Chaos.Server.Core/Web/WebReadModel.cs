@@ -124,10 +124,15 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
             }
             else if (row.Kind == "page")
             {
-                results.Add(new("page", id, entity.Text("title", "Title") ?? "Untitled", SearchSnippet(text, query),
+                // A locked page's body is a password-encrypted envelope (the PWA and desktop lock it before saving). The server cannot read
+                // it, so only the title can match, and the envelope is never shown as a snippet.
+                var pageTitle = entity.Text("title", "Title") ?? "Untitled";
+                var locked = IsLockedText(text);
+                if (locked && !pageTitle.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                results.Add(new("page", id, pageTitle, locked ? null : SearchSnippet(text, query),
                     entity.Date("create", "DailyDate") is { } date ? $"Daily page · {date:yyyy-MM-dd}" : "Page", SpaceName: spaceName));
             }
-            else if (row.Kind == "pad" && (entity.Number("create", "Kind") ?? 0) == 0)
+            else if (row.Kind == "pad" && (entity.Number("create", "Kind") ?? 0) == 0 && !IsLockedText(text))
             {
                 var first = text.Split('\n').FirstOrDefault(line => !string.IsNullOrWhiteSpace(line))?.Trim() ?? "Empty note";
                 results.Add(new("pad", id, first.Length > 100 ? first[..100] : first, SearchSnippet(text, query),
@@ -137,6 +142,11 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
         }
         return new(results, false);
     }
+
+    /// <summary>Text locked with a password starts with this marker; see <c>lock.ts</c> in the desktop frontend for the envelope.</summary>
+    internal const string LockedPrefix = "chaos-lock:";
+
+    internal static bool IsLockedText(string? text) => text?.StartsWith(LockedPrefix, StringComparison.Ordinal) == true;
 
     private static string? SearchSnippet(string? text, string query)
     {

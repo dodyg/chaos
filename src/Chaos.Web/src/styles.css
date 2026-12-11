@@ -1712,3 +1712,21 @@ button.subtask-check:focus-visible {
   background: var(--primary);
   color: var(--primary-foreground);
 }
+
+.lock-panel {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+  margin-block: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.lock-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+}

@@ -16,6 +16,8 @@ import {
   StickyNote,
   User,
   Ellipsis,
+  Lock,
+  LockOpen,
 } from "lucide-react";
 import { MarkdownNotes } from "./MarkdownNotes.jsx";
 import DrawingView from "./DrawingView.jsx";
@@ -24,6 +26,8 @@ import { pageContent } from "./pageContent.js";
 import { PageEditDialog } from "./PageEditDialog.jsx";
 import { PageCreateDialog, PageDeleteDialog, PageMoveDialog } from "./PageDialogs.jsx";
 import { Button } from "@/components/ui/button";
+import { isLocked } from "../../Chaos.Desktop/frontend/src/lock";
+import { LockDialog, UnlockForm } from "./LockViews.jsx";
 
 const audioFile = /\.(webm|ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i;
 export const isAudioFile = (name) => audioFile.test(name ?? "");
@@ -193,6 +197,9 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
   // The commands stay hidden so the page has the room; each page starts with them hidden.
   const [actionsOpen, setActionsOpen] = React.useState(false);
   React.useEffect(() => setActionsOpen(false), [route.id]);
+  // The text of a locked page or note once its password has been entered. It lives only in this component, so leaving closes it again.
+  const [opened, setOpened] = React.useState(null);
+  React.useEffect(() => setOpened(null), [route.id]);
   const isPad = route.kind === "pad";
   const label = isPad ? "Pad" : "Pages";
   const selected = route.id ? data : null;
@@ -202,16 +209,22 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
   const { parents, children } = pageHierarchy(isPad ? [] : route.id ? (pages ?? []) : items);
   const parent = selected && parents.get(selected.id);
   const subpages = (selected && children.get(selected.id)) ?? [];
-  const markdown = selected ? (isPad ? selected.markdown : pageContent(selected.markdown).body) : "";
+  const isDrawing = isPad && selected?.kind === 1;
+  const locked = Boolean(selected) && !isDrawing && isLocked(selected.markdown);
+  const unlocked = locked && opened?.id === selected.id ? opened : null;
+  const plain = locked ? (unlocked ? unlocked.text : "") : (selected?.markdown ?? "");
+  const markdown = selected ? (isPad ? plain : pageContent(plain).body) : "";
   const title = (item) =>
     isPad
       ? item.kind === 1
         ? "Drawing"
-        : item.markdown
-            .split("\n")
-            .map((line) => line.replace(/!?\[([^\]]*)\]\(chaos:attachment\/[0-9a-fA-F-]+\)/g, "$1").replace(/^\s*#+\s*/, ""))
-            .find((line) => line.trim())
-            ?.slice(0, 100) || "Empty note"
+        : isLocked(item.markdown)
+          ? "Locked note"
+          : item.markdown
+              .split("\n")
+              .map((line) => line.replace(/!?\[([^\]]*)\]\(chaos:attachment\/[0-9a-fA-F-]+\)/g, "$1").replace(/^\s*#+\s*/, ""))
+              .find((line) => line.trim())
+              ?.slice(0, 100) || "Empty note"
       : item.title || "Untitled";
   const rows = (entries) =>
     entries.length > 0 && (
@@ -222,7 +235,9 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
             ? item.isArchived && "Archived"
             : item.dailyDate
               ? readDate(item.dailyDate)
-              : count && (count === 1 ? "1 subpage" : `${count} subpages`);
+              : isLocked(item.markdown)
+                ? "Locked"
+                : count && (count === 1 ? "1 subpage" : `${count} subpages`);
           return (
             <li key={item.id}>
               <a className="list-row" href={`#${route.kind}/${item.id}`}>
@@ -248,7 +263,7 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
         {selected ? (
           <>
             <div className="screen-heading task-heading">
-              <h1>{title(selected)}</h1>
+              <h1>{title(unlocked && isPad ? { ...selected, markdown: unlocked.text } : selected)}</h1>
             </div>
             {selected.spaceId && <p className="reading-meta">{spaceName(spaces, selected.spaceId)}</p>}
             {route.back && parent && (
@@ -272,10 +287,22 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
             {selected.canChange && save && actionsOpen && (
               <div className="page-actions" id="page-actions">
                 {/* A drawing is not text, so it can be deleted but not edited here. */}
-                {!(isPad && selected.kind === 1) && (
+                {!isDrawing && (!locked || unlocked) && (
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setEditing(true)}>
                     <Pencil size={17} />
                     {isPad ? "Edit note" : "Edit page"}
+                  </Button>
+                )}
+                {!isDrawing && !locked && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("lock")}>
+                    <Lock size={17} />
+                    Lock
+                  </Button>
+                )}
+                {unlocked && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("unlock")}>
+                    <LockOpen size={17} />
+                    Remove lock
                   </Button>
                 )}
                 {!isPad && !selected.dailyDate && (
@@ -306,6 +333,18 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                 send={save}
               />
             )}
+            {(dialog === "lock" || dialog === "unlock") && (
+              <LockDialog
+                page={selected}
+                text={dialog === "lock" ? selected.markdown : unlocked.text}
+                pad={isPad}
+                removing={dialog === "unlock"}
+                disabled={!canWrite}
+                onCancel={() => setDialog(null)}
+                send={save}
+                onDone={(key) => setOpened(key ? { id: selected.id, text: selected.markdown, key } : null)}
+              />
+            )}
             {dialog === "move" && (
               <PageMoveDialog page={selected} pages={pages ?? []} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />
             )}
@@ -315,11 +354,13 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
             {editing && (
               <PageEditDialog
                 key={selected.id}
-                page={selected}
+                page={unlocked ? { ...selected, markdown: unlocked.text } : selected}
                 pad={isPad}
                 disabled={!canWrite}
                 onCancel={() => setEditing(false)}
                 send={save}
+                lockKey={unlocked?.key ?? null}
+                onSaved={(text) => unlocked && setOpened({ ...unlocked, text })}
               />
             )}
             {isPad && selected.kind === 1 ? (
@@ -328,6 +369,8 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
               ) : (
                 <p className="reading-meta">This drawing has not synced yet.</p>
               )
+            ) : locked && !unlocked ? (
+              <UnlockForm key={selected.id} envelope={selected.markdown} onOpen={(result) => setOpened({ id: selected.id, ...result })} />
             ) : markdown.trim() ? (
               <MarkdownNotes>{markdown}</MarkdownNotes>
             ) : (

@@ -14,6 +14,7 @@ import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { isClosed } from "./Subtasks.jsx";
 import { BackgroundPicker } from "./BackgroundPicker.jsx";
+import { lock as lockText, unlock as unlockText } from "../../Chaos.Desktop/frontend/src/lock";
 import { assertServerShape } from "./contractSupport.js";
 
 globalThis.BroadcastChannel = undefined;
@@ -1383,5 +1384,138 @@ test("the background picker offers the account background, none and each scene, 
     assert.deepEqual(chosen, ["sunset", "none", null]);
   } finally {
     await view.close();
+  }
+});
+
+const typeInto = async (element, value) =>
+  act(async () => {
+    const proto = element.tagName === "INPUT" ? dom.window.HTMLInputElement : dom.window.HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(element, value);
+    element.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+/** Key derivation takes real time, so wait for the screen to show its result instead of assuming it is already there. */
+async function until(check) {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+  }
+  assert.fail("the screen never reached the expected state");
+}
+const submitForm = (form) => act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+const buttonNamed = (host, name) => [...host.querySelectorAll("button")].find((button) => button.textContent.trim() === name);
+
+test("a locked page asks for its password, opens on this device, and saves edits as a new envelope", async () => {
+  const password = "correct horse battery";
+  const { envelope } = await lockText("The secret plan", password);
+  const page = {
+    id: ids.task,
+    title: "Plan",
+    spaceId: ids.studio,
+    markdown: envelope,
+    position: 0,
+    canChange: true,
+    parentId: null,
+    dailyDate: null,
+  };
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={{ kind: "pages", id: page.id }}
+      data={page}
+      spaces={spaces}
+      canWrite
+      save={(path, body) => {
+        sent.push({ path, ...body });
+        return true;
+      }}
+    />,
+  );
+  try {
+    assert.equal(view.host.textContent.includes("chaos-lock"), false); // the envelope is never shown
+    assert.equal(view.host.textContent.includes("This is locked"), true);
+    await showActions(view.host);
+    assert.equal(buttonNamed(view.host, "Edit page"), undefined); // nothing to edit until it is open
+    assert.equal(buttonNamed(view.host, "Lock"), undefined);
+
+    await typeInto(view.host.querySelector("#unlock-password"), "wrong password");
+    await submitForm(view.host.querySelector(".lock-panel"));
+    await until(() => view.host.querySelector(".lock-panel [role=alert]"));
+    assert.match(view.host.querySelector(".lock-panel [role=alert]").textContent, /does not open/);
+
+    await typeInto(view.host.querySelector("#unlock-password"), password);
+    await submitForm(view.host.querySelector(".lock-panel"));
+    await until(() => view.host.textContent.includes("The secret plan"));
+
+    await act(async () => buttonNamed(view.host, "Edit page").click());
+    await typeInto(view.host.querySelector("dialog textarea"), "The changed plan");
+    await submitForm(view.host.querySelector("dialog form"));
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].path, `/pages/${page.id}/edit`);
+    assert.equal(sent[0].markdown.includes("changed"), false); // saved encrypted, under the same password
+    assert.equal((await unlockText(sent[0].markdown, password)).text, "The changed plan");
+    assert.equal(view.host.textContent.includes("The changed plan"), true);
+  } finally {
+    await view.close();
+  }
+});
+
+test("Lock needs the same password twice, saves only the envelope, and locked notes are listed without their text", async () => {
+  const page = {
+    id: ids.task,
+    title: "Plan",
+    spaceId: ids.studio,
+    markdown: "Open text",
+    position: 0,
+    canChange: true,
+    parentId: null,
+    dailyDate: null,
+  };
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={{ kind: "pages", id: page.id }}
+      data={page}
+      spaces={spaces}
+      canWrite
+      save={(path, body) => {
+        sent.push({ path, ...body });
+        return true;
+      }}
+    />,
+  );
+  try {
+    await showActions(view.host);
+    await act(async () => buttonNamed(view.host, "Lock").click());
+    await typeInto(view.host.querySelector("#lock-password"), "short");
+    await typeInto(view.host.querySelector("#lock-again"), "short");
+    await submitForm(view.host.querySelector("dialog form"));
+    assert.match(view.host.querySelector("dialog [role=alert]").textContent, /at least 10/);
+    await typeInto(view.host.querySelector("#lock-password"), "a long enough password");
+    await typeInto(view.host.querySelector("#lock-again"), "a different password!");
+    await submitForm(view.host.querySelector("dialog form"));
+    assert.match(view.host.querySelector("dialog [role=alert]").textContent, /not the same/);
+    assert.equal(sent.length, 0);
+
+    await typeInto(view.host.querySelector("#lock-again"), "a long enough password");
+    await submitForm(view.host.querySelector("dialog form"));
+    await until(() => sent.length === 1);
+    assert.match(sent[0].markdown, /^chaos-lock:1:/);
+    assert.equal(sent[0].markdown.includes("Open text"), false);
+    assert.equal((await unlockText(sent[0].markdown, "a long enough password")).text, "Open text");
+  } finally {
+    await view.close();
+  }
+
+  const { envelope } = await lockText("Hidden note body", "a long enough password");
+  const pad = [
+    { id: ids.task, markdown: envelope, kind: 0, isArchived: false, canChange: true },
+    { id: ids.entry, markdown: "Plain note", kind: 0, isArchived: false, canChange: true },
+  ];
+  const list = await render(<ReadingView route={{ kind: "pad" }} data={pad} spaces={spaces} />);
+  try {
+    const rows = [...list.host.querySelectorAll(".row-title")].map((row) => row.textContent);
+    assert.deepEqual(rows, ["Locked note", "Plain note"]);
+  } finally {
+    await list.close();
   }
 });

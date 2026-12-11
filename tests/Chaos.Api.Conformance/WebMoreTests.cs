@@ -292,6 +292,21 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task LockedText_IsNeverFoundBySearchByItsBody()
+    {
+        using var web = await WebClient.SeededAsync();
+        var token = "zq" + Guid.NewGuid().ToString("N")[..10];
+        // The envelope of a password-locked note: the server cannot read it, so a search must not match or show it.
+        (await web.PostAsync("/pad", new { markdown = $"chaos-lock:1:32768:3:1:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAA:{token}AAAAAAAAAAAAAAAAAAAAAAAA", requestId = Guid.NewGuid() })).Dispose();
+        (await web.PostAsync("/pad", new { markdown = $"A plain note about {token}", requestId = Guid.NewGuid() })).Dispose();
+
+        var found = (await web.GetJsonAsync($"/search?q={token}")).GetProperty("items").EnumerateArray().ToList();
+
+        await Assert.That(found.Count).IsEqualTo(1);
+        await Assert.That(found[0].ToString()).DoesNotContain("chaos-lock");
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();
