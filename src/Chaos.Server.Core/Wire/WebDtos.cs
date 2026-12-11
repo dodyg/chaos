@@ -71,7 +71,7 @@ public sealed record WebNote(Guid Id, string Markdown, long Kind, long Position,
     public long? DrawingWidth { get; init; }
     public long? DrawingHeight { get; init; }
 }
-public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null);
+public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null, bool CanChange = false);
 public sealed record WebReferenceFile(Guid Id, string Name);
 public sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);
 public sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail, bool? IsTerminal = null, string? SpaceName = null);
@@ -116,6 +116,8 @@ public enum WebTaskAction
     RemoveFromMyDay,
 }
 public sealed record WebTextCapture(string? Markdown, Guid RequestId);
+/// <summary>Edits a page: the title, the Markdown, or both. A field left out is kept.</summary>
+public sealed record WebEditPageRequest(string? Title, string? Markdown, Guid RequestId);
 public sealed record WebDelegationResponse(bool Accept, string? Reason, Guid RequestId);
 
 /// <summary>The task status values the read model needs to name.</summary>

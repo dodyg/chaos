@@ -86,6 +86,41 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task EditPage_ChangesTheText_ButNotADailyPageTitle_AndARetryIsHarmless()
+    {
+        using var web = await WebClient.SeededAsync();
+        var marker = "edit-" + Guid.NewGuid().ToString("N")[..8];
+        (await web.PostAsync("/pages/daily/append", new { markdown = marker, requestId = Guid.NewGuid() })).Dispose();
+        var pages = await web.GetJsonAsync("/pages");
+        var daily = pages.EnumerateArray().First(p => p.GetProperty("markdown").GetString()!.Contains(marker));
+        var id = daily.GetProperty("id").GetGuid();
+        var title = daily.GetProperty("title").GetString();
+        await Assert.That(daily.GetProperty("canChange").GetBoolean()).IsTrue();
+
+        var request = Guid.NewGuid();
+        using var edited = await web.PostAsync($"/pages/{id}/edit", new { title = "Renamed", markdown = "Rewritten " + marker, requestId = request });
+        using var again = await web.PostAsync($"/pages/{id}/edit", new { title = "Renamed", markdown = "Rewritten " + marker, requestId = request });
+        using var one = await web.GetAsync($"/pages/{id}");
+        var page = await one.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+
+        await Assert.That(edited.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(page.GetProperty("markdown").GetString()).IsEqualTo("Rewritten " + marker);
+        await Assert.That(page.GetProperty("title").GetString()).IsEqualTo(title);
+    }
+
+    [Test]
+    public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
+    {
+        using var web = await WebClient.SeededAsync();
+        using var nothing = await web.PostAsync($"/pages/{Guid.NewGuid()}/edit", new { requestId = Guid.NewGuid() });
+        using var missing = await web.PostAsync($"/pages/{Guid.NewGuid()}/edit", new { markdown = "x", requestId = Guid.NewGuid() });
+
+        await Assert.That(nothing.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task Views_OfAFreshAccount_AreAnEmptyList()
     {
         using var web = await WebClient.SeededAsync();

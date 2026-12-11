@@ -9,6 +9,7 @@ import {
   CircleCheck,
   Handshake,
   Hourglass,
+  Pencil,
   StickyNote,
   User,
 } from "lucide-react";
@@ -16,6 +17,8 @@ import { MarkdownNotes } from "./MarkdownNotes.jsx";
 import DrawingView from "./DrawingView.jsx";
 import { TaskList } from "./TaskViews.jsx";
 import { pageContent } from "./pageContent.js";
+import { PageEditDialog } from "./PageEditDialog.jsx";
+import { Button } from "@/components/ui/button";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const readDate = (date) => shortDate.format(new Date(date + "T00:00:00Z"));
@@ -160,7 +163,8 @@ function pageHierarchy(pages) {
   return { parents, children };
 }
 
-export function ReadingView({ route, data, spaces, pages }) {
+export function ReadingView({ route, data, spaces, pages, canWrite = false, save }) {
+  const [editing, setEditing] = React.useState(false);
   const isPad = route.kind === "pad";
   const label = isPad ? "Pad" : "Pages";
   const selected = route.id ? data : null;
@@ -223,6 +227,15 @@ export function ReadingView({ route, data, spaces, pages }) {
               </p>
             )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
+            {!isPad && selected.canChange && save && (
+              <Button variant="outline" className="mobile-action page-edit" disabled={!canWrite} onClick={() => setEditing(true)}>
+                <Pencil size={17} />
+                Edit page
+              </Button>
+            )}
+            {editing && (
+              <PageEditDialog key={selected.id} page={selected} disabled={!canWrite} onCancel={() => setEditing(false)} send={save} />
+            )}
             {isPad && selected.kind === 1 ? (
               selected.strokes ? (
                 <DrawingView strokes={selected.strokes} width={selected.drawingWidth} height={selected.drawingHeight} />

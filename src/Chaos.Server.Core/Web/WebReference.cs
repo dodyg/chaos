@@ -126,7 +126,7 @@ internal sealed partial class WebReadModel
         return !entity.IsDeleted && scope.IsReadable(row.AccountId, entity) && Guid.TryParse(row.EntityKey, out var id)
             ? new(id, entity.Text("title", "Title") ?? "Untitled", entity.Text("text", "RawMarkdown") ?? "",
                 entity.Id("tree", "ParentPageId"), entity.Date("create", "DailyDate"), entity.Number("position", "Position") ?? 0,
-                scope.SpaceOf(row.AccountId, entity))
+                scope.SpaceOf(row.AccountId, entity), null, scope.CanChange(scope.SpaceOf(row.AccountId, entity)))
             : null;
     }
 }

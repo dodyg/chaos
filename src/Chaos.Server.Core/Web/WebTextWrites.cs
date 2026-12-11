@@ -25,6 +25,40 @@ internal sealed partial class WebTaskWrites
         }, ct);
     }
 
+    /// <summary>Changes a page's title and Markdown. The fields sync like the desktop's, so the later edit of each wins.</summary>
+    public Task<WriteOutcome> EditPageAsync(WebCaller caller, Guid pageId, WebEditPageRequest request, CancellationToken ct)
+    {
+        var title = request.Title?.Trim();
+        if (request.RequestId == Guid.Empty || (title is null && request.Markdown is null))
+            return InvalidText("Send a title or text to change.");
+        if (title is not null && (title.Length is 0 or > 200 || title.Contains('\n') || title.Contains('\r')))
+            return InvalidText("Give the page a one-line title of up to 200 characters.");
+        var markdown = request.Markdown;
+        if (markdown is not null)
+        {
+            try { markdown = TaskNotes.Normalize(markdown); }
+            catch (DomainValidationException) { return InvalidText("This page is over the text limit."); }
+        }
+
+        return PushAsync(caller, null, async (scope, token) =>
+        {
+            if (await read.PageAsync(scope, pageId, token) is not { } page) return Refuse("not-found");
+            if (!page.CanChange || page.SpaceId is not { } space) return Refuse(SyncRejection.Forbidden);
+
+            var stream = scope.StreamOf(space);
+            var operation = Operation("page-edit", scope, request.RequestId, pageId.ToString("D"));
+            if (await LoggedAsync(stream, operation, token)) return new([]);
+
+            var key = pageId.ToString("D");
+            var groups = new Dictionary<string, SyncGroupState>();
+            var hlc = await changes.NextHlcAsync(stream, "page", key, token);
+            // A daily page is named by its date, so only its text can change.
+            if (title is not null && page.DailyDate is null && title != page.Title) groups["title"] = Group(hlc, ("Title", title));
+            if (markdown is not null && markdown != page.Markdown) groups["text"] = Group(hlc, ("RawMarkdown", markdown));
+            return groups.Count == 0 ? new([]) : new([WithId(operation, "page", key, groups)], Atomic: true);
+        }, ct);
+    }
+
     public Task<WriteOutcome> RespondAsync(WebCaller caller, Guid taskId, Guid delegationId, WebDelegationResponse request, CancellationToken ct)
     {
         var reason = request.Reason?.Trim();

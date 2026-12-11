@@ -676,6 +676,7 @@ test("a shared reader shows its owner space and file links, and clears when the 
     spaceId: ids.studio,
     markdown: "Body",
     position: 0,
+    canChange: false,
     attachments: [{ id: ids.entry, name: "Reference file" }],
   };
   assertServerShape("WebPage", page);
@@ -697,7 +698,16 @@ test("a shared reader shows its owner space and file links, and clears when the 
 });
 
 test("Pages opens subpages in sibling order and keeps links to their parent", async () => {
-  const page = (id, title, parentId, options = {}) => ({ id, title, parentId, position: 0, spaceId: ids.studio, markdown: "", ...options });
+  const page = (id, title, parentId, options = {}) => ({
+    id,
+    title,
+    parentId,
+    position: 0,
+    spaceId: ids.studio,
+    markdown: "",
+    canChange: false,
+    ...options,
+  });
   const parent = page(ids.task, "Projects");
   const child = page(ids.planning, "Zulu", parent.id);
   const sibling = page(ids.entry, "Alpha", parent.id, { position: 1 });
@@ -788,5 +798,68 @@ test("Add diary is hidden from people who cannot change the task", async () => {
     );
   } finally {
     await view.close();
+  }
+});
+
+test("Edit page saves a changed title and text, keeps the request ID on retry, and is hidden without edit rights", async () => {
+  const page = {
+    id: ids.task,
+    title: "Plan",
+    spaceId: ids.studio,
+    markdown: "Old",
+    position: 0,
+    canChange: true,
+    parentId: null,
+    dailyDate: null,
+  };
+  assertServerShape("WebPage", page);
+  const route = { kind: "pages", id: page.id };
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={route}
+      data={page}
+      spaces={spaces}
+      canWrite
+      save={(path, body) => {
+        sent.push({ path, ...body });
+        return sent.length > 1;
+      }}
+    />,
+  );
+  try {
+    const open = [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Edit page");
+    await act(async () => open.click());
+    const type = async (element, value) =>
+      act(async () => {
+        const proto = element.tagName === "INPUT" ? dom.window.HTMLInputElement : dom.window.HTMLTextAreaElement;
+        Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(element, value);
+        element.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+    await type(view.host.querySelector("dialog input"), "Plan B");
+    await type(view.host.querySelector("dialog textarea"), "New text");
+    const submit = () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => submit());
+    assert.match(view.host.querySelector("dialog [role=alert]").textContent, /Could not confirm/);
+    await act(async () => submit());
+    assert.equal(sent[0].path, `/pages/${page.id}/edit`);
+    assert.equal(sent[0].title, "Plan B");
+    assert.equal(sent[0].markdown, "New text");
+    assert.equal(sent[1].requestId, sent[0].requestId);
+    assert.equal(view.host.querySelector("dialog"), null);
+  } finally {
+    await view.close();
+  }
+  const readOnly = await render(
+    <ReadingView route={route} data={{ ...page, canChange: false }} spaces={spaces} canWrite save={() => true} />,
+  );
+  try {
+    assert.equal(
+      [...readOnly.host.querySelectorAll("button")].some((button) => button.textContent.trim() === "Edit page"),
+      false,
+    );
+  } finally {
+    await readOnly.close();
   }
 });

@@ -90,6 +90,11 @@
     "reason": "string?",
     "requestId": "guid"
   },
+  "WebEditPageRequest": {
+    "markdown": "string?",
+    "requestId": "guid",
+    "title": "string?"
+  },
   "WebEditTaskRequest": {
     "dueDate": "date?",
     "notes": "string?",
@@ -167,6 +172,7 @@
   },
   "WebPage": {
     "attachments": "list<WebReferenceFile>?",
+    "canChange": "boolean",
     "dailyDate": "date?",
     "id": "guid",
     "markdown": "string",
