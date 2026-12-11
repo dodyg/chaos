@@ -1543,3 +1543,9 @@ h2 {
   justify-self: center;
   border-radius: var(--radius);
 }
+
+/* The empty card has no bottom margin of its own, so a panel right after it (My Day's diary updates) got no gap. */
+.empty + .day-panel,
+.empty + .day-section {
+  margin-top: 20px;
+}
