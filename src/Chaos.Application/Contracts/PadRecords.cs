@@ -41,6 +41,9 @@ public sealed record PadItemRecord : AggregateRecord
     public required long Position { get; init; }
     public DateTimeOffset? ArchivedAtUtc { get; init; }
     public required long DraftVersion { get; init; }
+
+    /// <summary>Set while the note is public: anyone with its link can read it. Cleared to stop sharing.</summary>
+    public string? ShareToken { get; init; }
 }
 
 /// <summary>

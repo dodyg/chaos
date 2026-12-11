@@ -25,6 +25,7 @@ import {
   Globe,
   ListFilter,
   ListPlus,
+  LockKeyhole,
   NotebookPen,
   PenLine,
   Pencil,
@@ -38,6 +39,8 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Banner, DeletedItems, EmptyState, PageHeader } from "@/components/common";
+import { LockedBody, LockSetup, PublicBanner } from "./LockedText";
+import { isLocked } from "./lock";
 import { MarkdownEditor, type LinkCandidate } from "./MarkdownEditor";
 import { MarkdownPreview, type MarkdownLinks } from "./markdown";
 import { TagPicker } from "./tags";
@@ -65,6 +68,7 @@ const operationId = () => crypto.randomUUID();
 /** A short readable label for an untitled note: its first line of text. */
 export function padExcerpt(markdown: string, kind?: string): string {
   if (kind === "drawing") return "Drawing";
+  if (markdown.startsWith("chaos-lock:")) return "Locked note";
   for (const raw of markdown.split("\n")) {
     const line = raw
       .trim()
@@ -220,6 +224,8 @@ export function ScratchPad({
   /** The pad itself, or the page that browses and exports it. */
   const [page, setPage] = React.useState<"pad" | "browse">("pad");
   const [items, setItems] = React.useState<PadItemResponse[]>([]);
+  const [lockSetupId, setLockSetupId] = React.useState<string | null>(null);
+  const [publicLinks, setPublicLinks] = React.useState<Record<string, string | null>>({});
   const [deleted, setDeleted] = React.useState<PadItemResponse[]>([]);
   const [loaded, setLoaded] = React.useState(false);
   const [openId, setOpenId] = React.useState<string | null>(null);
@@ -377,6 +383,37 @@ export function ScratchPad({
     } finally {
       setBusy(false);
     }
+  }
+
+  // The address of each publicly shared note, fetched once it shows as shared.
+  React.useEffect(() => {
+    for (const item of items) {
+      if (!item.shareToken || item.id in publicLinks) continue;
+      void api
+        .publicLink({ itemId: item.id })
+        .then((result) => setPublicLinks((current) => ({ ...current, [item.id]: result.ok ? result.url : null })))
+        .catch(() => setPublicLinks((current) => ({ ...current, [item.id]: null })));
+    }
+  }, [items]);
+
+  /** Stores the open note's text through the autosave (sealed text for a locked note, or plain text when the lock is removed). */
+  async function storeText(text: string): Promise<boolean> {
+    if (!saver) return false;
+    saver.edit(text);
+    return saver.flush();
+  }
+
+  async function setShared(item: PadItemResponse, enabled: boolean) {
+    const version = await settled(item);
+    if (version === null) return;
+    await run(
+      () => api.share({ operationId: operationId(), itemId: item.id, expectedVersion: version, enabled }),
+      "Could not change sharing.",
+      () => {
+        setPublicLinks(({ [item.id]: _gone, ...rest }) => rest);
+        setNotice(enabled ? "Shared publicly. Anyone with the link can read this note." : "Stopped sharing. The old link no longer works.");
+      },
+    );
   }
 
   /** Structural changes need the note's latest row version: unsaved text goes first. */
@@ -717,7 +754,8 @@ export function ScratchPad({
     const draft = registry.get(item.id)?.snapshot;
     const text = draft?.text ?? item.markdown;
     const isDrawing = item.kind === "drawing";
-    const label = padExcerpt(text, item.kind);
+    const lockedNote = !isDrawing && isLocked(text);
+    const label = lockedNote ? "Locked note" : padExcerpt(text, item.kind);
     return (
       <li
         key={options.key}
@@ -784,26 +822,32 @@ export function ScratchPad({
                   The text this task came from was changed or removed. It said: “{missingQuote}”
                 </Banner>
               )}
-              <MarkdownEditor
-                key={isNew ? `new-${newNote?.key}` : `${item.id}-${newKey}`}
-                id={isNew ? "pad-new" : `pad-${item.id}`}
-                label="Note"
-                spaceId={item.spaceId}
-                attachmentOwner={isNew && newNote?.itemId === null ? undefined : { kind: "pad", id: item.id }}
-                value={snapshot.text}
-                onChange={(value) => saver.edit(value)}
-                onBlur={() => void saver.flush()}
-                onSelectionChange={(start, end) => setSelection({ start, end })}
-                selectRange={selectRange}
-                links={links}
-                searchLinks={searchLinks}
-                rows={8}
-                autoFocus
-                placeholder="Write anything. Markdown works here."
-                areaClassName="min-h-48"
-              />
+              {lockedNote ? (
+                <LockedBody key={item.id} envelope={snapshot.text} noun="note" onSave={storeText} onRemoveLock={storeText} />
+              ) : (
+                <MarkdownEditor
+                  key={isNew ? `new-${newNote?.key}` : `${item.id}-${newKey}`}
+                  id={isNew ? "pad-new" : `pad-${item.id}`}
+                  label="Note"
+                  spaceId={item.spaceId}
+                  attachmentOwner={isNew && newNote?.itemId === null ? undefined : { kind: "pad", id: item.id }}
+                  value={snapshot.text}
+                  onChange={(value) => saver.edit(value)}
+                  onBlur={() => void saver.flush()}
+                  onSelectionChange={(start, end) => setSelection({ start, end })}
+                  selectRange={selectRange}
+                  links={links}
+                  searchLinks={searchLinks}
+                  rows={8}
+                  autoFocus
+                  placeholder="Write anything. Markdown works here."
+                  areaClassName="min-h-48"
+                />
+              )}
               {item.id === open?.id && <PresenceLine members={others} />}
-              <SaveStatusLine snapshot={snapshot} onRetry={() => void saver.flush()} onCopy={() => void copyDraft(snapshot.text)} />
+              {!lockedNote && (
+                <SaveStatusLine snapshot={snapshot} onRetry={() => void saver.flush()} onCopy={() => void copyDraft(snapshot.text)} />
+              )}
             </div>
           ) : (
             <div className="min-w-0 flex-1 px-1 text-left">
@@ -816,6 +860,10 @@ export function ScratchPad({
                 >
                   <DrawingPreview attachmentApi={attachmentApi} attachmentId={item.previewAttachmentId} label="Drawing note preview" />
                 </button>
+              ) : lockedNote ? (
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <LockKeyhole className="size-4" /> Locked note. Open it and enter the password to read it.
+                </span>
               ) : text.trim() ? (
                 <>
                   <ClampedNote
@@ -960,7 +1008,59 @@ export function ScratchPad({
           </div>
         )}
 
+        {item.shareToken && !isNew && (
+          <PublicBanner
+            noun="note"
+            link={publicLinks[item.id] ?? null}
+            busy={busy}
+            onStop={() => void setShared(item, false)}
+            onCopied={setNotice}
+          />
+        )}
+
         {isOpen && !placeholder && !isDrawing && (
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            {!lockedNote && (
+              <Button
+                type="button"
+                size="sm"
+                variant={lockSetupId === item.id ? "secondary" : "ghost"}
+                title="Encrypt this note with a password"
+                onClick={() => setLockSetupId(lockSetupId === item.id ? null : item.id)}
+              >
+                <LockKeyhole />
+                Lock
+              </Button>
+            )}
+            {!item.shareToken && !isNew && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                title="Let anyone with a link read this note"
+                onClick={() => void setShared(item, true)}
+              >
+                <Globe />
+                Share publicly
+              </Button>
+            )}
+          </div>
+        )}
+        {isOpen && !lockedNote && lockSetupId === item.id && (
+          <LockSetup
+            noun="note"
+            plain={text}
+            onCancel={() => setLockSetupId(null)}
+            onLock={async (sealed) => {
+              const saved = await storeText(sealed);
+              if (saved) setLockSetupId(null);
+              return saved;
+            }}
+          />
+        )}
+
+        {isOpen && !placeholder && !isDrawing && !lockedNote && (
           <div className="grid gap-3 border-t pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <Button

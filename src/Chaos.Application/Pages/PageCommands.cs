@@ -5,6 +5,7 @@ using Chaos.Application.Contracts;
 using Chaos.Application.History;
 using Chaos.Application.Pad;
 using Chaos.Application.Tasks;
+using Chaos.Domain.Validation;
 using Chaos.Sync;
 
 namespace Chaos.Application.Pages;
@@ -303,6 +304,30 @@ public sealed partial class PageCommands(IApplicationStore store, IIdGenerator i
         }, ct);
     }
 
+    /// <summary>Shares a page publicly (a link anyone can read) or stops sharing it. Sharing again keeps the same link.</summary>
+    public async Task<PageMutationResult> SetSharedAsync(SharePageCommand command, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return await InWriteAsync(async (session, profile, now, token) =>
+        {
+            var (result, replayed) = await TaskMutationSupport.ReplayOrRunAsync(session, profile.Id, command.OperationId, "page.share", command, now, async inner =>
+            {
+                var page = await session.Pages.GetAsync(command.PageId, inner) ?? throw NotFound();
+                RequireVersion(page, command.ExpectedVersion);
+                if ((page.ShareToken is not null) == command.Enabled)
+                {
+                    return new PageMutationResult(page, Replayed: false);
+                }
+
+                var changed = await session.Pages.UpdateAsync(
+                    page with { ShareToken = command.Enabled ? PublicShareToken.New() : null, Version = page.Version + 1, UpdatedAtUtc = now }, page.Version, inner)
+                    ?? throw Conflict();
+                return new PageMutationResult(changed, Replayed: false);
+            }, token);
+            return replayed ? result with { Replayed = true } : result;
+        }, ct);
+    }
+
     /// <summary>Makes a page from a pad note: its first line is the title unless one is given; the note is deleted (restorable) in the same change.</summary>
     public async Task<PageMutationResult> MovePadNoteAsync(MovePadNoteToPageCommand command, CancellationToken ct = default)
     {
@@ -316,6 +341,11 @@ public sealed partial class PageCommands(IApplicationStore store, IIdGenerator i
                 if (note.Version != normalized.ExpectedVersion)
                 {
                     throw AppException.VersionConflict("This note changed while you were working. Refresh and try again.");
+                }
+
+                if (LockedText.IsLocked(note.RawMarkdown))
+                {
+                    throw AppException.Validation("padItemId", "This note is locked. Unlock it first.");
                 }
 
                 var (_, space) = await PersonalSpaceAsync(session, inner);
@@ -399,9 +429,20 @@ public sealed partial class PageCommands(IApplicationStore store, IIdGenerator i
     {
         var (_, space) = await PersonalSpaceAsync(session, token);
         var addition = markdown.Trim('\n', '\r');
+        // Text cannot be added to or from locked text: it would corrupt the envelope or put the locked text in the clear.
+        if (LockedText.IsLocked(addition))
+        {
+            throw AppException.Validation("markdown", "That text is locked. Unlock it first.");
+        }
+
         if (await session.Pages.FindDailyAsync(space.Id, date, token) is not { } page)
         {
             return await AddPageAsync(session, space.Id, null, StorageFormats.Date(date), addition + "\n", date, now, token);
+        }
+
+        if (LockedText.IsLocked(page.RawMarkdown))
+        {
+            throw AppException.Validation("date", "That day's page is locked. Unlock it first.");
         }
 
         var current = page.RawMarkdown.TrimEnd('\n', '\r');
@@ -456,6 +497,13 @@ public sealed partial class PageCommands(IApplicationStore store, IIdGenerator i
     /// </summary>
     private static async Task RecordRevisionAsync(IDataSession session, PageRecord page, DateTimeOffset now, bool forceNew, CancellationToken token)
     {
+        // A locked page keeps no history: every earlier version holds its text in the clear, and the envelopes are of no use to restore.
+        if (LockedText.IsLocked(page.RawMarkdown))
+        {
+            await session.Pages.DeleteRevisionsAsync(page.Id, token);
+            return;
+        }
+
         var latest = (await session.Pages.ListRevisionsAsync(page.Id, token)).FirstOrDefault();
         if (latest is not null && latest.Title == page.Title && latest.RawMarkdown == page.RawMarkdown)
         {

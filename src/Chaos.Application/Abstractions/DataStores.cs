@@ -325,6 +325,9 @@ public interface IPageStore
     Task AddRevisionAsync(PageRevisionRecord revision, CancellationToken ct);
     Task UpdateRevisionAsync(PageRevisionRecord revision, CancellationToken ct);
 
+    /// <summary>Forgets every earlier version of a page; a locked page keeps none, because they would hold its text.</summary>
+    Task DeleteRevisionsAsync(string pageId, CancellationToken ct);
+
     Task AddTaskLinkAsync(PageTaskLinkRecord link, CancellationToken ct);
     Task<IReadOnlyList<PageTaskLinkRecord>> ListTaskLinksAsync(string pageId, CancellationToken ct);
     Task<PageTaskLinkRecord?> FindTaskLinkAsync(string taskId, CancellationToken ct);

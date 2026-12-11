@@ -696,6 +696,7 @@ public sealed class UnsupportedPageStore : IPageStore
     public Task<PageRevisionRecord?> GetRevisionAsync(string pageId, long number, CancellationToken ct) => throw No();
     public Task AddRevisionAsync(PageRevisionRecord revision, CancellationToken ct) => throw No();
     public Task UpdateRevisionAsync(PageRevisionRecord revision, CancellationToken ct) => throw No();
+    public Task DeleteRevisionsAsync(string pageId, CancellationToken ct) => throw No();
     public Task AddTaskLinkAsync(PageTaskLinkRecord link, CancellationToken ct) => throw No();
     public Task<IReadOnlyList<PageTaskLinkRecord>> ListTaskLinksAsync(string pageId, CancellationToken ct) => throw No();
     public Task<PageTaskLinkRecord?> FindTaskLinkAsync(string taskId, CancellationToken ct) => throw No();

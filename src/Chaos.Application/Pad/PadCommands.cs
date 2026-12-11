@@ -4,6 +4,7 @@ using Chaos.Application.Contracts;
 using Chaos.Application.History;
 using Chaos.Application.Tasks;
 using Chaos.Domain.Tasks;
+using Chaos.Domain.Validation;
 
 namespace Chaos.Application.Pad;
 
@@ -96,6 +97,21 @@ public sealed partial class PadCommands(IApplicationStore store, IIdGenerator id
     /// <summary>Reversible deletion; nothing on the pad is deleted without the user asking (PLAN §9).</summary>
     public async Task<PadMutationResult> DeleteAsync(PadItemCommand command, CancellationToken ct = default) =>
         await ChangeOneAsync(command, "pad.delete", (item, now) => item.DeletedAtUtc is null ? item with { DeletedAtUtc = now } : null, ct);
+
+    /// <summary>Shares a note publicly (a link anyone can read) or stops sharing it. A drawing is not text and cannot be shared.</summary>
+    public async Task<PadMutationResult> SetSharedAsync(SharePadItemCommand command, CancellationToken ct = default)
+    {
+        var token = command.Enabled ? PublicShareToken.New() : null;
+        return await ChangeOneAsync(new PadItemCommand(command.OperationId, command.ItemId, command.ExpectedVersion), "pad.share", (item, _) =>
+        {
+            if (item.Kind != PadItemKind.Text)
+            {
+                throw AppException.Validation("itemId", "Only a text note can be shared.");
+            }
+
+            return (item.ShareToken is not null) == command.Enabled ? null : item with { ShareToken = token };
+        }, ct);
+    }
 
     public async Task<PadMutationResult> RestoreAsync(PadItemCommand command, CancellationToken ct = default) =>
         await ChangeOneAsync(command, "pad.restore", (item, _) => item.DeletedAtUtc is null ? null : item with { DeletedAtUtc = null }, ct);

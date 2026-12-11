@@ -337,6 +337,7 @@ const padNotes: PadItemResponse[] = [
   {
     id: "pad-1",
     spaceId: "",
+    shareToken: null,
     markdown: "React Server Components\n\n- read the RFC\n- try it in a side project",
     version: "1",
     draftVersion: "1",

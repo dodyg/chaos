@@ -146,7 +146,7 @@ export function ShareDialog({ page, pad = false, stopping = false, locked = fals
 const linkPattern = /^(page|pad)\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[\w-]{1,64}$/i;
 
 /** What a visitor with a public link sees: no sign-in, the page or note read-only, and a password box when the text is locked. */
-export function PublicShare({ path, load = defaultLoad }) {
+export function PublicShare({ path, load = defaultLoad, sceneStyle = () => undefined }) {
   const [state, setState] = useState({ status: "loading" });
   const [opened, setOpened] = useState(null);
   useEffect(() => {
@@ -165,8 +165,12 @@ export function PublicShare({ path, load = defaultLoad }) {
   const locked = state.status === "ready" && isLocked(item.markdown);
   const text = locked ? opened?.text : item?.markdown;
   const body = text == null ? "" : item.kind === "page" ? pageContent(text).body : text;
+  // The page's own background (a scene named in its properties) shows behind it, as it does for the owner.
+  const background =
+    state.status === "ready" && item.kind === "page" && text != null ? sceneStyle(pageContent(text).background) : undefined;
   return (
     <main className="public-share" id="content">
+      {background && <div className="feed-backdrop day-backdrop" aria-hidden="true" style={background} />}
       <p className="public-note">
         <Globe size={16} aria-hidden="true" /> Shared publicly, read-only
       </p>

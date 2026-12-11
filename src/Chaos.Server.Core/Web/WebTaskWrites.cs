@@ -458,6 +458,7 @@ internal sealed partial class WebTaskWrites(IWebWriteStore db, WebReadModel read
                 "parent-invalid" => Conflict("Choose a page of the same space that still exists, and not the page itself or one under it."),
                 "daily-page" => Conflict("Daily pages are listed by date and cannot be moved."),
                 "daily-page-full" => Conflict("This entry would exceed the daily page’s text limit."),
+                "page-locked" => Conflict("That page is locked. Unlock it on the page first."),
                 "task-closed" => Conflict("Reopen this task before updating it."),
                 "task-id-in-use" => Conflict("This task ID is already in use."),
                 SyncRejection.Forbidden => WriteOutcome.Problem(ViewerMessage, 403),

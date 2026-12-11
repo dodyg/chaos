@@ -31,6 +31,7 @@ function note(id: string, markdown: string, draftVersion = "1"): PadItemResponse
   return {
     id,
     spaceId: "",
+    shareToken: null,
     markdown,
     version: "2",
     draftVersion,

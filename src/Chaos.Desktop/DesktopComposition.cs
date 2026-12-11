@@ -329,10 +329,11 @@ internal sealed class DesktopComposition : IDisposable
         rpc.AddDiaryRpcService(new DiaryRpcService(new DiaryCommands(store, ids, clock), _githubEngine));
         rpc.AddUndoRpcService(new UndoRpcService(new UndoCommands(store, ids, clock)));
         rpc.AddMarkdownRpcService(new MarkdownRpcService(new ChecklistCommands(store, ids, clock), _tasks, sync: _githubEngine));
-        rpc.AddPadRpcService(new PadRpcService(new PadCommands(store, ids, clock)));
+        var publicLinks = new Chaos.Infrastructure.Sync.PublicLinks(store, _serviceAddress);
+        rpc.AddPadRpcService(new PadRpcService(new PadCommands(store, ids, clock), publicLinks));
         rpc.AddProposalRpcService(new ProposalRpcService(new ProposalCommands(store, ids, clock), new CaptureCommands(store, ids, clock), _syncEngine));
         rpc.AddSiteRpcService(new SiteRpcService(_siteNotes));
-        rpc.AddPageRpcService(new PageRpcService(new PageCommands(store, ids, clock)));
+        rpc.AddPageRpcService(new PageRpcService(new PageCommands(store, ids, clock), publicLinks));
         rpc.AddTextMergeRpcService(new TextMergeRpcService());
         rpc.AddPresenceRpcService(new PresenceRpcService(_presence));
         rpc.AddAttachmentRpcService(new AttachmentRpcService(_attachmentCommands, AttachmentRpcService.DefaultOpenedDirectory, () => _dataRpc.ExportDirectory, transfer: _attachmentTransfer));

@@ -48,7 +48,7 @@ public sealed class SqlitePageStore(SqliteConnection connection) : IPageStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE Pages SET ParentPageId = $parent, Title = $title, RawMarkdown = $markdown, Position = $position, DailyDate = $daily,
-                DraftVersion = $draft, Version = $version, UpdatedAtUtc = $updated, DeletedAtUtc = $deleted
+                DraftVersion = $draft, Version = $version, UpdatedAtUtc = $updated, DeletedAtUtc = $deleted, ShareToken = $share
             WHERE Id = $id AND Version = $expected;
             """;
         command.Parameters.AddWithValue("$id", updated.Id);
@@ -97,6 +97,14 @@ public sealed class SqlitePageStore(SqliteConnection connection) : IPageStore
         using var command = connection.CreateCommand();
         command.CommandText = "UPDATE PageRevisions SET Title = $title, RawMarkdown = $markdown, UpdatedAtUtc = $updated WHERE PageId = $page AND Number = $number;";
         BindRevision(command, revision);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task DeleteRevisionsAsync(string pageId, CancellationToken ct)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM PageRevisions WHERE PageId = $page;";
+        command.Parameters.AddWithValue("$page", pageId);
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -243,6 +251,7 @@ public sealed class SqlitePageStore(SqliteConnection connection) : IPageStore
         command.Parameters.AddWithValue("$version", page.Version);
         command.Parameters.AddWithValue("$updated", StorageFormats.Instant(page.UpdatedAtUtc));
         command.Parameters.AddWithValue("$deleted", SqliteProfileStore.OptionalInstant(page.DeletedAtUtc));
+        command.Parameters.AddWithValue("$share", (object?)page.ShareToken ?? DBNull.Value);
     }
 
     private static void BindRevision(SqliteCommand command, PageRevisionRecord revision)
@@ -356,6 +365,7 @@ public sealed class SqlitePageStore(SqliteConnection connection) : IPageStore
                 Position = reader.L("Position"),
                 DailyDate = reader.Dn("DailyDate"),
                 DraftVersion = reader.L("DraftVersion"),
+                ShareToken = reader.Sn("ShareToken"),
                 Version = reader.L("Version"),
                 CreatedAtUtc = reader.I("CreatedAtUtc"),
                 UpdatedAtUtc = reader.I("UpdatedAtUtc"),

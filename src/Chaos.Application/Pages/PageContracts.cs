@@ -25,6 +25,9 @@ public sealed record MovePageCommand(string OperationId, string PageId, long Exp
 
 public sealed record PageCommand(string OperationId, string PageId, long ExpectedVersion);
 
+/// <summary>Shares a page publicly, or stops sharing it.</summary>
+public sealed record SharePageCommand(string OperationId, string PageId, long ExpectedVersion, bool Enabled);
+
 public sealed record RestorePageVersionCommand(string OperationId, string PageId, long ExpectedVersion, long Number);
 
 /// <summary>"Make task" on a selection of a page; offsets are UTF-16 into the text at <see cref="SourceRevision"/>.</summary>

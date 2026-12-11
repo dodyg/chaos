@@ -360,6 +360,8 @@ internal sealed partial class WebTaskWrites
         var key = row?.EntityKey ?? NameBasedId.Create(NameBasedId.Names.DailyPage(spaceKey, today)).ToString("D");
         var existing = stored is { IsDeleted: false } ? (stored.Text("text", "RawMarkdown") ?? "").TrimEnd('\r', '\n') : "";
         var addition = body.Trim('\r', '\n');
+        // Appending to locked text would break its envelope, and locked text cannot be appended elsewhere.
+        if (LockedText.IsLocked(existing) || LockedText.IsLocked(addition)) return Refuse("page-locked");
         if (!TryMarkdown(existing.Length == 0 ? addition + "\n" : $"{existing}\n\n{addition}\n", out var combined))
             return Refuse("daily-page-full");
 

@@ -1,4 +1,5 @@
 using Chaos.Application.Abstractions;
+using Chaos.Domain.Validation;
 using Microsoft.Data.Sqlite;
 
 namespace Chaos.Infrastructure.Search;
@@ -32,6 +33,13 @@ public static class SearchIndexWriter
         CancellationToken ct)
     {
         await RemoveAsync(connection, kind, targetId, ct);
+        // Locked text is an envelope the app cannot read: a locked page is found by its title only, and a locked note not at all.
+        if (kind is SearchTargetKind.Page or SearchTargetKind.Pad && LockedText.IsLocked(body))
+        {
+            body = string.Empty;
+            active = active && kind == SearchTargetKind.Page;
+        }
+
         if (!active)
         {
             return;

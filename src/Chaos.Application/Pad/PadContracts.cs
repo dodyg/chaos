@@ -45,6 +45,9 @@ public sealed record PadItemsCommand(string OperationId, IReadOnlyList<PadItemCh
 
 public sealed record PadItemCommand(string OperationId, string ItemId, long ExpectedVersion);
 
+/// <summary>Shares a note publicly, or stops sharing it.</summary>
+public sealed record SharePadItemCommand(string OperationId, string ItemId, long ExpectedVersion, bool Enabled);
+
 public sealed record ReorderPadItemCommand(string OperationId, string ItemId, long ExpectedVersion, int InsertionIndex);
 
 /// <summary>

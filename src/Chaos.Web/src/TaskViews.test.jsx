@@ -1624,8 +1624,23 @@ test("a public link shows the page read-only, asks for the password of locked te
     assert.equal(open.host.textContent.includes("background: x"), false); // front matter is not shown
     assert.equal(open.host.textContent.includes("Shared publicly, read-only"), true);
     assert.equal(open.host.querySelector("button"), null); // nothing to change
+    assert.equal(open.host.querySelector(".day-backdrop"), null); // no scene was given to draw
   } finally {
     await open.close();
+  }
+
+  const scenic = await render(
+    <PublicShare
+      path={publicPath}
+      load={load({ kind: "page", title: "Menu", markdown: "---\nbackground: tide\n---\nSoup" })}
+      sceneStyle={(name) => (name === "tide" ? { backgroundImage: 'url("/t.svg")' } : undefined)}
+    />,
+  );
+  try {
+    await until(() => scenic.host.querySelector(".day-backdrop"));
+    assert.match(scenic.host.querySelector(".day-backdrop").getAttribute("style"), /t\.svg/); // the page's background shows behind it
+  } finally {
+    await scenic.close();
   }
 
   const { envelope } = await lockText("The private part", "a long enough password");

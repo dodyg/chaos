@@ -13,7 +13,7 @@ public sealed record PageTaskLinkResponse(string TaskId, string Title, bool Dele
 public sealed record PageBacklinkResponse(string Kind, string Id, string Title, string Line);
 public sealed record PageResponse(string Id, string? ParentPageId, string Title, string Markdown, string Version, string DraftVersion, string? DailyDate,
     bool Deleted, string CreatedAtUtc, string UpdatedAtUtc, string? Icon, IReadOnlyList<string> TagIds, IReadOnlyList<PageTaskLinkResponse> Tasks,
-    IReadOnlyList<PageBacklinkResponse> Backlinks, string SpaceId);
+    IReadOnlyList<PageBacklinkResponse> Backlinks, string SpaceId, string? ShareToken = null);
 public sealed record PageListRequest();
 public sealed record PageListResponse(bool Ok, IReadOnlyList<PageSummaryResponse> Pages, TaskErrorResponse? Error);
 public sealed record PageDailyListRequest(string? From, string? To);
@@ -41,6 +41,9 @@ public sealed record PageMentionsResponse(bool Ok, IReadOnlyList<PageBacklinkRes
 public sealed record PageSearchRequest(string Text, int Limit);
 public sealed record PageByTagRequest(string TagId);
 public sealed record PageResolveRequest(IReadOnlyList<string> PageIds);
+public sealed record PageShareRequest(string OperationId, string PageId, string ExpectedVersion, bool Enabled);
+public sealed record PagePublicLinkRequest(string PageId);
+public sealed record PublicLinkResponse(bool Ok, string? Url, TaskErrorResponse? Error);
 public sealed record PageResolveNamesRequest(IReadOnlyList<string> Names);
 public sealed record PageLinkTargetResponse(string Id, string Title, string? Icon, bool Deleted, string? DailyDate, string? Name);
 public sealed record PageResolveResponse(bool Ok, IReadOnlyList<PageLinkTargetResponse> Targets, TaskErrorResponse? Error);
@@ -50,8 +53,28 @@ public sealed record PageAppendPadRequest(string OperationId, string PadItemId, 
 
 /// <summary>Pages (SPEC Pages): the tree, daily pages, autosave, versions, links, backlinks and Make task.</summary>
 [NeoRpcService("page", Version = 1)]
-public sealed class PageRpcService(PageCommands pages)
+public sealed class PageRpcService(PageCommands pages, IPublicLinks? links = null)
 {
+    /// <summary>Shares the page publicly, or stops sharing it. The link comes from <c>page.publicLink</c>.</summary>
+    [NeoRpcMethod("share")]
+    public async ValueTask<PageOperationResponse> ShareAsync(PageShareRequest request, CancellationToken ct)
+    {
+        using var rpcScope = ActivityScope.Rpc("page.share");
+        return await PagesAsync(async () => [(await pages.SetSharedAsync(new(request.OperationId, request.PageId, ParseVersion(request.ExpectedVersion), request.Enabled), ct)).Page]);
+    }
+
+    /// <summary>The link anyone can open to read a shared page, or no link while it is not shared or this device has no account to build one.</summary>
+    [NeoRpcMethod("publicLink")]
+    public ValueTask<PublicLinkResponse> PublicLinkAsync(PagePublicLinkRequest request, CancellationToken ct) =>
+        Rpc.Run<PublicLinkResponse>("page.publicLink", async () =>
+        {
+            var page = (await pages.GetAsync(request.PageId, ct)).Page;
+            return new(true, page.ShareToken is { } token && links is not null ? await links.LinkAsync("page", page.SpaceId, page.Id, token, ct) : null, null);
+        }, error => new(false, null, error));
+
+    private static long ParseVersion(string value) =>
+        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : throw AppException.Validation("expectedVersion", "Invalid version.");
+
     [NeoRpcMethod("list")]
     public async ValueTask<PageListResponse> ListAsync(PageListRequest request, CancellationToken ct)
     {
@@ -237,7 +260,7 @@ public sealed class PageRpcService(PageCommands pages)
         icon,
         tagIds,
         [.. tasks.Select(task => new PageTaskLinkResponse(task.Link.TaskId, task.Title, task.Deleted, task.Link.Quote))],
-        [.. backlinks.Select(Map)], page.SpaceId);
+        [.. backlinks.Select(Map)], page.SpaceId, page.ShareToken);
 
     private static PageBacklinkResponse Map(PageBacklink link) => new(link.Kind, link.Id, link.Title, link.Line);
 

@@ -23,6 +23,7 @@ type Engine = import("./VoiceRecorder").RecorderEngine;
 
 const base = {
   archived: false,
+  shareToken: null,
   archivedAtUtc: null,
   spaceId: "",
   deleted: false,

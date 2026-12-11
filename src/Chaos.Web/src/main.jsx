@@ -702,7 +702,7 @@ function Root() {
     addEventListener("hashchange", changed);
     return () => removeEventListener("hashchange", changed);
   }, []);
-  return hash.startsWith("#share/") ? <PublicShare path={hash.slice("#share/".length)} /> : <App />;
+  return hash.startsWith("#share/") ? <PublicShare path={hash.slice("#share/".length)} sceneStyle={sceneBackgroundStyle} /> : <App />;
 }
 
 createRoot(document.getElementById("root")).render(<Root />);

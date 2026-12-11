@@ -14,6 +14,9 @@ public sealed record PageRecord : AggregateRecord
     public required long Position { get; init; }
     public DateOnly? DailyDate { get; init; }
     public required long DraftVersion { get; init; }
+
+    /// <summary>Set while the page is public: anyone with its link can read it. Cleared to stop sharing.</summary>
+    public string? ShareToken { get; init; }
 }
 
 /// <summary>One earlier version of a page: the title and text as they were after one sitting of writing.</summary>

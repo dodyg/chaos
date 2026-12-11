@@ -702,6 +702,7 @@ test("the Daily page icon hides and restores the preview while Copy still includ
   const page: PageResponse = {
     id: "daily",
     spaceId: "space",
+    shareToken: null,
     parentPageId: null,
     title: today,
     markdown: frontMatter + body,

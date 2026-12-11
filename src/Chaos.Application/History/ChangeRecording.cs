@@ -3,6 +3,7 @@ using Chaos.Application.Abstractions;
 using Chaos.Application.Contracts;
 using Chaos.Application.Tasks;
 using Chaos.Domain.Tasks;
+using Chaos.Domain.Validation;
 
 namespace Chaos.Application.History;
 
@@ -1069,6 +1070,12 @@ internal sealed class RecordingPadStore(RecordingDataSession recorder, IPadStore
     public async Task<PadItemRecord?> UpdateAsync(PadItemRecord updated, long expectedVersion, CancellationToken ct)
     {
         var before = recorder.IsRecorded(ChangeKind.Pad, updated.Id) ? null : await inner.GetIncludingDeletedAsync(updated.Id, ct);
+        // Locking a note must not leave its text behind in the undo history.
+        if (before is not null && LockedText.IsLocked(updated.RawMarkdown) && !LockedText.IsLocked(before.RawMarkdown))
+        {
+            before = before with { RawMarkdown = updated.RawMarkdown };
+        }
+
         var applied = await inner.UpdateAsync(updated, expectedVersion, ct);
         if (applied is not null)
         {
@@ -1091,6 +1098,7 @@ internal sealed class RecordingPageStore(RecordingDataSession recorder, IPageSto
     public Task<PageRevisionRecord?> GetRevisionAsync(string pageId, long number, CancellationToken ct) => inner.GetRevisionAsync(pageId, number, ct);
     public Task AddRevisionAsync(PageRevisionRecord revision, CancellationToken ct) => inner.AddRevisionAsync(revision, ct);
     public Task UpdateRevisionAsync(PageRevisionRecord revision, CancellationToken ct) => inner.UpdateRevisionAsync(revision, ct);
+    public Task DeleteRevisionsAsync(string pageId, CancellationToken ct) => inner.DeleteRevisionsAsync(pageId, ct);
     public Task AddTaskLinkAsync(PageTaskLinkRecord link, CancellationToken ct) => inner.AddTaskLinkAsync(link, ct);
     public Task<IReadOnlyList<PageTaskLinkRecord>> ListTaskLinksAsync(string pageId, CancellationToken ct) => inner.ListTaskLinksAsync(pageId, ct);
     public Task<PageTaskLinkRecord?> FindTaskLinkAsync(string taskId, CancellationToken ct) => inner.FindTaskLinkAsync(taskId, ct);
@@ -1109,6 +1117,12 @@ internal sealed class RecordingPageStore(RecordingDataSession recorder, IPageSto
     public async Task<PageRecord?> UpdateAsync(PageRecord updated, long expectedVersion, CancellationToken ct)
     {
         var before = recorder.IsRecorded(ChangeKind.Page, updated.Id) ? null : await inner.GetIncludingDeletedAsync(updated.Id, ct);
+        // Locking a page must not leave its text behind in the undo history.
+        if (before is not null && LockedText.IsLocked(updated.RawMarkdown) && !LockedText.IsLocked(before.RawMarkdown))
+        {
+            before = before with { RawMarkdown = updated.RawMarkdown };
+        }
+
         var applied = await inner.UpdateAsync(updated, expectedVersion, ct);
         if (applied is not null)
         {

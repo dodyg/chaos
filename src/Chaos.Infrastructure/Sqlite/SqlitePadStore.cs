@@ -48,7 +48,7 @@ public sealed class SqlitePadStore(SqliteConnection connection) : IPadStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE ScratchPadItems SET RawMarkdown = $markdown, Position = $position, ArchivedAtUtc = $archived,
-                DraftVersion = $draft, Version = $version, UpdatedAtUtc = $updated, DeletedAtUtc = $deleted
+                DraftVersion = $draft, Version = $version, UpdatedAtUtc = $updated, DeletedAtUtc = $deleted, ShareToken = $share
             WHERE Id = $id AND Version = $expected;
             """;
         command.Parameters.AddWithValue("$id", updated.Id);
@@ -191,6 +191,7 @@ public sealed class SqlitePadStore(SqliteConnection connection) : IPadStore
         command.Parameters.AddWithValue("$version", item.Version);
         command.Parameters.AddWithValue("$updated", StorageFormats.Instant(item.UpdatedAtUtc));
         command.Parameters.AddWithValue("$deleted", SqliteProfileStore.OptionalInstant(item.DeletedAtUtc));
+        command.Parameters.AddWithValue("$share", (object?)item.ShareToken ?? DBNull.Value);
     }
 
     private Task SyncSearchAsync(PadItemRecord item, CancellationToken ct) =>
@@ -218,6 +219,7 @@ public sealed class SqlitePadStore(SqliteConnection connection) : IPadStore
                 Position = reader.L("Position"),
                 ArchivedAtUtc = reader.In("ArchivedAtUtc"),
                 DraftVersion = reader.L("DraftVersion"),
+                ShareToken = reader.Sn("ShareToken"),
                 Version = reader.L("Version"),
                 CreatedAtUtc = reader.I("CreatedAtUtc"),
                 UpdatedAtUtc = reader.I("UpdatedAtUtc"),

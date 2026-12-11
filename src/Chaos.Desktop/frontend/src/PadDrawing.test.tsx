@@ -32,6 +32,7 @@ const { parseDrawing } = await import("./drawing");
 const item = {
   id: "d1",
   spaceId: "",
+  shareToken: null,
   markdown: "",
   version: "1",
   draftVersion: "0",

@@ -21,8 +21,10 @@ import {
   Copy,
   FileText,
   Focus,
+  Globe,
   History,
   Link2,
+  LockKeyhole,
   ListPlus,
   ListTree,
   Minimize2,
@@ -50,6 +52,8 @@ import { lineDiff, diffStats } from "./lineDiff";
 import { backgroundColors, backgroundScenes } from "./MyDayBackground";
 import { attachmentBackgroundName, isWebBackground, usePageImage } from "./attachments";
 import { titleFromSelection } from "./ScratchPad";
+import { LockedBody, LockSetup, PublicBanner } from "./LockedText";
+import { isLocked } from "./lock";
 import { addDays } from "./dates";
 
 export type PageApi = typeof pageRpc;
@@ -770,6 +774,8 @@ function PageEditor({
   const [showHistory, setShowHistory] = React.useState(false);
   const [showMove, setShowMove] = React.useState(false);
   const [rawYaml, setRawYaml] = React.useState(false);
+  const [lockSetup, setLockSetup] = React.useState(false);
+  const [publicLink, setPublicLink] = React.useState<string | null>(null);
   const [summary, setSummary] = React.useState<SummaryDetailDto | null>(null);
   const isDaily = selected.kind === "daily";
 
@@ -843,6 +849,26 @@ function PageEditor({
     backgroundAssigned.current.add(page.id);
     setProp("background", loadDailyBackground() ?? randomDailyBackground());
   }, [isDaily, page?.id, saver, snapshot !== null, properties.background]);
+  const locked = isLocked(markdown);
+  // The address of a publicly shared page, once the page says it is shared.
+  React.useEffect(() => {
+    if (!page?.shareToken) {
+      setPublicLink(null);
+      return;
+    }
+    let current = true;
+    void api
+      .publicLink({ pageId: page.id })
+      .then((result) => {
+        if (current) setPublicLink(result.ok ? result.url : null);
+      })
+      .catch(() => {
+        if (current) setPublicLink(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [page?.id, page?.shareToken]);
   const headings = React.useMemo(() => headingsOf(body), [body]);
   const words = React.useMemo(() => wordCount(body), [body]);
 
@@ -941,6 +967,25 @@ function PageEditor({
       return null;
     }
     return saver.snapshot.version;
+  }
+
+  /** Stores new text for a locked page (sealed) or for one whose lock is being removed or set (plain or sealed), through the autosave. */
+  async function storeText(text: string): Promise<boolean> {
+    if (!saver) return false;
+    saver.edit(encodeDraft(decoded.title, text));
+    return saver.flush();
+  }
+
+  async function setShared(enabled: boolean) {
+    if (!page) return;
+    const version = await settledVersion();
+    if (version === null) return;
+    await runPage(
+      () => api.share({ operationId: operationId(), pageId: page.id, expectedVersion: version, enabled }),
+      "Could not change sharing.",
+      () =>
+        onNotice(enabled ? "Shared publicly. Anyone with the link can read this page." : "Stopped sharing. The old link no longer works."),
+    );
   }
 
   async function remove() {
@@ -1076,7 +1121,9 @@ function PageEditor({
   const tagByPath = new Map(tags.map((tag) => [tag.path.toLowerCase(), tag]));
   const pageLinks: MarkdownLinks = { ...links, outline: true };
 
-  const editorArea = (
+  const editorArea = locked ? (
+    <LockedBody key={page?.id} envelope={markdown} noun="page" onSave={storeText} onRemoveLock={storeText} />
+  ) : (
     <div className="grid gap-2">
       {editing ? (
         <MarkdownEditor
@@ -1178,7 +1225,7 @@ function PageEditor({
     </div>
   );
 
-  const editButton = (
+  const editButton = locked ? null : (
     <Button
       type="button"
       variant={editing ? "secondary" : "outline"}
@@ -1296,7 +1343,7 @@ function PageEditor({
                 Versions
               </Button>
             )}
-            {editing && (
+            {editing && !locked && (
               <Button
                 type="button"
                 variant={showProperties ? "secondary" : "ghost"}
@@ -1307,6 +1354,35 @@ function PageEditor({
               >
                 <Settings2 />
                 Properties
+              </Button>
+            )}
+            {page && !isDaily && !locked && (
+              <Button
+                type="button"
+                variant={lockSetup ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={lockSetup}
+                title="Encrypt this page with a password"
+                onClick={() => {
+                  setEditing(false);
+                  setLockSetup((value) => !value);
+                }}
+              >
+                <LockKeyhole />
+                Lock
+              </Button>
+            )}
+            {page && !isDaily && !page.shareToken && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                title="Let anyone with a link read this page"
+                onClick={() => void setShared(true)}
+              >
+                <Globe />
+                Share publicly
               </Button>
             )}
             {page && !isDaily && (
@@ -1337,6 +1413,23 @@ function PageEditor({
             )}
           </div>
         </div>
+
+        {page?.shareToken && (
+          <PublicBanner noun="page" link={publicLink} busy={busy} onStop={() => void setShared(false)} onCopied={onNotice} />
+        )}
+
+        {lockSetup && !locked && (
+          <LockSetup
+            noun="page"
+            plain={markdown}
+            onCancel={() => setLockSetup(false)}
+            onLock={async (sealed) => {
+              const saved = await storeText(sealed);
+              if (saved) setLockSetup(false);
+              return saved;
+            }}
+          />
+        )}
 
         {showMove && page && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
@@ -1442,7 +1535,7 @@ function PageEditor({
           )}
         </div>
 
-        {editing && page && (
+        {editing && page && !locked && (
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             <Button
               type="button"

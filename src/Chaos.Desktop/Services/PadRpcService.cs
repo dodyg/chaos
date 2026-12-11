@@ -12,7 +12,7 @@ public sealed record PadRegionDto(double X, double Y, double W, double H);
 public sealed record PadTaskLinkResponse(string TaskId, string Title, bool Deleted, string Quote, PadRegionDto? Region = null);
 public sealed record PadItemResponse(string Id, string Markdown, string Version, string DraftVersion, bool Archived, string? ArchivedAtUtc, bool Deleted,
     string CreatedAtUtc, string UpdatedAtUtc, IReadOnlyList<string> TagIds, IReadOnlyList<PadTaskLinkResponse> Tasks,
-    string Kind = "text", string? PreviewAttachmentId = null, int Width = 0, int Height = 0, string SpaceId = "");
+    string Kind = "text", string? PreviewAttachmentId = null, int Width = 0, int Height = 0, string SpaceId = "", string? ShareToken = null);
 public sealed record PadListResponse(bool Ok, IReadOnlyList<PadItemResponse> Items, TaskErrorResponse? Error);
 public sealed record PadGetRequest(string ItemId);
 public sealed record PadCreateRequest(string OperationId, string Markdown);
@@ -21,6 +21,8 @@ public sealed record PadSaveResponse(bool Ok, PadItemResponse? Item, bool Applie
 public sealed record PadItemChangeRequest(string ItemId, string ExpectedVersion);
 public sealed record PadItemsRequest(string OperationId, IReadOnlyList<PadItemChangeRequest> Items);
 public sealed record PadItemRequest(string OperationId, string ItemId, string ExpectedVersion);
+public sealed record PadShareRequest(string OperationId, string ItemId, string ExpectedVersion, bool Enabled);
+public sealed record PadPublicLinkRequest(string ItemId);
 public sealed record PadReorderRequest(string OperationId, string ItemId, string ExpectedVersion, int InsertionIndex);
 public sealed record PadOperationResponse(bool Ok, IReadOnlyList<PadItemResponse> Items, TaskErrorResponse? Error);
 public sealed record PadMakeTaskRequest(string OperationId, string PadItemId, string SourceRevision, int Start, int End, string Quote,
@@ -46,8 +48,28 @@ public sealed record PadReviewRequest(string OperationId, IReadOnlyList<PadItemC
 
 /// <summary>The Personal scratch pad (PLAN §9, §15 WP5): items, autosave, Make task, backlinks, review and search.</summary>
 [NeoRpcService("pad", Version = 1)]
-public sealed class PadRpcService(PadCommands pad)
+public sealed class PadRpcService(PadCommands pad, IPublicLinks? links = null)
 {
+    /// <summary>Shares the note publicly, or stops sharing it. The link comes from <c>pad.publicLink</c>.</summary>
+    [NeoRpcMethod("share")]
+    public async ValueTask<PadOperationResponse> ShareAsync(PadShareRequest request, CancellationToken ct)
+    {
+        using var rpcScope = ActivityScope.Rpc("pad.share");
+        return await ItemsAsync(async () => [(await pad.SetSharedAsync(new(request.OperationId, request.ItemId, ParseVersion(request.ExpectedVersion), request.Enabled), ct)).Item]);
+    }
+
+    /// <summary>The link anyone can open to read a shared note, or no link while it is not shared or this device has no account to build one.</summary>
+    [NeoRpcMethod("publicLink")]
+    public ValueTask<PublicLinkResponse> PublicLinkAsync(PadPublicLinkRequest request, CancellationToken ct) =>
+        Rpc.Run<PublicLinkResponse>("pad.publicLink", async () =>
+        {
+            var item = (await pad.GetAsync(request.ItemId, ct)).Item;
+            return new(true, item.ShareToken is { } token && links is not null ? await links.LinkAsync("pad", item.SpaceId, item.Id, token, ct) : null, null);
+        }, error => new(false, null, error));
+
+    private static long ParseVersion(string value) =>
+        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : throw AppException.Validation("expectedVersion", "Invalid version.");
+
     [NeoRpcMethod("list")]
     public ValueTask<PadListResponse> ListAsync(PadListRequest request, CancellationToken ct) =>
         Rpc.Run<PadListResponse>("pad.list", async () => { return new(true, [.. (await pad.ListAsync(request.Archived, Blank(request.TagId), ct)).Select(Map)], null); },
@@ -216,7 +238,8 @@ public sealed class PadRpcService(PadCommands pad)
         view.Drawing?.PreviewAttachmentId,
         view.Drawing?.Width ?? 0,
         view.Drawing?.Height ?? 0,
-        view.Item.SpaceId);
+        view.Item.SpaceId,
+        view.Item.ShareToken);
 
     private static PadRegionDto? MapRegion(PadRegion? region) => region is null ? null : new(region.X, region.Y, region.W, region.H);
 

@@ -34,6 +34,7 @@ function page(id: string, title: string, markdown: string, patch: Partial<PageRe
   return {
     id,
     spaceId: "",
+    shareToken: null,
     parentPageId: null,
     title,
     markdown,
