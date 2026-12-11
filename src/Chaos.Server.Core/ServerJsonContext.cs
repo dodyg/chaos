@@ -92,6 +92,8 @@ namespace Chaos.Server;
 [JsonSerializable(typeof(WebCarryDayRequest))]
 [JsonSerializable(typeof(WebTextCapture))]
 [JsonSerializable(typeof(WebEditPageRequest))]
+[JsonSerializable(typeof(WebShareRequest))]
+[JsonSerializable(typeof(WebPublicItem))]
 [JsonSerializable(typeof(WebCreatePageRequest))]
 [JsonSerializable(typeof(WebMovePageRequest))]
 [JsonSerializable(typeof(WebDeletePageRequest))]

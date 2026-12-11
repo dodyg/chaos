@@ -33,6 +33,8 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/pad/media", Forward)
         .Post("/v1/web/pad/:id/edit", Forward)
         .Post("/v1/web/pad/:id/delete", Forward)
+        .Post("/v1/web/pad/:id/share", Forward)
+        .Post("/v1/web/pages/:id/share", Forward)
         .Post("/v1/web/pages", Forward)
         .Post("/v1/web/pages/:id/move", Forward)
         .Post("/v1/web/pages/:id/delete", Forward)
@@ -107,6 +109,10 @@ internal static class WebWriteEndpoints
                     await Body(request, ServerJsonContext.Default.WebMovePageRequest, body => writes.MovePageAsync(who, moved, body, default)),
                 ["v1", "web", "pages", var id, "edit"] when Guid.TryParse(id, out var page) =>
                     await Body(request, ServerJsonContext.Default.WebEditPageRequest, body => writes.EditPageAsync(who, page, body, default)),
+                ["v1", "web", "pages", var id, "share"] when Guid.TryParse(id, out var sharedPage) =>
+                    await Body(request, ServerJsonContext.Default.WebShareRequest, body => writes.SetPageSharedAsync(who, sharedPage, body, default)),
+                ["v1", "web", "pad", var id, "share"] when Guid.TryParse(id, out var sharedNote) =>
+                    await Body(request, ServerJsonContext.Default.WebShareRequest, body => writes.SetPadSharedAsync(who, sharedNote, body, default)),
                 ["v1", "web", "pad", var id, "delete"] when Guid.TryParse(id, out var removed) =>
                     await Body(request, ServerJsonContext.Default.WebDeletePadRequest, body => writes.DeletePadAsync(who, removed, body, default)),
                 ["v1", "web", "pad", var id, "edit"] when Guid.TryParse(id, out var note) =>

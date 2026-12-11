@@ -78,8 +78,14 @@ public sealed record WebNote(Guid Id, string Markdown, long Kind, long Position,
     public long? DrawingWidth { get; init; }
     public long? DrawingHeight { get; init; }
     public bool CanChange { get; init; }
+
+    /// <summary>Set while the note is public: <c>pad/{stream}/{id}/{secret}</c>, the path of its public link. Null when it is not shared.</summary>
+    public string? PublicPath { get; init; }
 }
-public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null, bool CanChange = false);
+public sealed record WebPage(Guid Id, string Title, string Markdown, Guid? ParentId, DateOnly? DailyDate, long Position, Guid? SpaceId = null, IReadOnlyList<WebReferenceFile>? Attachments = null, bool CanChange = false, string? PublicPath = null);
+/// <summary>What anyone with a public link sees: the title (empty for a pad note) and the text, which is the encrypted envelope for locked text.</summary>
+public sealed record WebPublicItem(string Kind, string Title, string Markdown);
+public sealed record WebShareRequest(Guid RequestId, bool Enabled);
 public sealed record WebReferenceFile(Guid Id, string Name);
 public sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);
 public sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail, bool? IsTerminal = null, string? SpaceName = null);

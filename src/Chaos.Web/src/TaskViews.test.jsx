@@ -14,6 +14,7 @@ import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
 import { isClosed } from "./Subtasks.jsx";
 import { BackgroundPicker } from "./BackgroundPicker.jsx";
+import { PublicShare, publicLink } from "./ShareViews.jsx";
 import { lock as lockText, unlock as unlockText } from "../../Chaos.Desktop/frontend/src/lock";
 import { assertServerShape } from "./contractSupport.js";
 
@@ -1517,5 +1518,129 @@ test("Lock needs the same password twice, saves only the envelope, and locked no
     assert.deepEqual(rows, ["Locked note", "Plain note"]);
   } finally {
     await list.close();
+  }
+});
+
+const publicPath = "page/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/c2VjcmV0LXNlY3JldA";
+
+test("a public page is marked as public with its link, and sharing and stopping send the right request", async () => {
+  const page = {
+    id: ids.task,
+    title: "Plan",
+    spaceId: ids.studio,
+    markdown: "Text",
+    position: 0,
+    canChange: true,
+    parentId: null,
+    dailyDate: null,
+  };
+  const sent = [];
+  const save = (path, body) => {
+    sent.push({ path, ...body });
+    return true;
+  };
+  const plain = await render(<ReadingView route={{ kind: "pages", id: page.id }} data={page} spaces={spaces} canWrite save={save} />);
+  try {
+    assert.equal(plain.host.querySelector(".public-banner"), null); // nothing says public while it is private
+    await showActions(plain.host);
+    await act(async () => buttonNamed(plain.host, "Share publicly").click());
+    assert.match(plain.host.querySelector("dialog").textContent, /Anyone who has the link can read/);
+    await submitForm(plain.host.querySelector("dialog form"));
+    await until(() => sent.length === 1);
+    assert.equal(sent[0].path, `/pages/${page.id}/share`);
+    assert.equal(sent[0].enabled, true);
+  } finally {
+    await plain.close();
+  }
+
+  const shared = await render(
+    <ReadingView route={{ kind: "pages", id: page.id }} data={{ ...page, publicPath }} spaces={spaces} canWrite save={save} />,
+  );
+  try {
+    const banner = shared.host.querySelector(".public-banner");
+    assert.match(banner.textContent, /Public/);
+    assert.match(banner.textContent, /Anyone with the link can read this page/);
+    assert.equal(banner.querySelector("input").value, publicLink(publicPath));
+    assert.match(banner.querySelector("input").value, /#share\/page\//);
+    await showActions(shared.host);
+    assert.equal(buttonNamed(shared.host, "Share publicly"), undefined); // already shared
+    await act(async () => buttonNamed(shared.host, "Stop sharing").click());
+    await submitForm(shared.host.querySelector("dialog form"));
+    await until(() => sent.length === 2);
+    assert.equal(sent[1].path, `/pages/${page.id}/share`);
+    assert.equal(sent[1].enabled, false);
+  } finally {
+    await shared.close();
+  }
+
+  const readOnly = await render(
+    <ReadingView
+      route={{ kind: "pages", id: page.id }}
+      data={{ ...page, publicPath, canChange: false }}
+      spaces={spaces}
+      canWrite
+      save={save}
+    />,
+  );
+  try {
+    assert.match(readOnly.host.querySelector(".public-banner").textContent, /Public/); // still marked
+    assert.equal(readOnly.host.querySelector(".public-banner input"), null); // but the link is only for those who can change it
+  } finally {
+    await readOnly.close();
+  }
+
+  const list = await render(
+    <ReadingView
+      route={{ kind: "pad" }}
+      data={[{ id: ids.task, markdown: "Shared note", kind: 0, isArchived: false, publicPath: "pad/x" }]}
+      spaces={spaces}
+    />,
+  );
+  try {
+    assert.match(list.host.querySelector(".list-row").textContent, /Public/);
+  } finally {
+    await list.close();
+  }
+});
+
+test("a public link shows the page read-only, asks for the password of locked text, and says so when it is gone", async () => {
+  const load = (item) => async () => item;
+  const open = await render(
+    <PublicShare path={publicPath} load={load({ kind: "page", title: "Menu", markdown: "---\nbackground: x\n---\nSoup of the day" })} />,
+  );
+  try {
+    await until(() => open.host.querySelector("h1"));
+    assert.equal(open.host.querySelector("h1").textContent, "Menu");
+    assert.equal(open.host.textContent.includes("Soup of the day"), true);
+    assert.equal(open.host.textContent.includes("background: x"), false); // front matter is not shown
+    assert.equal(open.host.textContent.includes("Shared publicly, read-only"), true);
+    assert.equal(open.host.querySelector("button"), null); // nothing to change
+  } finally {
+    await open.close();
+  }
+
+  const { envelope } = await lockText("The private part", "a long enough password");
+  const locked = await render(<PublicShare path={publicPath} load={load({ kind: "page", title: "Vault", markdown: envelope })} />);
+  try {
+    await until(() => locked.host.querySelector(".lock-panel"));
+    assert.equal(locked.host.textContent.includes("chaos-lock"), false);
+    await typeInto(locked.host.querySelector("#unlock-password"), "a long enough password");
+    await submitForm(locked.host.querySelector(".lock-panel"));
+    await until(() => locked.host.textContent.includes("The private part"));
+  } finally {
+    await locked.close();
+  }
+
+  const gone = await render(<PublicShare path={publicPath} load={load(null)} />);
+  try {
+    await until(() => gone.host.textContent.includes("Not available"));
+  } finally {
+    await gone.close();
+  }
+  const wrong = await render(<PublicShare path="page/not-a-link" load={() => assert.fail("must not ask the server")} />);
+  try {
+    await until(() => wrong.host.textContent.includes("Not available"));
+  } finally {
+    await wrong.close();
   }
 });

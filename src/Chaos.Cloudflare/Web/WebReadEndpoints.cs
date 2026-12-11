@@ -33,6 +33,8 @@ internal static class WebReadEndpoints
     private static readonly TimeProvider Clock = TimeProvider.System;
 
     public static CfRouter Map(CfRouter router) => router
+        // Public links: no session, no cookie. The secret in the path is the only credential.
+        .Get("/v1/public/:kind/:stream/:id/:secret", PublicItem)
         .Get("/v1/web/today", ctx => Scoped(ctx, async (model, scope) => Ok(await model.TodayAsync(scope, default), ServerJsonContext.Default.WebToday)))
         .Get("/v1/web/calendar", ctx => Scoped(ctx, (model, scope) => Calendar(ctx, model, scope)))
         .Get("/v1/web/week", ctx => Scoped(ctx, async (model, scope) => Ok(await model.WeekAsync(scope, default), ServerJsonContext.Default.WebWeek)))
@@ -81,6 +83,19 @@ internal static class WebReadEndpoints
             Id(ctx, out var id) && await model.TaskDetailAsync(scope, id, default) is { } task ? Ok(task, ServerJsonContext.Default.WebTask) : NotFound));
 
     private static CfResponse NotFound => CfResponse.Text("", 404);
+
+    private static async Task<CfResponse> PublicItem(CfRouteContext ctx)
+    {
+        if (!Guid.TryParse(ctx.GetRequiredParam("stream"), out var stream) || !Guid.TryParse(ctx.GetRequiredParam("id"), out var id))
+        {
+            return NotFound;
+        }
+
+        var model = new WebReadModel(new D1WebReadStore(ctx.Env.GetD1("DB")), Memberships, Clock);
+        return await model.PublicItemAsync(ctx.GetRequiredParam("kind"), stream, id, ctx.GetRequiredParam("secret"), default) is { } item
+            ? Ok(item, ServerJsonContext.Default.WebPublicItem).WithHeader("x-robots-tag", "noindex, nofollow")
+            : NotFound;
+    }
 
     private static CfResponse Ok<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) => CfResponse.Json(value, type);
 

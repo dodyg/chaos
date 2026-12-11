@@ -16,6 +16,7 @@ import {
   StickyNote,
   User,
   Ellipsis,
+  Globe,
   Lock,
   LockOpen,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import { PageCreateDialog, PageDeleteDialog, PageMoveDialog } from "./PageDialog
 import { Button } from "@/components/ui/button";
 import { isLocked } from "../../Chaos.Desktop/frontend/src/lock";
 import { LockDialog, UnlockForm } from "./LockViews.jsx";
+import { PublicBanner, ShareDialog } from "./ShareViews.jsx";
 
 const audioFile = /\.(webm|ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i;
 export const isAudioFile = (name) => audioFile.test(name ?? "");
@@ -231,13 +233,17 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
       <ul className="rows">
         {entries.map((item) => {
           const count = children.get(item.id)?.length;
-          const subtitle = isPad
-            ? item.isArchived && "Archived"
-            : item.dailyDate
-              ? readDate(item.dailyDate)
-              : isLocked(item.markdown)
-                ? "Locked"
-                : count && (count === 1 ? "1 subpage" : `${count} subpages`);
+          const marks = [
+            isPad
+              ? item.isArchived && "Archived"
+              : item.dailyDate
+                ? readDate(item.dailyDate)
+                : isLocked(item.markdown)
+                  ? "Locked"
+                  : count && (count === 1 ? "1 subpage" : `${count} subpages`),
+            item.publicPath && "Public",
+          ].filter(Boolean);
+          const subtitle = marks.join(" · ");
           return (
             <li key={item.id}>
               <a className="list-row" href={`#${route.kind}/${item.id}`}>
@@ -272,6 +278,15 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
               </p>
             )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
+            {selected.publicPath && (
+              <PublicBanner
+                path={selected.publicPath}
+                noun={isPad ? "note" : "page"}
+                locked={locked}
+                canChange={Boolean(selected.canChange && save)}
+                onStop={() => setDialog("unshare")}
+              />
+            )}
             {selected.canChange && save && (
               <button
                 type="button"
@@ -297,6 +312,12 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("lock")}>
                     <Lock size={17} />
                     Lock
+                  </Button>
+                )}
+                {!isDrawing && !selected.publicPath && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("share")}>
+                    <Globe size={17} />
+                    Share publicly
                   </Button>
                 )}
                 {unlocked && (
@@ -328,6 +349,17 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                 page={selected}
                 pad={isPad}
                 subpages={isPad ? 0 : descendantCount(selected.id, pages ?? [])}
+                disabled={!canWrite}
+                onCancel={() => setDialog(null)}
+                send={save}
+              />
+            )}
+            {(dialog === "share" || dialog === "unshare") && (
+              <ShareDialog
+                page={selected}
+                pad={isPad}
+                stopping={dialog === "unshare"}
+                locked={locked}
                 disabled={!canWrite}
                 onCancel={() => setDialog(null)}
                 send={save}

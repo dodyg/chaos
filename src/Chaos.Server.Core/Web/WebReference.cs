@@ -114,6 +114,7 @@ internal sealed partial class WebReadModel
             {
                 SpaceId = scope.SpaceOf(row.AccountId, entity),
                 CanChange = scope.CanChange(scope.SpaceOf(row.AccountId, entity)),
+                PublicPath = PublicPathOf("pad", row.AccountId, id, entity),
                 Strokes = drawing?.Text("strokes", "StrokesJson"),
                 DrawingWidth = drawing?.Number("strokes", "Width"),
                 DrawingHeight = drawing?.Number("strokes", "Height"),
@@ -127,7 +128,29 @@ internal sealed partial class WebReadModel
         return !entity.IsDeleted && scope.IsReadable(row.AccountId, entity) && Guid.TryParse(row.EntityKey, out var id)
             ? new(id, entity.Text("title", "Title") ?? "Untitled", entity.Text("text", "RawMarkdown") ?? "",
                 entity.Id("tree", "ParentPageId"), entity.Date("create", "DailyDate"), entity.Number("position", "Position") ?? 0,
-                scope.SpaceOf(row.AccountId, entity), null, scope.CanChange(scope.SpaceOf(row.AccountId, entity)))
+                scope.SpaceOf(row.AccountId, entity), null, scope.CanChange(scope.SpaceOf(row.AccountId, entity)),
+                PublicPathOf("page", row.AccountId, id, entity))
             : null;
+    }
+
+    /// <summary>The path of a shared page's or note's public link, or null when it is not shared.</summary>
+    private static string? PublicPathOf(string kind, Guid stream, Guid id, WebEntity entity) =>
+        entity.Text("share", "ShareToken") is { Length: > 0 } token ? $"{kind}/{stream:D}/{id:D}/{token}" : null;
+
+    /// <summary>
+    /// What a public link shows, or null for anything that does not match: another kind, a missing or deleted item, a drawing, a
+    /// page that is not shared, or a wrong secret. The secret is compared in constant time and nothing says which part was wrong.
+    /// </summary>
+    public async Task<WebPublicItem?> PublicItemAsync(string kind, Guid stream, Guid id, string secret, CancellationToken ct)
+    {
+        if (kind is not ("page" or "pad") || secret.Length is 0 or > 64) return null;
+        if (await store.EntityAsync([stream], kind, id.ToString("D"), false, ct) is not { } row) return null;
+        var entity = new WebEntity(row);
+        if (entity.IsDeleted || entity.Text("share", "ShareToken") is not { Length: > 0 } token
+            || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(token), System.Text.Encoding.UTF8.GetBytes(secret)))
+            return null;
+        if (kind == "pad") return (entity.Number("create", "Kind") ?? 0) == 0 ? new("pad", "", entity.Text("text", "RawMarkdown") ?? "") : null;
+        return new("page", entity.Text("title", "Title") ?? "Untitled", entity.Text("text", "RawMarkdown") ?? "");
     }
 }

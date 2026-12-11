@@ -192,6 +192,7 @@
     "kind": "number",
     "markdown": "string",
     "position": "number",
+    "publicPath": "string?",
     "spaceId": "guid?",
     "strokes": "string?"
   },
@@ -211,6 +212,7 @@
     "markdown": "string",
     "parentId": "guid?",
     "position": "number",
+    "publicPath": "string?",
     "spaceId": "guid?",
     "title": "string"
   },
@@ -219,6 +221,11 @@
     "isMe": "boolean",
     "memberId": "guid",
     "name": "string"
+  },
+  "WebPublicItem": {
+    "kind": "string",
+    "markdown": "string",
+    "title": "string"
   },
   "WebReferenceFile": {
     "id": "guid",
@@ -247,6 +254,10 @@
   "WebSearchResult": {
     "items": "list<WebSearchItem>",
     "truncated": "boolean"
+  },
+  "WebShareRequest": {
+    "enabled": "boolean",
+    "requestId": "guid"
   },
   "WebSpace": {
     "canChange": "boolean",

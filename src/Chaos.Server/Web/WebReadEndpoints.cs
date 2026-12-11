@@ -7,6 +7,18 @@ namespace Chaos.Server.Web;
 
 internal static class WebReadEndpoints
 {
+    /// <summary>The public link of a shared page or note: no sign-in, the secret in the path is the only credential.</summary>
+    public static IEndpointRouteBuilder MapPublicShares(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/v1/public/{kind}/{stream:guid}/{id:guid}/{secret}", async (string kind, Guid stream, Guid id, string secret, HttpContext http,
+            WebReadModel model, CancellationToken ct) =>
+        {
+            http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+            return await model.PublicItemAsync(kind, stream, id, secret, ct) is { } item ? Results.Ok(item) : Results.NotFound();
+        });
+        return app;
+    }
+
     public static RouteGroupBuilder MapWebReads(this RouteGroupBuilder web)
     {
         web.MapGet("/today", Today);

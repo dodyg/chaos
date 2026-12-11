@@ -1738,3 +1738,38 @@ button.subtask-check:focus-visible {
 .composer #lock-again {
   margin-bottom: 4px;
 }
+
+.public-banner {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--primary) 12%, var(--card));
+}
+.public-banner p {
+  margin: 0;
+}
+.public-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.public-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.public-share {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.public-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+}

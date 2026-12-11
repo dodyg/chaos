@@ -134,6 +134,7 @@ app.MapServiceEndpoints();
 app.MapMcpAuth();
 app.MapServiceMcp();
 app.MapInvitePages();
+app.MapPublicShares();
 app.MapWebSessionEndpoints().MapWebReads().MapWebFeeds().MapWebWrites();
 
 await app.RunAsync();

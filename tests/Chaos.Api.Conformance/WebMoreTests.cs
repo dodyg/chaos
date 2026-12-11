@@ -307,6 +307,73 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task PublicShare_ShowsAPageToAnyoneWithTheLink_UntilTheOwnerStopsSharing()
+    {
+        using var web = await WebClient.SeededAsync();
+        var marker = "share-" + Guid.NewGuid().ToString("N")[..8];
+        var pageId = Guid.NewGuid();
+        (await web.PostAsync("/pages", new { title = "Public menu", markdown = $"Soup {marker}", parentId = (Guid?)null, requestId = pageId })).Dispose();
+
+        using var share = await web.PostAsync($"/pages/{pageId}/share", new { requestId = Guid.NewGuid(), enabled = true });
+        var page = await (await web.GetAsync($"/pages/{pageId}")).Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+        var path = page.GetProperty("publicPath").GetString()!;
+        using var visitor = Pages.NewBrowser(); // no cookies: a stranger with the link
+        using var shown = await visitor.GetAsync("/v1/public/" + path);
+        var item = await shown.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+
+        await Assert.That(share.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(path).StartsWith($"page/");
+        await Assert.That(ContractShape.Problems("WebPage", page)).IsEmpty();
+        await Assert.That(shown.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(item.GetProperty("title").GetString()).IsEqualTo("Public menu");
+        await Assert.That(item.GetProperty("markdown").GetString()).Contains(marker);
+        await Assert.That(shown.Headers.GetValues("X-Robots-Tag").Single()).Contains("noindex");
+
+        // A wrong secret, another kind, and a page that is not shared all look the same: not found.
+        var wrong = path[..path.LastIndexOf('/')] + "/not-the-secret";
+        using var badSecret = await visitor.GetAsync("/v1/public/" + wrong);
+        using var asPad = await visitor.GetAsync("/v1/public/pad" + path["page".Length..]);
+        await Assert.That(badSecret.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(asPad.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+
+        // Sharing again keeps the link; stopping makes it stop working at once.
+        (await web.PostAsync($"/pages/{pageId}/share", new { requestId = Guid.NewGuid(), enabled = true })).Dispose();
+        var still = await (await web.GetAsync($"/pages/{pageId}")).Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+        await Assert.That(still.GetProperty("publicPath").GetString()).IsEqualTo(path);
+        using var stop = await web.PostAsync($"/pages/{pageId}/share", new { requestId = Guid.NewGuid(), enabled = false });
+        using var gone = await visitor.GetAsync("/v1/public/" + path);
+        var after = await (await web.GetAsync($"/pages/{pageId}")).Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+
+        await Assert.That(stop.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(gone.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(after.GetProperty("publicPath").ValueKind).IsEqualTo(JsonValueKind.Null);
+    }
+
+    [Test]
+    public async Task PublicShare_SharesAPadNoteIncludingLockedText_AndRefusesAnUnknownOne()
+    {
+        using var web = await WebClient.SeededAsync();
+        var token = "pn" + Guid.NewGuid().ToString("N")[..10];
+        var envelope = $"chaos-lock:1:32768:3:1:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAA:{token}AAAAAAAAAAAAAAAAAAAAAAAA";
+        (await web.PostAsync("/pad", new { markdown = envelope, requestId = Guid.NewGuid() })).Dispose();
+        var note = (await web.GetJsonAsync("/pad")).EnumerateArray().First(n => n.GetProperty("markdown").GetString()!.Contains(token));
+        var id = note.GetProperty("id").GetGuid();
+
+        using var share = await web.PostAsync($"/pad/{id}/share", new { requestId = Guid.NewGuid(), enabled = true });
+        var shared = (await web.GetJsonAsync("/pad")).EnumerateArray().First(n => n.GetProperty("id").GetGuid() == id);
+        using var visitor = Pages.NewBrowser();
+        using var shown = await visitor.GetAsync("/v1/public/" + shared.GetProperty("publicPath").GetString());
+        var item = await shown.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+        using var missing = await web.PostAsync($"/pad/{Guid.NewGuid()}/share", new { requestId = Guid.NewGuid(), enabled = true });
+
+        await Assert.That(share.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(shown.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(item.GetProperty("kind").GetString()).IsEqualTo("pad");
+        await Assert.That(item.GetProperty("markdown").GetString()).StartsWith("chaos-lock:"); // a locked note is served as it is stored
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

@@ -33,6 +33,10 @@ internal static class WebWriteEndpoints
             (await writes.EditPageAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pad/{id:guid}/edit", async (Guid id, ClaimsPrincipal user, WebTextCapture request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.EditPadAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/pages/{id:guid}/share", async (Guid id, ClaimsPrincipal user, WebShareRequest request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.SetPageSharedAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/pad/{id:guid}/share", async (Guid id, ClaimsPrincipal user, WebShareRequest request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.SetPadSharedAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/pad/{id:guid}/delete", async (Guid id, ClaimsPrincipal user, WebDeletePadRequest request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.DeletePadAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         // A photo or voice note: the body is the file, everything else is in the query (the bytes cannot ride in JSON).

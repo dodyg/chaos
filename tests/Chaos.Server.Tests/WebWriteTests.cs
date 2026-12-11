@@ -16,6 +16,47 @@ namespace Chaos.Server.Tests;
 public sealed class WebWriteTests(PostgresServer postgres)
 {
     [Test]
+    public async Task PublicShare_IsReadableWithoutSigningIn_SyncsToDesktop_AndStopsWhenUnshared()
+    {
+        await using var world = await SyncWorld.StartAsync(postgres);
+        var desktop = await world.AddDeviceAsync();
+        await desktop.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        await world.SettleAsync();
+        using var browser = world.Server.NewBrowser();
+        using var signedIn = await WebFlow.SignInAsync(world.Server, browser, SyncWorld.Email);
+        var session = await WebFlow.SessionAsync(browser);
+        var pageId = Guid.NewGuid();
+        using var created = await WebFlow.PostAsync(browser, session, "/v1/web/pages", new WebCreatePageRequest("Public menu", "Soup of the day", null, pageId));
+        await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+
+        using var shared = await WebFlow.PostAsync(browser, session, $"/v1/web/pages/{pageId}/share", new WebShareRequest(Guid.NewGuid(), true));
+        await Assert.That(shared.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var page = (await browser.GetFromJsonAsync<WebPage>($"/v1/web/pages/{pageId}"))!;
+        await Assert.That(page.PublicPath).IsNotNull();
+
+        using var stranger = world.Server.NewBrowser(); // no session
+        using var shown = await stranger.GetAsync("/v1/public/" + page.PublicPath);
+        await Assert.That(shown.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var item = (await shown.Content.ReadFromJsonAsync<WebPublicItem>())!;
+        await Assert.That(item.Title).IsEqualTo("Public menu");
+        await Assert.That(item.Markdown).IsEqualTo("Soup of the day");
+        await Assert.That(shown.Headers.GetValues("X-Robots-Tag").Single()).Contains("noindex");
+        using var wrong = await stranger.GetAsync($"/v1/public/page/{page.PublicPath!.Split('/')[1]}/{pageId}/not-the-secret");
+        await Assert.That(wrong.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+
+        await world.SettleAsync();
+        var token = page.PublicPath!.Split('/')[3];
+        await Assert.That(await desktop.TextAsync($"SELECT ShareToken FROM Pages WHERE Id = '{pageId}';")).IsEqualTo(token);
+
+        using var stopped = await WebFlow.PostAsync(browser, session, $"/v1/web/pages/{pageId}/share", new WebShareRequest(Guid.NewGuid(), false));
+        await Assert.That(stopped.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        using var gone = await stranger.GetAsync("/v1/public/" + page.PublicPath);
+        await Assert.That(gone.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await world.SettleAsync();
+        await Assert.That(await desktop.TextAsync($"SELECT ShareToken FROM Pages WHERE Id = '{pageId}';")).IsNull();
+    }
+
+    [Test]
     public async Task MobileWrites_SyncToDesktop_AndCaptureCanBeRetried()
     {
         await using var world = await SyncWorld.StartAsync(postgres);

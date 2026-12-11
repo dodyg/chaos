@@ -34,6 +34,7 @@ import { pickTheme, ThemePicker, useModeChoice, useThemeChoice } from "./ThemePi
 import { applyTheme, defaultTheme, parseTheme } from "../../Chaos.Desktop/frontend/src/appearance";
 import { personalBackgroundStyle, sceneBackgroundStyle, sceneOptions } from "./appearance.js";
 import { BackgroundPicker } from "./BackgroundPicker.jsx";
+import { PublicShare } from "./ShareViews.jsx";
 import { readBackgroundChoice, writeBackgroundChoice } from "./backgroundChoice.js";
 import { pageContent } from "./pageContent.js";
 import "./styles.css";
@@ -691,4 +692,15 @@ function CarryDay({ date, canWrite, save }) {
 }
 
 applyTheme(defaultTheme);
-createRoot(document.getElementById("root")).render(<App />);
+/** A public link opens the read-only shared view with no sign-in; everything else is the app. */
+function Root() {
+  const [hash, setHash] = useState(() => location.hash);
+  useEffect(() => {
+    const changed = () => setHash(location.hash);
+    addEventListener("hashchange", changed);
+    return () => removeEventListener("hashchange", changed);
+  }, []);
+  return hash.startsWith("#share/") ? <PublicShare path={hash.slice("#share/".length)} /> : <App />;
+}
+
+createRoot(document.getElementById("root")).render(<Root />);
