@@ -6,7 +6,7 @@ import React, { act } from "react";
 import { Capture } from "./Capture.jsx";
 import { CalendarAgenda } from "./CalendarAgenda.jsx";
 import { FeedManagement, FeedViews } from "./FeedViews.jsx";
-import { ReadingView, StandardViewIcons, ViewResults } from "./ReferenceViews.jsx";
+import { isAudioFile, ReadingView, StandardViewIcons, ViewResults } from "./ReferenceViews.jsx";
 import { moveTargets } from "./PageDialogs.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
@@ -1075,6 +1075,63 @@ test("Delete asks first, counts the pages under it, and goes back to the parent"
     assert.equal(sent[0].path, `/pages/${a}/delete`);
     assert.match(sent[0].requestId, /^[0-9a-f-]{36}$/);
     assert.equal(view.host.querySelector("dialog"), null);
+  } finally {
+    await view.close();
+  }
+});
+
+test("Delete note asks first, then removes the pad note and returns to the Pad", async () => {
+  const note = { id: ids.task, markdown: "Remove me", kind: 0, position: 0, isArchived: false, spaceId: ids.personal, canChange: true };
+  assertServerShape("WebNote", note);
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={{ kind: "pad", id: note.id }}
+      data={note}
+      spaces={spaces}
+      canWrite
+      save={(path, body) => (sent.push({ path, ...body }), true)}
+    />,
+  );
+  try {
+    await act(async () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Delete").click());
+    assert.match(view.host.querySelector("dialog").textContent, /Deleted notes/);
+    assert.equal(sent.length, 0);
+    await act(async () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.equal(sent[0].path, `/pad/${note.id}/delete`);
+    assert.equal(view.host.querySelector("dialog"), null);
+  } finally {
+    await view.close();
+  }
+});
+
+test("a voice note's audio attachment gets a player pointing at the attachment, other files stay links", async () => {
+  assert.equal(isAudioFile("voice-note.webm"), true);
+  assert.equal(isAudioFile("Memo.M4A"), true);
+  assert.equal(isAudioFile("budget.pdf"), false);
+  const note = {
+    id: ids.task,
+    markdown: "Voice note",
+    kind: 0,
+    position: 0,
+    isArchived: false,
+    spaceId: ids.personal,
+    canChange: false,
+    attachments: [
+      { id: ids.entry, name: "voice-note.webm" },
+      { id: ids.removed, name: "budget.pdf" },
+    ],
+  };
+  assertServerShape("WebNote", note);
+  const view = await render(<ReadingView route={{ kind: "pad", id: note.id }} data={note} spaces={spaces} />);
+  try {
+    const player = view.host.querySelector("audio");
+    assert.equal(player.getAttribute("src"), `/v1/web/attachments/${ids.entry}`);
+    assert.equal(player.hasAttribute("controls"), true);
+    assert.equal(view.host.querySelectorAll("audio").length, 1);
+    assert.equal(view.host.querySelector(`a[href="/v1/web/attachments/${ids.removed}"]`).textContent, "budget.pdf");
   } finally {
     await view.close();
   }

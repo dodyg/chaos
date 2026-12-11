@@ -26,6 +26,7 @@ internal static class WebWriteEndpoints
         .Post("/v1/web/tasks/:id/delegations/:delegation/respond", Forward)
         .Post("/v1/web/pad", Forward)
         .Post("/v1/web/pad/:id/edit", Forward)
+        .Post("/v1/web/pad/:id/delete", Forward)
         .Post("/v1/web/pages", Forward)
         .Post("/v1/web/pages/:id/move", Forward)
         .Post("/v1/web/pages/:id/delete", Forward)
@@ -94,6 +95,8 @@ internal static class WebWriteEndpoints
                     await Body(request, ServerJsonContext.Default.WebMovePageRequest, body => writes.MovePageAsync(who, moved, body, default)),
                 ["v1", "web", "pages", var id, "edit"] when Guid.TryParse(id, out var page) =>
                     await Body(request, ServerJsonContext.Default.WebEditPageRequest, body => writes.EditPageAsync(who, page, body, default)),
+                ["v1", "web", "pad", var id, "delete"] when Guid.TryParse(id, out var removed) =>
+                    await Body(request, ServerJsonContext.Default.WebDeletePadRequest, body => writes.DeletePadAsync(who, removed, body, default)),
                 ["v1", "web", "pad", var id, "edit"] when Guid.TryParse(id, out var note) =>
                     await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.EditPadAsync(who, note, body, default)),
                 ["v1", "web", "pad"] => await Body(request, ServerJsonContext.Default.WebTextCapture, body => writes.CaptureTextAsync(who, body, daily: false, default)),

@@ -102,6 +102,25 @@ internal sealed partial class WebTaskWrites
         }, ct);
     }
 
+    public Task<WriteOutcome> DeletePadAsync(WebCaller caller, Guid noteId, WebDeletePadRequest request, CancellationToken ct)
+    {
+        if (request.RequestId == Guid.Empty) return InvalidText("Send a request ID.");
+
+        return PushAsync(caller, null, async (scope, token) =>
+        {
+            // A retry finds the note already gone, so the request ID is checked first.
+            var operation = Operation("pad-delete", scope, request.RequestId, noteId.ToString("D"));
+            if (await db.ChangeLoggedAsync(scope.StreamIds, operation, token)) return new([]);
+            if (await read.PadItemAsync(scope, noteId, token) is not { } note) return Refuse("not-found");
+            if (!note.CanChange || note.SpaceId is not { } space) return Refuse(SyncRejection.Forbidden);
+
+            var stream = scope.StreamOf(space);
+            var key = noteId.ToString("D");
+            var hlc = await changes.NextHlcAsync(stream, "pad", key, token);
+            return new([WithId(operation, "pad", key, new() { ["deleted"] = Group(hlc, ("DeletedAtUtc", Instant(time.GetUtcNow()))) })], Atomic: true);
+        }, ct);
+    }
+
     public Task<WriteOutcome> DeletePageAsync(WebCaller caller, Guid pageId, WebDeletePageRequest request, CancellationToken ct)
     {
         if (request.RequestId == Guid.Empty) return InvalidText("Send a request ID.");

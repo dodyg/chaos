@@ -148,7 +148,7 @@ export function PageMoveDialog({ page, pages, disabled, onCancel, send }) {
 }
 
 /** Asks before deleting a page and the pages under it. The desktop lists them under Deleted pages, so it can be undone there. */
-export function PageDeleteDialog({ page, subpages, disabled, onCancel, send }) {
+export function PageDeleteDialog({ page, pad = false, subpages, disabled, onCancel, send }) {
   const [idFor] = useSubmissionId();
   const [error, setError] = useState(null);
 
@@ -156,8 +156,8 @@ export function PageDeleteDialog({ page, subpages, disabled, onCancel, send }) {
     event.preventDefault();
     if (disabled) return;
     setError(null);
-    const path = `/pages/${page.id}/delete`;
-    if (await send(path, { requestId: idFor([path]) }, "Page deleted.")) {
+    const path = `/${pad ? "pad" : "pages"}/${page.id}/delete`;
+    if (await send(path, { requestId: idFor([path]) }, pad ? "Note deleted." : "Page deleted.")) {
       onCancel();
       if (globalThis.location)
         globalThis.location.hash = page.parentId ? `#pages/${page.parentId}` : page.dailyDate ? "#pages/daily" : "#pages";
@@ -165,11 +165,17 @@ export function PageDeleteDialog({ page, subpages, disabled, onCancel, send }) {
   }
 
   return (
-    <Shell id="page-delete-heading" title="Delete page" onCancel={onCancel} onSubmit={submit}>
+    <Shell id="page-delete-heading" title={pad ? "Delete note" : "Delete page"} onCancel={onCancel} onSubmit={submit}>
       <p>
-        Delete <strong>{page.title || "Untitled"}</strong>
-        {subpages > 0 && ` and the ${subpages === 1 ? "page" : `${subpages} pages`} under it`}? You can restore{" "}
-        {subpages > 0 ? "them" : "it"} from Deleted pages on the desktop.
+        {pad ? (
+          "Delete this note? You can restore it from Deleted notes on the desktop."
+        ) : (
+          <>
+            Delete <strong>{page.title || "Untitled"}</strong>
+            {subpages > 0 && ` and the ${subpages === 1 ? "page" : `${subpages} pages`} under it`}? You can restore{" "}
+            {subpages > 0 ? "them" : "it"} from Deleted pages on the desktop.
+          </>
+        )}
       </p>
       {error && (
         <p className="form-error" role="alert">
@@ -178,7 +184,7 @@ export function PageDeleteDialog({ page, subpages, disabled, onCancel, send }) {
       )}
       <Button variant="destructive" className="mobile-action" disabled={disabled}>
         <Trash2 size={20} />
-        Delete page
+        {pad ? "Delete note" : "Delete page"}
       </Button>
     </Shell>
   );

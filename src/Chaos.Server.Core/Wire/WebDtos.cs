@@ -124,6 +124,8 @@ public sealed record WebCreatePageRequest(string? Title, string? Markdown, Guid?
 public sealed record WebMovePageRequest(Guid? ParentId, Guid RequestId);
 /// <summary>Deletes a page and the pages under it. The desktop lists them under Deleted pages, where they can be restored.</summary>
 public sealed record WebDeletePageRequest(Guid RequestId);
+/// <summary>Deletes a pad note. The desktop lists it under Deleted notes, where it can be restored.</summary>
+public sealed record WebDeletePadRequest(Guid RequestId);
 public sealed record WebEditPageRequest(string? Title, string? Markdown, Guid RequestId);
 public sealed record WebDelegationResponse(bool Accept, string? Reason, Guid RequestId);
 

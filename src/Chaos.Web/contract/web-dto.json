@@ -96,6 +96,9 @@
     "reason": "string?",
     "requestId": "guid"
   },
+  "WebDeletePadRequest": {
+    "requestId": "guid"
+  },
   "WebDeletePageRequest": {
     "requestId": "guid"
   },

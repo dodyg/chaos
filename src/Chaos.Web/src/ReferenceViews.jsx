@@ -24,6 +24,27 @@ import { PageEditDialog } from "./PageEditDialog.jsx";
 import { PageCreateDialog, PageDeleteDialog, PageMoveDialog } from "./PageDialogs.jsx";
 import { Button } from "@/components/ui/button";
 
+const audioFile = /\.(webm|ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i;
+export const isAudioFile = (name) => audioFile.test(name ?? "");
+
+/** An audio attachment (a voice note) with the browser's own player; if it will not play, the file opens as a link instead. */
+export function AudioAttachment({ file }) {
+  const [failed, setFailed] = React.useState(false);
+  const url = `/v1/web/attachments/${file.id}`;
+  return (
+    <div className="audio-attachment">
+      <span className="row-title">{file.name}</span>
+      {failed ? (
+        <a className="list-row" href={url} target="_blank" rel="noopener noreferrer">
+          Open the recording
+        </a>
+      ) : (
+        <audio controls preload="metadata" src={url} aria-label={file.name} onError={() => setFailed(true)} />
+      )}
+    </div>
+  );
+}
+
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const readDate = (date) => shortDate.format(new Date(date + "T00:00:00Z"));
 /** How many pages sit under this one, at any depth. */
@@ -231,24 +252,25 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
               </p>
             )}
             {isPad && selected.isArchived && <p className="reading-meta">Archived</p>}
-            {selected.canChange && save && !(isPad && selected.kind === 1) && (
+            {selected.canChange && save && (
               <div className="page-actions">
-                <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setEditing(true)}>
-                  <Pencil size={17} />
-                  {isPad ? "Edit note" : "Edit page"}
-                </Button>
+                {/* A drawing is not text, so it can be deleted but not edited here. */}
+                {!(isPad && selected.kind === 1) && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setEditing(true)}>
+                    <Pencil size={17} />
+                    {isPad ? "Edit note" : "Edit page"}
+                  </Button>
+                )}
                 {!isPad && !selected.dailyDate && (
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("move")}>
                     <FolderInput size={17} />
                     Move
                   </Button>
                 )}
-                {!isPad && (
-                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("delete")}>
-                    <Trash2 size={17} />
-                    Delete
-                  </Button>
-                )}
+                <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("delete")}>
+                  <Trash2 size={17} />
+                  Delete
+                </Button>
                 {!isPad && !selected.dailyDate && !isSharedSpace(spaces, selected.spaceId) && (
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("subpage")}>
                     <Plus size={17} />
@@ -260,7 +282,8 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
             {dialog === "delete" && (
               <PageDeleteDialog
                 page={selected}
-                subpages={descendantCount(selected.id, pages ?? [])}
+                pad={isPad}
+                subpages={isPad ? 0 : descendantCount(selected.id, pages ?? [])}
                 disabled={!canWrite}
                 onCancel={() => setDialog(null)}
                 send={save}
@@ -299,9 +322,13 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                 <ul className="rows">
                   {selected.attachments.map((file) => (
                     <li key={file.id}>
-                      <a className="list-row" href={`/v1/web/attachments/${file.id}`} target="_blank" rel="noopener noreferrer">
-                        {file.name}
-                      </a>
+                      {isAudioFile(file.name) ? (
+                        <AudioAttachment file={file} />
+                      ) : (
+                        <a className="list-row" href={`/v1/web/attachments/${file.id}`} target="_blank" rel="noopener noreferrer">
+                          {file.name}
+                        </a>
+                      )}
                     </li>
                   ))}
                 </ul>

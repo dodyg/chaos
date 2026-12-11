@@ -82,7 +82,7 @@ internal static class WebReadEndpoints
             ? Results.Ok(await model.PadAsync(scope, ct)) : Results.Unauthorized();
 
     /// <summary>Files from readable content. Safe raster images display inline and other files download.</summary>
-    private static async Task<IResult> Attachment(Guid id, ClaimsPrincipal user, WebReadModel model, BlobService blobs, CancellationToken ct)
+    private static async Task<IResult> Attachment(Guid id, HttpContext http, ClaimsPrincipal user, WebReadModel model, BlobService blobs, CancellationToken ct)
     {
         if (await model.ScopeAsync(WebCallers.From(user).AccountId, ct) is not { } scope)
         {
@@ -102,7 +102,15 @@ internal static class WebReadEndpoints
         if (blob is not { State: BlobStates.Clean }) return Results.NotFound();
         var disposition = new ContentDispositionHeaderValue(attachment.Inline ? "inline" : "attachment");
         disposition.SetHttpFileName(attachment.FileName);
-        return new BlobDownloadResult(blobs, blob, 0, Math.Max(blob.ByteSize - 1, 0), partial: false,
+        // Byte ranges let a browser play and seek audio and video (Safari will not play a file it cannot request in ranges).
+        var range = ByteRanges.Parse(http.Request.Headers.Range.ToString(), blob.ByteSize);
+        if (range is { Satisfiable: false })
+        {
+            http.Response.Headers.ContentRange = $"bytes */{blob.ByteSize}";
+            return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+        }
+
+        return new BlobDownloadResult(blobs, blob, range?.Start ?? 0, range?.End ?? Math.Max(blob.ByteSize - 1, 0), range is not null,
             attachment.MediaType, disposition.ToString());
     }
 

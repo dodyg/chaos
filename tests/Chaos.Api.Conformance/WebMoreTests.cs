@@ -189,6 +189,27 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task DeletePad_RemovesTheNote_AndARetryIsHarmless()
+    {
+        using var web = await WebClient.SeededAsync();
+        var marker = "gone-" + Guid.NewGuid().ToString("N")[..8];
+        (await web.PostAsync("/pad", new { markdown = marker, requestId = Guid.NewGuid() })).Dispose();
+        var note = (await web.GetJsonAsync("/pad")).EnumerateArray().First(n => n.GetProperty("markdown").GetString()!.Contains(marker));
+        var id = note.GetProperty("id").GetGuid();
+
+        var request = Guid.NewGuid();
+        using var deleted = await web.PostAsync($"/pad/{id}/delete", new { requestId = request });
+        using var again = await web.PostAsync($"/pad/{id}/delete", new { requestId = request });
+        using var missing = await web.PostAsync($"/pad/{Guid.NewGuid()}/delete", new { requestId = Guid.NewGuid() });
+        var left = await web.GetJsonAsync("/pad");
+
+        await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(left.ToString()).DoesNotContain(marker);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

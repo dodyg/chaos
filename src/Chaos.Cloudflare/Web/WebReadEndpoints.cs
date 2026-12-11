@@ -151,7 +151,7 @@ internal static class WebReadEndpoints
 
         var ascii = new string([.. attachment.FileName.Select(c => c is >= ' ' and < (char)127 and not '"' and not (char)92 ? c : '_')]);
         var disposition = $"{(attachment.Inline ? "inline" : "attachment")}; filename=\"{ascii}\"" + (ascii == attachment.FileName ? "" : "; filename*=UTF-8''" + Uri.EscapeDataString(attachment.FileName));
-        return Blobs.BlobEndpoints.Serve(null, blobs, blob, attachment.MediaType, disposition);
+        return Blobs.BlobEndpoints.Serve(ctx.Request.Headers["Range"], blobs, blob, attachment.MediaType, disposition);
     }
 
     private static async Task<CfResponse> Calendar(CfRouteContext ctx, WebReadModel model, ReadScope scope)
