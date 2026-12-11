@@ -165,6 +165,30 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task DeletePage_RemovesItAndThePagesUnderIt_AndARetryIsHarmless()
+    {
+        using var web = await WebClient.SeededAsync();
+        var parent = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        foreach (var (id, under) in new[] { (parent, (Guid?)null), (child, parent), (other, (Guid?)null) })
+            (await web.PostAsync("/pages", new { title = "P" + id.ToString("N")[..6], parentId = under, requestId = id })).Dispose();
+
+        var request = Guid.NewGuid();
+        using var deleted = await web.PostAsync($"/pages/{parent}/delete", new { requestId = request });
+        using var again = await web.PostAsync($"/pages/{parent}/delete", new { requestId = request });
+        using var missing = await web.PostAsync($"/pages/{Guid.NewGuid()}/delete", new { requestId = Guid.NewGuid() });
+        var left = (await web.GetJsonAsync("/pages")).EnumerateArray().Select(p => p.GetProperty("id").GetGuid()).ToArray();
+
+        await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(left).Contains(other);
+        await Assert.That(left).DoesNotContain(parent);
+        await Assert.That(left).DoesNotContain(child);
+    }
+
+    [Test]
     public async Task EditPage_RefusesAnEmptyRequest_AndAnUnknownPageIsNotFound()
     {
         using var web = await WebClient.SeededAsync();

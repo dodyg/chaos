@@ -724,11 +724,24 @@ test("Pages opens subpages in sibling order and keeps links to their parent", as
   const href = (item) => `#pages/${item.id}`;
   const index = await render(<ReadingView route={route} data={pages} spaces={spaces} />);
   try {
-    assert.deepEqual(links(index), [href(foreign), href(parent), href(orphan), href(daily)]);
+    assert.deepEqual(links(index), [href(foreign), href(parent), href(orphan)]);
     assert.match(index.host.textContent, /2 subpages/);
-    assert.match(index.host.textContent, /Daily pages/);
+    assert.deepEqual(links(index, ".page-tabs a"), ["#pages", "#pages/daily"]);
   } finally {
     await index.close();
+  }
+  const days = await render(<ReadingView route={{ ...route, daily: true }} data={pages} spaces={spaces} />);
+  try {
+    assert.deepEqual(links(days), [href(daily)]);
+    assert.doesNotMatch(days.host.textContent, /New page/);
+  } finally {
+    await days.close();
+  }
+  const dayPage = await render(<ReadingView route={{ ...route, id: daily.id }} data={daily} spaces={spaces} pages={pages} />);
+  try {
+    assert.equal(dayPage.host.querySelector("a.back").getAttribute("href"), "#pages/daily");
+  } finally {
+    await dayPage.close();
   }
 
   const root = await render(<ReadingView route={{ ...route, id: parent.id }} data={parent} spaces={spaces} pages={pages} />);
@@ -1003,6 +1016,48 @@ test("Move lists only valid parents, and New page / Subpage create under the rig
     assert.equal(sent[1].parentId, b);
     assert.equal(sent[1].title, "Notes");
     assert.match(sent[1].requestId, /^[0-9a-f-]{36}$/);
+  } finally {
+    await view.close();
+  }
+});
+
+test("Delete asks first, counts the pages under it, and goes back to the parent", async () => {
+  const page = (id, title, parentId) => ({
+    id,
+    title,
+    parentId,
+    position: 0,
+    spaceId: ids.personal,
+    markdown: "",
+    canChange: true,
+    dailyDate: null,
+  });
+  const a = "bbbbbbbb-0000-4000-8000-000000000001";
+  const b = "bbbbbbbb-0000-4000-8000-000000000002";
+  const c = "bbbbbbbb-0000-4000-8000-000000000003";
+  const pages = [page(a, "Root", null), page(b, "Child", a), page(c, "Grandchild", b)];
+  pages.forEach((item) => assertServerShape("WebPage", item));
+  const sent = [];
+  const view = await render(
+    <ReadingView
+      route={{ kind: "pages", id: a }}
+      data={pages[0]}
+      spaces={spaces}
+      pages={pages}
+      canWrite
+      save={(path, body) => (sent.push({ path, ...body }), true)}
+    />,
+  );
+  try {
+    await act(async () => [...view.host.querySelectorAll("button")].find((button) => button.textContent.trim() === "Delete").click());
+    assert.match(view.host.querySelector("dialog").textContent, /and the 2 pages under it/);
+    assert.equal(sent.length, 0);
+    await act(async () =>
+      view.host.querySelector("dialog form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
+    );
+    assert.equal(sent[0].path, `/pages/${a}/delete`);
+    assert.match(sent[0].requestId, /^[0-9a-f-]{36}$/);
+    assert.equal(view.host.querySelector("dialog"), null);
   } finally {
     await view.close();
   }

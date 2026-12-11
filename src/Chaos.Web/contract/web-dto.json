@@ -96,6 +96,9 @@
     "reason": "string?",
     "requestId": "guid"
   },
+  "WebDeletePageRequest": {
+    "requestId": "guid"
+  },
   "WebEditPageRequest": {
     "markdown": "string?",
     "requestId": "guid",

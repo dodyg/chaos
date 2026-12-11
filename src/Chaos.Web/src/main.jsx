@@ -95,6 +95,8 @@ function getRoute(hash) {
     return {
       kind,
       id: guid.test(id) ? id : null,
+      // Daily pages have a screen of their own, so the Pages list shows only the page tree.
+      daily: kind === "pages" && value === "daily",
       path: guid.test(id) ? `/${kind}/${id}` : `/${kind}`,
       tab: kind,
       back: from === "#search" || from?.startsWith("#search?") ? from : null,

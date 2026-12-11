@@ -102,6 +102,45 @@ internal sealed partial class WebTaskWrites
         }, ct);
     }
 
+    public Task<WriteOutcome> DeletePageAsync(WebCaller caller, Guid pageId, WebDeletePageRequest request, CancellationToken ct)
+    {
+        if (request.RequestId == Guid.Empty) return InvalidText("Send a request ID.");
+
+        return PushAsync(caller, null, async (scope, token) =>
+        {
+            // A retry finds the page already gone, so the request ID is checked first.
+            var root = Operation("page-delete", scope, request.RequestId, pageId.ToString("D"));
+            if (await db.ChangeLoggedAsync(scope.StreamIds, root, token)) return new([]);
+            if (await read.PageAsync(scope, pageId, token) is not { } page) return Refuse("not-found");
+            if (!page.CanChange || page.SpaceId is not { } space) return Refuse(SyncRejection.Forbidden);
+
+            var pages = (await read.PagesAsync(scope, token)).Where(item => item.SpaceId == space).ToArray();
+            var children = pages.Where(item => item.ParentId is not null).ToLookup(item => item.ParentId!.Value);
+            var doomed = new List<Guid>();
+            var seen = new HashSet<Guid>();
+            for (var queue = new Queue<Guid>([pageId]); queue.Count > 0;)
+            {
+                var id = queue.Dequeue();
+                if (!seen.Add(id)) continue;
+                doomed.Add(id);
+                foreach (var child in children[id]) queue.Enqueue(child.Id);
+            }
+
+            var stream = scope.StreamOf(space);
+            var stamp = Instant(time.GetUtcNow());
+            var batch = new List<IncomingChange>();
+            foreach (var id in doomed)
+            {
+                var key = id.ToString("D");
+                var hlc = await changes.NextHlcAsync(stream, "page", key, token);
+                // The first change carries the request's ID so a retry is recognised; the others are named after their page.
+                var change = id == pageId ? root : Operation("page-delete", scope, request.RequestId, key);
+                batch.Add(WithId(change, "page", key, new() { ["deleted"] = Group(hlc, ("DeletedAtUtc", stamp)) }));
+            }
+            return new(batch, Atomic: true);
+        }, ct);
+    }
+
     public Task<WriteOutcome> MovePageAsync(WebCaller caller, Guid pageId, WebMovePageRequest request, CancellationToken ct)
     {
         if (request.RequestId == Guid.Empty) return InvalidText("Choose where to move the page.");

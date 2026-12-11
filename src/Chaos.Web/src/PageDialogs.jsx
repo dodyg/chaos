@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { FolderInput, Plus, X } from "lucide-react";
+import { FolderInput, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -142,6 +142,43 @@ export function PageMoveDialog({ page, pages, disabled, onCancel, send }) {
       <Button className="mobile-action" disabled={disabled}>
         <FolderInput size={20} />
         Move page
+      </Button>
+    </Shell>
+  );
+}
+
+/** Asks before deleting a page and the pages under it. The desktop lists them under Deleted pages, so it can be undone there. */
+export function PageDeleteDialog({ page, subpages, disabled, onCancel, send }) {
+  const [idFor] = useSubmissionId();
+  const [error, setError] = useState(null);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (disabled) return;
+    setError(null);
+    const path = `/pages/${page.id}/delete`;
+    if (await send(path, { requestId: idFor([path]) }, "Page deleted.")) {
+      onCancel();
+      if (globalThis.location)
+        globalThis.location.hash = page.parentId ? `#pages/${page.parentId}` : page.dailyDate ? "#pages/daily" : "#pages";
+    } else setError("Could not confirm the delete. Try again when connected.");
+  }
+
+  return (
+    <Shell id="page-delete-heading" title="Delete page" onCancel={onCancel} onSubmit={submit}>
+      <p>
+        Delete <strong>{page.title || "Untitled"}</strong>
+        {subpages > 0 && ` and the ${subpages === 1 ? "page" : `${subpages} pages`} under it`}? You can restore{" "}
+        {subpages > 0 ? "them" : "it"} from Deleted pages on the desktop.
+      </p>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <Button variant="destructive" className="mobile-action" disabled={disabled}>
+        <Trash2 size={20} />
+        Delete page
       </Button>
     </Shell>
   );

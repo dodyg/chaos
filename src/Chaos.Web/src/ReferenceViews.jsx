@@ -12,6 +12,7 @@ import {
   Hourglass,
   Pencil,
   Plus,
+  Trash2,
   StickyNote,
   User,
 } from "lucide-react";
@@ -20,11 +21,20 @@ import DrawingView from "./DrawingView.jsx";
 import { TaskList } from "./TaskViews.jsx";
 import { pageContent } from "./pageContent.js";
 import { PageEditDialog } from "./PageEditDialog.jsx";
-import { PageCreateDialog, PageMoveDialog } from "./PageDialogs.jsx";
+import { PageCreateDialog, PageDeleteDialog, PageMoveDialog } from "./PageDialogs.jsx";
 import { Button } from "@/components/ui/button";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const readDate = (date) => shortDate.format(new Date(date + "T00:00:00Z"));
+/** How many pages sit under this one, at any depth. */
+function descendantCount(id, pages) {
+  const seen = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const page of pages) if (page.parentId && seen.has(page.parentId) && !seen.has(page.id)) (seen.add(page.id), (grew = true));
+  }
+  return seen.size - 1;
+}
 const isSharedSpace = (spaces, id) => spaces.find((space) => space.id === id)?.isShared === true;
 const spaceName = (spaces, id) => spaces.find((space) => space.id === id)?.name ?? "Personal";
 
@@ -173,6 +183,8 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
   const isPad = route.kind === "pad";
   const label = isPad ? "Pad" : "Pages";
   const selected = route.id ? data : null;
+  const isDailyPage = Boolean(selected?.dailyDate);
+  const daily = Boolean(route.daily);
   const items = route.id ? [] : data;
   const { parents, children } = pageHierarchy(isPad ? [] : route.id ? (pages ?? []) : items);
   const parent = selected && parents.get(selected.id);
@@ -216,9 +228,9 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
   if (route.id)
     return (
       <>
-        <a className="back" href={route.back ?? (parent ? `#pages/${parent.id}` : `#${route.kind}`)}>
+        <a className="back" href={route.back ?? (parent ? `#pages/${parent.id}` : isDailyPage ? "#pages/daily" : `#${route.kind}`)}>
           <ChevronLeft size={18} />
-          {route.back ? "Search" : parent ? title(parent) : label}
+          {route.back ? "Search" : parent ? title(parent) : isDailyPage ? "Daily pages" : label}
         </a>
         {selected ? (
           <>
@@ -244,6 +256,12 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                     Move
                   </Button>
                 )}
+                {!isPad && (
+                  <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("delete")}>
+                    <Trash2 size={17} />
+                    Delete
+                  </Button>
+                )}
                 {!isPad && !selected.dailyDate && !isSharedSpace(spaces, selected.spaceId) && (
                   <Button variant="outline" className="mobile-action" disabled={!canWrite} onClick={() => setDialog("subpage")}>
                     <Plus size={17} />
@@ -251,6 +269,15 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
                   </Button>
                 )}
               </div>
+            )}
+            {dialog === "delete" && (
+              <PageDeleteDialog
+                page={selected}
+                subpages={descendantCount(selected.id, pages ?? [])}
+                disabled={!canWrite}
+                onCancel={() => setDialog(null)}
+                send={save}
+              />
             )}
             {dialog === "move" && (
               <PageMoveDialog page={selected} pages={pages ?? []} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />
@@ -308,36 +335,44 @@ export function ReadingView({ route, data, spaces, pages, canWrite = false, save
         )}
       </>
     );
-  const groups = groupBySpace(items, spaces);
+  // Pages and daily pages are separate screens, so each list holds only its own kind.
+  const shown = isPad ? items : items.filter((item) => Boolean(item.dailyDate) === daily);
+  const groups = groupBySpace(shown, spaces);
   return (
     <>
       <div className="screen-heading">
         <h1>{label}</h1>
-        {!isPad && save && (
+        {!isPad && !daily && save && (
           <Button variant="outline" size="sm" disabled={!canWrite} onClick={() => setDialog("new")}>
             <Plus size={16} />
             New page
           </Button>
         )}
       </div>
+      {!isPad && (
+        <nav className="page-tabs" aria-label="Pages">
+          <a href="#pages" aria-current={daily ? undefined : "page"}>
+            <BookOpen size={16} />
+            Pages
+          </a>
+          <a href="#pages/daily" aria-current={daily ? "page" : undefined}>
+            <CalendarDays size={16} />
+            Daily pages
+          </a>
+        </nav>
+      )}
       {dialog === "new" && <PageCreateDialog parent={null} disabled={!canWrite} onCancel={() => setDialog(null)} send={save} />}
-      {items.length === 0 && <p className="reading-meta">No synced {isPad ? "notes" : "pages"} yet.</p>}
+      {shown.length === 0 && (
+        <p className="reading-meta">{isPad ? "No synced notes yet." : daily ? "No daily pages yet." : "No synced pages yet."}</p>
+      )}
       {groups.map(([id, name, entries]) => (
         <section className="page-section" key={id}>
           <h2>{name}</h2>
-          {isPad ? (
-            rows(entries)
-          ) : (
-            <>
-              {rows(entries.filter((item) => !item.dailyDate && !parents.has(item.id)))}
-              {entries.some((item) => item.dailyDate) && (
-                <>
-                  <h3>Daily pages</h3>
-                  {rows(entries.filter((item) => item.dailyDate).sort((a, b) => b.dailyDate.localeCompare(a.dailyDate)))}
-                </>
-              )}
-            </>
-          )}
+          {isPad
+            ? rows(entries)
+            : daily
+              ? rows([...entries].sort((a, b) => b.dailyDate.localeCompare(a.dailyDate)))
+              : rows(entries.filter((item) => !parents.has(item.id)))}
         </section>
       ))}
     </>
