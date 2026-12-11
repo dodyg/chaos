@@ -628,8 +628,13 @@ test("standard views link to the seven task collections and retain paging when o
   const result = await render(<ViewResults data={data} route={{ kind: "standard", name: "delegated", href }} />);
   try {
     assert.equal(result.host.querySelector("h1").textContent, "Delegated by me");
+    // The other views are one tap away, and the current one is marked.
+    const nav = [...result.host.querySelectorAll("nav.standard-icons a")];
+    assert.equal(nav.length, 7);
+    assert.equal(nav.find((link) => link.getAttribute("aria-current") === "page").getAttribute("aria-label"), "Delegated by me");
+    assert.equal(nav.find((link) => link.getAttribute("aria-label") === "Overdue").getAttribute("href"), "#standard/overdue");
     assert.equal(result.host.querySelector("a.task-link").getAttribute("href"), `#task/${ids.task}?from=${encodeURIComponent(href)}`);
-    assert.equal(result.host.querySelector("nav a").getAttribute("href"), "#standard/delegated?offset=0");
+    assert.equal(result.host.querySelector('nav[aria-label="Result pages"] a').getAttribute("href"), "#standard/delegated?offset=0");
   } finally {
     await result.close();
   }

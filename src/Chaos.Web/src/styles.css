@@ -1640,3 +1640,8 @@ button.subtask-check:focus-visible {
   white-space: nowrap;
   border: 0;
 }
+
+.standard-icons a[aria-current="page"] {
+  background: var(--accent);
+  border-color: var(--primary);
+}

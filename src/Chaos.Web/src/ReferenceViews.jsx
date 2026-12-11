@@ -69,12 +69,12 @@ export const standardViews = {
   delegated: { title: "Delegated by me", icon: Handshake },
 };
 
-/** The seven standard views as a row of icons under the Lists heading; each has its name as a label and tooltip. */
-export function StandardViewIcons() {
+/** The seven standard views as a row of icons; each has its name as a label and tooltip. Inside a view, `current` marks where you are. */
+export function StandardViewIcons({ current }) {
   return (
     <nav className="standard-icons" aria-label="Standard views">
       {Object.entries(standardViews).map(([name, { title, icon: Icon }]) => (
-        <a key={name} href={`#standard/${name}`} aria-label={title} title={title}>
+        <a key={name} href={`#standard/${name}`} aria-label={title} title={title} aria-current={name === current ? "page" : undefined}>
           <Icon size={20} aria-hidden="true" />
         </a>
       ))}
@@ -136,6 +136,7 @@ export function ViewResults({ data, route, canWrite, act }) {
       <div className="screen-heading">
         <h1>{title}</h1>
       </div>
+      {standard && <StandardViewIcons current={route.name} />}
       {tasks.length ? (
         <TaskList tasks={tasks} route={route} canWrite={canWrite} act={act} />
       ) : (
