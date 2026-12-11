@@ -24,7 +24,7 @@ import { CalendarAgenda, calendarHref } from "./CalendarAgenda.jsx";
 import { SearchScreen } from "./SearchScreen.jsx";
 import { FeedViews } from "./FeedViews.jsx";
 import { DailyPagePanel, DayDisplayToggles, DayTasks, DiaryPanel, useDayDisplay } from "./MyDayParts.jsx";
-import { ReadingView, StandardViewPicker, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
+import { ReadingView, StandardViewIcons, standardViews, ViewPicker, ViewResults } from "./ReferenceViews.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,7 +50,6 @@ function getRoute(hash) {
   if (kind === "feeds") return { kind, manage: value === "manage", id: guid.test(id) ? id : null, path: "/feeds", tab: "feeds" };
   if (kind === "list" && guid.test(id)) return { kind, id, path: `/lists/${id}/tasks`, href: `#list/${id}`, tab: "lists" };
   if (kind === "views") return { kind, path: "/views", tab: "lists" };
-  if (kind === "standard-views") return { kind, path: "/lists", tab: "lists" };
   if ((kind === "view" && guid.test(id)) || kind === "assigned" || (kind === "standard" && Object.hasOwn(standardViews, value))) {
     const requested = Number(new URLSearchParams(query).get("offset"));
     const offset = Number.isSafeInteger(requested) && requested > 0 && requested <= 2147483647 ? requested : 0;
@@ -102,7 +101,8 @@ function getRoute(hash) {
       back: from === "#search" || from?.startsWith("#search?") ? from : null,
     };
   }
-  if (kind === "lists") return { kind, path: "/lists", href: "#lists", tab: kind };
+  // "#standard-views" was the old picker page; its links now sit on the Lists screen.
+  if (kind === "lists" || kind === "standard-views") return { kind: "lists", path: "/lists", href: "#lists", tab: "lists" };
   return { kind: "today", path: "/today", href: "#my-day", tab: "today" };
 }
 
@@ -493,19 +493,17 @@ function Screen({ route, view, canWrite, act, save, edit }) {
         save={save}
       />
     );
-  if (route.kind === "standard-views") return <StandardViewPicker />;
   if (route.kind === "lists")
     return (
       <>
         <nav className="list-shortcuts" aria-label="List shortcuts">
-          <a className="back" href="#standard-views">
-            Standard views
-          </a>
           <a className="back" href="#views">
             Saved views
           </a>
         </nav>
-        <ListPicker spaces={data.spaces} />
+        <ListPicker spaces={data.spaces}>
+          <StandardViewIcons />
+        </ListPicker>
       </>
     );
   if (route.kind === "views") return <ViewPicker views={data} spaces={spaces} />;

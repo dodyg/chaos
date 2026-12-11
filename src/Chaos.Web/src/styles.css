@@ -1494,3 +1494,25 @@ h2 {
   border-inline-start: 0;
   border-top: 1px solid var(--border);
 }
+
+.standard-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+.standard-icons a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--primary);
+}
+.standard-icons a:hover,
+.standard-icons a:focus-visible {
+  background: var(--accent);
+}

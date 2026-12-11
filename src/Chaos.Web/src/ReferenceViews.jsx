@@ -48,29 +48,16 @@ export const standardViews = {
   delegated: { title: "Delegated by me", icon: Handshake },
 };
 
-export function StandardViewPicker() {
+/** The seven standard views as a row of icons under the Lists heading; each has its name as a label and tooltip. */
+export function StandardViewIcons() {
   return (
-    <>
-      <a className="back" href="#lists">
-        Lists
-      </a>
-      <div className="screen-heading">
-        <h1>Standard views</h1>
-      </div>
-      <ul className="rows">
-        {Object.entries(standardViews).map(([name, { title, icon: Icon }]) => (
-          <li key={name}>
-            <a className="list-row" href={`#standard/${name}`}>
-              <span className="list-icon">
-                <Icon size={18} />
-              </span>
-              <span className="row-title">{title}</span>
-              <ChevronRight className="row-arrow" size={18} />
-            </a>
-          </li>
-        ))}
-      </ul>
-    </>
+    <nav className="standard-icons" aria-label="Standard views">
+      {Object.entries(standardViews).map(([name, { title, icon: Icon }]) => (
+        <a key={name} href={`#standard/${name}`} aria-label={title} title={title}>
+          <Icon size={20} aria-hidden="true" />
+        </a>
+      ))}
+    </nav>
   );
 }
 
@@ -117,7 +104,7 @@ export function ViewPicker({ views, spaces }) {
 export function ViewResults({ data, route, canWrite, act }) {
   const standard = route.kind === "standard";
   const title = standard ? standardViews[route.name].title : data.view.name;
-  const back = standard ? { href: "#standard-views", text: "Standard views" } : { href: "#views", text: "Saved views" };
+  const back = standard ? { href: "#lists", text: "Lists" } : { href: "#views", text: "Saved views" };
   const href = standard ? `#standard/${route.name}` : `#view/${data.view.id}`;
   const { tasks, offset, total } = data;
   return (

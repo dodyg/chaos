@@ -6,7 +6,7 @@ import React, { act } from "react";
 import { Capture } from "./Capture.jsx";
 import { CalendarAgenda } from "./CalendarAgenda.jsx";
 import { FeedManagement, FeedViews } from "./FeedViews.jsx";
-import { ReadingView, StandardViewPicker, ViewResults } from "./ReferenceViews.jsx";
+import { ReadingView, StandardViewIcons, ViewResults } from "./ReferenceViews.jsx";
 import { moveTargets } from "./PageDialogs.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
@@ -600,11 +600,17 @@ test("saved view results keep server order and link back to the same view page",
 });
 
 test("standard views link to the seven task collections and retain paging when opening a task", async () => {
-  const picker = await render(<StandardViewPicker />);
+  const picker = await render(<StandardViewIcons />);
   try {
+    const links = [...picker.host.querySelectorAll("nav a")];
     assert.deepEqual(
-      [...picker.host.querySelectorAll("a.list-row")].map((link) => link.textContent.trim()),
+      links.map((link) => link.getAttribute("aria-label")),
       ["Today", "Upcoming", "Overdue", "Waiting", "Recently completed", "Assigned to me", "Delegated by me"],
+    );
+    assert.equal(links[0].getAttribute("href"), "#standard/today");
+    assert.equal(
+      links.every((link) => link.textContent.trim() === ""),
+      true,
     );
   } finally {
     await picker.close();

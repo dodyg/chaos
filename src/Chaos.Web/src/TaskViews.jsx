@@ -53,7 +53,7 @@ function schedule(date, time, zone) {
 }
 
 /** The list picker: Personal first, then each shared space with the caller's role there. */
-export function ListPicker({ spaces }) {
+export function ListPicker({ spaces, children }) {
   const count = spaces.reduce((total, space) => total + space.lists.length, 0);
   return (
     <>
@@ -63,6 +63,7 @@ export function ListPicker({ spaces }) {
           {count} {count === 1 ? "list" : "lists"}
         </Badge>
       </div>
+      {children}
       {count === 0 ? (
         <div className="empty">
           <div className="empty-icon">
