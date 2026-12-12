@@ -12,6 +12,7 @@ import { moveTargets } from "./PageDialogs.jsx";
 import { WeekAgenda } from "./PlanningViews.jsx";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
 import { ListPicker, TaskDetail, TaskList } from "./TaskViews.jsx";
+import { PinnedTasks, pinnedOf } from "./PinnedTasks.jsx";
 import { isClosed } from "./Subtasks.jsx";
 import { BackgroundPicker } from "./BackgroundPicker.jsx";
 import { PublicShare, publicLink } from "./ShareViews.jsx";
@@ -1714,5 +1715,63 @@ test("a page's background is one of the standard scenes written as its backgroun
     assert.equal(sent[0].markdown, "---\nbackground: sunset\n---\nBody");
   } finally {
     await view.close();
+  }
+});
+
+test("pinned tasks show as cards above a list, keep to six, and can be unpinned or pinned", async () => {
+  const route = { kind: "list", href: `#list/${ids.planning}` };
+  const rows = Array.from({ length: 8 }, (_, index) =>
+    task({
+      id: `00000000-0000-4000-8000-0000000001${index}0`,
+      title: `Task ${index}`,
+      canChange: true,
+      pinnedAt: index === 2 ? null : `2026-12-0${index + 1}T08:00:00.000Z`,
+    }),
+  );
+  rows.forEach((row) => assertServerShape("WebTask", row));
+  assert.deepEqual(
+    pinnedOf(rows).map((row) => row.title),
+    ["Task 0", "Task 1", "Task 3", "Task 4", "Task 5", "Task 6"],
+  );
+  const acted = [];
+  const cards = await render(<PinnedTasks tasks={rows} route={route} canWrite act={(item, action) => acted.push([item.title, action])} />);
+  try {
+    assert.equal(cards.host.querySelectorAll(".pinned-card").length, 6);
+    assert.match(cards.host.querySelector("h2").textContent, /Pinned\s*6 of 6/);
+    assert.equal(
+      cards.host.querySelector(".pinned-link").getAttribute("href"),
+      `#task/${rows[0].id}?from=${encodeURIComponent(route.href)}`,
+    );
+    await act(async () => cards.host.querySelector('button[aria-label="Unpin Task 1"]').click());
+    assert.deepEqual(acted, [["Task 1", "unpin"]]);
+  } finally {
+    await cards.close();
+  }
+
+  const none = await render(<PinnedTasks tasks={[task()]} route={route} canWrite act={() => {}} />);
+  try {
+    assert.equal(none.host.querySelector(".pinned-tasks"), null);
+  } finally {
+    await none.close();
+  }
+
+  const detailActions = [];
+  const detail = await render(
+    <TaskDetail
+      task={task({ canChange: true, pinnedAt: null })}
+      list={list(ids.studio, ids.planning, "Planning")}
+      space={spaces[0]}
+      back="#lists"
+      canWrite
+      act={(item, action) => detailActions.push(action)}
+    />,
+  );
+  try {
+    const pin = [...detail.host.querySelectorAll("button")].find((button) => button.textContent.includes("Pin to top"));
+    assert.ok(pin, "a task that can be changed offers Pin to top");
+    await act(async () => pin.click());
+    assert.deepEqual(detailActions, ["pin"]);
+  } finally {
+    await detail.close();
   }
 });

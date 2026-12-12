@@ -532,6 +532,7 @@ function task(id: string, title: string, notes = ""): TaskResponse {
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
   };
 }
 

@@ -3,6 +3,7 @@ using Chaos.Application.Contracts;
 using Chaos.Application.GitHub;
 using Chaos.Domain.Tasks;
 using Chaos.Domain.Validation;
+using Chaos.Sync;
 
 namespace Chaos.Application.Tasks;
 
@@ -52,6 +53,9 @@ public sealed record MoveTaskCommand(string OperationId, string TaskId, long Exp
 public sealed record ReorderTaskCommand(string OperationId, string TaskId, long ExpectedVersion, int InsertionIndex);
 
 public sealed record DeleteTaskCommand(string OperationId, string TaskId, long ExpectedVersion);
+
+/// <summary>Pins a task to the top of its list or project page, or unpins it.</summary>
+public sealed record SetTaskPinnedCommand(string OperationId, string TaskId, long ExpectedVersion, bool Pinned);
 
 /// <summary>A task mutation result: the task as it is after the command, a replay flag and an optional overrideable warning.</summary>
 public sealed record TaskMutationResult(TaskRecord Task, bool Replayed, string? Warning);
@@ -311,6 +315,34 @@ public sealed class TaskCommands(IApplicationStore store, IIdGenerator ids, Time
         }, ct);
     }
 
+    /// <summary>
+    /// Pins a task, or unpins it. A list holds at most <see cref="TaskPins.MaxPerList"/> pinned tasks; pinning a seventh is refused.
+    /// The pin is its own synced field group, so it follows the task to every device and to the web app.
+    /// </summary>
+    public Task<TaskMutationResult> SetPinnedAsync(SetTaskPinnedCommand command, CancellationToken ct = default) =>
+        InWriteAsync(async (session, profile, now, token) =>
+        {
+            var (result, replayed) = await TaskMutationSupport.ReplayOrRunAsync(session, profile.Id, command.OperationId,
+                "task.set-pinned", command, now, async inner =>
+                {
+                    var task = await RequireTaskAsync(session, command.TaskId, inner);
+                    RequireCurrentVersion(task, command.ExpectedVersion);
+                    if ((task.PinnedAtUtc is not null) == command.Pinned) return new TaskMutationResult(task, false, null);
+                    if (command.Pinned)
+                    {
+                        var pinned = (await session.Tasks.ListByContainerAsync(task.ContainerId, inner)).Count(row => row.PinnedAtUtc is not null);
+                        if (pinned >= TaskPins.MaxPerList) throw AppException.Validation("taskId", TaskPins.LimitMessage);
+                    }
+
+                    var applied = await ApplyTaskUpdateAsync(session, task with
+                    {
+                        PinnedAtUtc = command.Pinned ? now : null, Version = task.Version + 1, UpdatedAtUtc = now,
+                    }, task.Version, inner);
+                    return new TaskMutationResult(applied, false, null);
+                }, token);
+            return replayed ? result with { Replayed = true } : result;
+        }, ct);
+
     public Task<TaskMutationResult> SetCustomStateAsync(SetTaskCustomStateCommand command, CancellationToken ct = default) =>
         InWriteAsync(async (session, profile, now, token) =>
         {
@@ -407,6 +439,7 @@ public sealed class TaskCommands(IApplicationStore store, IIdGenerator ids, Time
                     {
                         ContainerId = target.Id,
                         SectionId = section?.Id,
+                        PinnedAtUtc = target.Id == task.ContainerId ? task.PinnedAtUtc : null, // a pin belongs to one list's top
                         Version = task.Version + 1,
                         UpdatedAtUtc = now,
                     };

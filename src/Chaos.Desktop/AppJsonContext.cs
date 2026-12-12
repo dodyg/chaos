@@ -188,6 +188,7 @@ using NeoAstra.Rpc;
 [JsonSerializable(typeof(SetAssignmentModeRequest))]
 [JsonSerializable(typeof(ReorderTaskRequest))]
 [JsonSerializable(typeof(DeleteTaskRequest))]
+[JsonSerializable(typeof(SetTaskPinnedRequest))]
 [JsonSerializable(typeof(SubtaskListRequest))]
 [JsonSerializable(typeof(SubtaskListResponse))]
 [JsonSerializable(typeof(SubtaskAddRequest))]

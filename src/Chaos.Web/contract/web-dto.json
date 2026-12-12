@@ -222,6 +222,9 @@
     "memberId": "guid",
     "name": "string"
   },
+  "WebPinRequest": {
+    "enabled": "boolean"
+  },
   "WebPublicItem": {
     "kind": "string",
     "markdown": "string",
@@ -301,6 +304,7 @@
     "listId": "guid",
     "nextOccurrence": "WebNextOccurrence?",
     "notes": "string?",
+    "pinnedAt": "datetime?",
     "plannedDate": "date?",
     "plannedTime": "time?",
     "plannedZoneId": "string?",

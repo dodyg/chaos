@@ -307,6 +307,44 @@ public sealed class WebMoreTests
     }
 
     [Test]
+    public async Task PinTask_ShowsOnTheTaskAndItsList_RefusesASeventh_AndUnpinMakesRoom()
+    {
+        using var web = await WebClient.SeededAsync();
+        var tasks = new List<(Guid Id, JsonElement Task)>();
+        for (var index = 0; index < 7; index++) tasks.Add(await CaptureAsync(web, $"Pin {index}"));
+        var listId = tasks[0].Task.GetProperty("listId").GetGuid();
+
+        foreach (var (id, _) in tasks.Take(6))
+        {
+            using var pinned = await web.PostAsync($"/tasks/{id}/pin", new { enabled = true });
+            await Assert.That(pinned.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var json = await pinned.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json);
+            await Assert.That(ContractShape.Problems("WebTask", json)).IsEmpty();
+            await Assert.That(json.GetProperty("pinnedAt").ValueKind).IsEqualTo(JsonValueKind.String);
+        }
+
+        // Pinning again changes nothing, and the list shows exactly the six.
+        using var again = await web.PostAsync($"/tasks/{tasks[0].Id}/pin", new { enabled = true });
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var shown = (await web.GetJsonAsync($"/lists/{listId}/tasks")).GetProperty("tasks").EnumerateArray()
+            .Where(task => task.GetProperty("pinnedAt").ValueKind == JsonValueKind.String).Select(task => task.GetProperty("id").GetGuid()).ToList();
+        await Assert.That(shown.Count).IsEqualTo(6);
+
+        using var seventh = await web.PostAsync($"/tasks/{tasks[6].Id}/pin", new { enabled = true });
+        await Assert.That(seventh.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(await seventh.Content.ReadAsStringAsync()).Contains("at most 6");
+
+        using var unpinned = await web.PostAsync($"/tasks/{tasks[0].Id}/pin", new { enabled = false });
+        await Assert.That(unpinned.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await unpinned.Content.ReadFromJsonAsync<JsonElement>(WebClient.Json)).GetProperty("pinnedAt").ValueKind).IsEqualTo(JsonValueKind.Null);
+        using var room = await web.PostAsync($"/tasks/{tasks[6].Id}/pin", new { enabled = true });
+        await Assert.That(room.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        using var missing = await web.PostAsync($"/tasks/{Guid.NewGuid()}/pin", new { enabled = true });
+        await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task PublicShare_ShowsAPageToAnyoneWithTheLink_UntilTheOwnerStopsSharing()
     {
         using var web = await WebClient.SeededAsync();

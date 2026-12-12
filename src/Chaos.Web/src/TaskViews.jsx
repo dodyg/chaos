@@ -9,6 +9,8 @@ import {
   ChevronRight,
   Inbox,
   List,
+  Pin,
+  PinOff,
   RefreshCw,
   Repeat2,
   UserCheck,
@@ -142,9 +144,19 @@ export function TaskList({ tasks, route, canWrite, act, move }) {
             <a className="task-link" href={`#task/${task.id}?from=${encodeURIComponent(route.href)}`}>
               <span className="row-title">
                 {task.title}
-                {(task.plannedDate || task.dueDate || task.isRecurring || task.assignees?.length > 0) && (
+                {(task.plannedDate ||
+                  task.dueDate ||
+                  task.isRecurring ||
+                  task.assignees?.length > 0 ||
+                  (route.kind === "list" && task.pinnedAt)) && (
                   <small>
                     {task.assignees?.length > 0 && <span>{namesOf(task.assignees)}</span>}
+                    {route.kind === "list" && task.pinnedAt && (
+                      <span>
+                        <Pin size={14} />
+                        Pinned
+                      </span>
+                    )}
                     {task.isRecurring && (
                       <span>
                         <Repeat2 size={14} />
@@ -330,6 +342,17 @@ export function TaskDetail({ task, list, space, back, canWrite, offline, act, ed
               {task.isTerminal ? "Reopen task" : completionLabel(task)}
             </Button>
           )
+        )}
+        {!readOnly && (
+          <Button
+            variant="outline"
+            className="mobile-action"
+            disabled={!canWrite}
+            onClick={() => act(task, task.pinnedAt ? "unpin" : "pin")}
+          >
+            {task.pinnedAt ? <PinOff size={18} /> : <Pin size={18} />}
+            {task.pinnedAt ? "Unpin from top" : "Pin to top"}
+          </Button>
         )}
         {!task.isTerminal && (
           <Button

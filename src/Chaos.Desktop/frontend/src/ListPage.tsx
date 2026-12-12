@@ -23,6 +23,7 @@ import {
   Eye,
   FolderInput,
   ListChecks,
+  Pin,
   Search,
   Settings2,
   Share2,
@@ -58,6 +59,7 @@ import { QuickDiaryDialog, QuickDiaryMenuItem } from "./QuickDiary";
 import { PrioritySubmenu, SectionSubmenu, TaskSubmenu } from "./TaskSubmenu";
 import { AssigneeChips, useAssigneeChips } from "./assignees";
 import { BulkBar } from "./BulkBar";
+import { PinnedTasks, maxPinned, pinnedOf } from "./PinnedTasks";
 import { CategoryEdge, CategoryMenuItems, asCategory, categoryIcon, categoryTone, type Category, type Focus } from "./category";
 
 const operationId = () => crypto.randomUUID();
@@ -300,6 +302,18 @@ export function ListPage({
       estimateMinutes: task.estimateMinutes,
       category: patch.category ?? task.category,
     });
+  const pinned = pinnedOf(tasks);
+  const pinnedIds = new Set(pinned.map((task) => task.id));
+  function setPinned(task: TaskResponse, pin: boolean) {
+    if (locked) return;
+    void run(
+      () => taskApi.setPinned({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, pinned: pin }),
+      (saved) =>
+        setEditing((current) =>
+          current?.id === saved.id ? { ...current, pinnedAtUtc: saved.pinnedAtUtc, version: saved.version } : current,
+        ),
+    );
+  }
   function reorderTask(task: TaskResponse, insertionIndex: number) {
     void run(() => taskApi.reorder({ operationId: operationId(), taskId: task.id, expectedVersion: task.version, insertionIndex }));
   }
@@ -353,6 +367,13 @@ export function ListPage({
   }
   function taskMeta(task: TaskResponse) {
     const parts: React.ReactNode[] = [];
+    if (pinnedIds.has(task.id))
+      parts.push(
+        <span key="pinned" className="inline-flex items-center gap-1" title="Pinned to the top of this page">
+          <Pin className="size-3.5" aria-hidden="true" />
+          Pinned
+        </span>,
+      );
     if (assignmentInfo.chips[task.id]?.length) parts.push(<AssigneeChips key="assignees" people={assignmentInfo.chips[task.id]} />);
     else if (assignmentInfo.error) parts.push(<span key="assignees-error">Assignees unavailable</span>);
     if (task.status !== "NotStarted") parts.push(<StatusBadge key="status" status={task.status} />);
@@ -482,6 +503,23 @@ export function ListPage({
                     </ContextMenu.Item>
                   )}
                   <QuickDiaryMenuItem busy={locked} onSelect={() => setDiaryTask(task)} />
+                  {pinnedIds.has(task.id) ? (
+                    <ContextMenu.Item
+                      disabled={locked}
+                      className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+                      onSelect={() => setPinned(task, false)}
+                    >
+                      Unpin from top
+                    </ContextMenu.Item>
+                  ) : (
+                    <ContextMenu.Item
+                      disabled={locked || pinned.length >= maxPinned}
+                      className="cursor-default rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50"
+                      onSelect={() => setPinned(task, true)}
+                    >
+                      {pinned.length >= maxPinned ? `Pin to top (${maxPinned} of ${maxPinned} used)` : "Pin to top"}
+                    </ContextMenu.Item>
+                  )}
                   <TaskSubmenu label="Set status" disabled={locked}>
                     {(isFinished(task.status) ? ["NotStarted"] : statuses.filter((status) => status !== "Done")).map((status) => (
                       <ContextMenu.Item
@@ -648,6 +686,15 @@ export function ListPage({
           </span>
         </div>
       )}
+
+      <PinnedTasks
+        tasks={pinned}
+        busy={busy}
+        locked={locked}
+        selectedId={editingId}
+        onOpen={(task) => onOpen(task, false)}
+        onUnpin={(task) => setPinned(task, false)}
+      />
 
       {selected && showSettings && !readOnly && (
         <div id="list-settings" className="rounded-xl border bg-muted/50 p-4">

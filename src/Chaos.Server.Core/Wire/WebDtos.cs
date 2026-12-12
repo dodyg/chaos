@@ -55,6 +55,9 @@ public sealed record WebTask(Guid Id, Guid ListId, string Title, string? Notes, 
     /// <summary>Every live assignee must complete their own part before the task is Done.</summary>
     public bool EachMustComplete { get; init; }
 
+    /// <summary>When the task was pinned to the top of its list's page, or null. A list pins at most six tasks.</summary>
+    public DateTimeOffset? PinnedAt { get; init; }
+
     public WebNextOccurrence? NextOccurrence { get; init; }
 
     public WebDelegation? Delegation { get; init; }
@@ -95,6 +98,7 @@ public sealed record WebPublicShare(string Token, WebPublicItem Item)
             System.Text.Encoding.UTF8.GetBytes(Token), System.Text.Encoding.UTF8.GetBytes(secret));
 }
 public sealed record WebShareRequest(Guid RequestId, bool Enabled);
+public sealed record WebPinRequest(bool Enabled);
 public sealed record WebReferenceFile(Guid Id, string Name);
 public sealed record WebAttachment(Guid StreamId, string Sha256, string MediaType, string FileName, bool Inline);
 public sealed record WebSearchItem(string Kind, Guid Id, string Title, string? Snippet, string? Detail, bool? IsTerminal = null, string? SpaceName = null);

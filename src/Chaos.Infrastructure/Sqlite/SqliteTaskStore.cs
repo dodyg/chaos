@@ -112,12 +112,12 @@ public sealed class SqliteTaskStore(SqliteConnection connection) : ITaskStore
                 EstimateMinutes, CapacityCategory, PlannedDate, PlannedTime, PlannedZoneId,
                 DueDate, DueTime, DueZoneId, CompletedAtUtc, CancelledAtUtc, Position,
                 RecurrenceOccurrenceKey, AssignMode, Version, CreatedAtUtc, UpdatedAtUtc, DeletedAtUtc,
-                ClaimedById, ClaimedAtUtc, ClaimExpiresAtUtc, AgentReady, AgentAssigneeId)
+                ClaimedById, ClaimedAtUtc, ClaimExpiresAtUtc, AgentReady, AgentAssigneeId, PinnedAtUtc)
             VALUES ($id, $space, $container, $section, $title, $notes, $status, $customState, $priority,
                 $estimate, $category, $plannedDate, $plannedTime, $plannedZone,
                 $dueDate, $dueTime, $dueZone, $completed, $cancelled, $position,
                 $occurrenceKey, $assignMode, $version, $created, $updated, $deleted,
-                $claimedBy, $claimedAt, $claimExpires, $agentReady, $agentAssignee);
+                $claimedBy, $claimedAt, $claimExpires, $agentReady, $agentAssignee, $pinned);
             """;
         command.Parameters.AddWithValue("$id", task.Id);
         command.Parameters.AddWithValue("$space", task.SpaceId);
@@ -168,7 +168,7 @@ public sealed class SqliteTaskStore(SqliteConnection connection) : ITaskStore
                 RecurrenceOccurrenceKey = $occurrenceKey, AssignMode = $assignMode,
                 Version = $newVersion, UpdatedAtUtc = $updated_at, DeletedAtUtc = $deleted,
                 ClaimedById = $claimedBy, ClaimedAtUtc = $claimedAt, ClaimExpiresAtUtc = $claimExpires,
-                AgentReady = $agentReady, AgentAssigneeId = $agentAssignee
+                AgentReady = $agentReady, AgentAssigneeId = $agentAssignee, PinnedAtUtc = $pinned
             WHERE Id = $id AND Version = $expectedVersion;
             """;
         command.Parameters.AddWithValue("$container", updated.ContainerId);
@@ -224,6 +224,7 @@ public sealed class SqliteTaskStore(SqliteConnection connection) : ITaskStore
         command.Parameters.AddWithValue("$claimExpires", SqliteProfileStore.OptionalInstant(task.ClaimExpiresAtUtc));
         command.Parameters.AddWithValue("$agentReady", task.AgentReady ? 1 : 0);
         command.Parameters.AddWithValue("$agentAssignee", SqliteProfileStore.OptionalValue(task.AgentAssigneeId));
+        command.Parameters.AddWithValue("$pinned", SqliteProfileStore.OptionalInstant(task.PinnedAtUtc));
     }
 
     public async Task<IReadOnlyList<TaskRecord>> ListClaimsExpiredAsync(DateTimeOffset before, CancellationToken ct)
@@ -283,6 +284,7 @@ public sealed class SqliteTaskStore(SqliteConnection connection) : ITaskStore
         ClaimExpiresAtUtc = r.In("ClaimExpiresAtUtc"),
         AgentReady = r.L("AgentReady") != 0,
         AgentAssigneeId = r.Sn("AgentAssigneeId"),
+        PinnedAtUtc = r.In("PinnedAtUtc"),
         Version = r.L("Version"),
         CreatedAtUtc = r.I("CreatedAtUtc"),
         UpdatedAtUtc = r.I("UpdatedAtUtc"),

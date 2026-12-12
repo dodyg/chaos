@@ -45,7 +45,7 @@ public static class SyncKinds
         new("calendar_source", 1, 57, false, ["create", "name", "look", "busy", "enabled", "owner", "position", "deleted"]),
         new("space_notification_setting", 1, 58, false, new SyncGroupInfo[] { new("create", 6), new("settings", 6) }),
         new("view_alert_setting", 1, 59, false, new SyncGroupInfo[] { new("create", 8), new("settings", 8) }),
-        new("task", 1, 60, true, new SyncGroupInfo[] { new("create", 1), new("title", 1), new("notes", 1), new("status", 1), new("assignment", 5), new("place", 1), new("position", 1), new("priority", 1), new("estimate", 1), new("category", 1), new("planned", 1), new("due", 1), new("deleted", 1), new("claim", 14, SyncWrite.Server), new("agent", 14) }),
+        new("task", 1, 60, true, new SyncGroupInfo[] { new("create", 1), new("title", 1), new("notes", 1), new("status", 1), new("assignment", 5), new("place", 1), new("position", 1), new("priority", 1), new("estimate", 1), new("category", 1), new("planned", 1), new("due", 1), new("deleted", 1), new("claim", 14, SyncWrite.Server), new("agent", 14), new("pin", 19) }),
         new("task_assignee", 2, 61, false, new SyncGroupInfo[] { new("create", 5), new("done", 5), new("deleted", 5) }),
         new("time_block_event", 1, 66, false, new SyncGroupInfo[] { new("create", 13), new("state", 13) }),
         // Q17 agents (PLAN3 12.3, 12.6). A local agent's name and state travel in the account stream; its tokens stay on the device.

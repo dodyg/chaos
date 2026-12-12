@@ -7,7 +7,7 @@ internal readonly record struct WebCaller(Guid AccountId, Guid DeviceId);
 public static class WebClient
 {
     public const string Platform = "web";
-    public const int ClientSchema = 18;
+    public const int ClientSchema = 19;
 }
 
 /// <summary>The outcome of a web write, independent of the HTTP stack: a status, a problem message and the task for a 200.</summary>

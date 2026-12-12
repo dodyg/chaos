@@ -52,6 +52,10 @@ internal sealed class FakeWebReadStore : IWebWriteStore
         Task.FromResult(Live(streams).Where(r => r.Kind == "task" && r.MovedTo is null && Text(r, "place", "ContainerId") == containerKey
             && Text(r, "deleted", "DeletedAtUtc") is null).ToList());
 
+    public Task<List<SyncEntityRow>> DiaryBetweenAsync(Guid stream, string author, string from, string before, CancellationToken ct) =>
+        Task.FromResult(Live([stream]).Where(r => r.Kind == "diary_entry" && r.MovedTo is null && Text(r, "create", "AuthorProfileId") == author
+            && Text(r, "create", "EntryAtUtc") is { } at && string.CompareOrdinal(at, from) >= 0 && string.CompareOrdinal(at, before) < 0).ToList());
+
     public Task<List<SyncEntityRow>> AssigneeRowsAsync(Guid spaceId, string[] taskKeys, CancellationToken ct) =>
         Task.FromResult(Rows.Where(r => r.AccountId == spaceId && r.Kind == "assignee" && r.PurgedAt is null
             && taskKeys.Contains(r.EntityKey.Split('|')[0])).ToList());

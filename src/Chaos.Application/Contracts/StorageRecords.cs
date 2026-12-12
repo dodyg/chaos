@@ -133,6 +133,9 @@ public sealed record TaskRecord : AggregateRecord
     public bool AgentReady { get; init; }
     public string? AgentAssigneeId { get; init; }
 
+    /// <summary>When the task was pinned to the top of its list or project page; null when it is not pinned. At most six per list.</summary>
+    public DateTimeOffset? PinnedAtUtc { get; init; }
+
     // Computed flags are derived from Status; excluding them keeps stored snapshots canonical.
     [JsonIgnore]
     public bool IsTerminal => TaskItemStatusRules.IsTerminal(Status);

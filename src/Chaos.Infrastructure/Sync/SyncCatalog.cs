@@ -279,6 +279,7 @@ public static class SyncCatalog
                 // stream lock; in the Personal space the device's serialized writer does. The agent group is a person's choice.
                 new("claim", ["ClaimedById", "ClaimedAtUtc", "ClaimExpiresAtUtc"]),
                 new("agent", ["AgentReady", "AgentAssigneeId"]),
+                new("pin", ["PinnedAtUtc"]),
             ],
             LocalColumns: ["Version"],
             ApplyOrder: 60),

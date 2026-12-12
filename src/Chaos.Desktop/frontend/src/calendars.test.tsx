@@ -84,6 +84,7 @@ const task = (id: string, title: string): TaskResponse => ({
   claimExpiresAtUtc: null,
   agentReady: false,
   agentAssigneeId: null,
+  pinnedAtUtc: null,
 });
 const errorOf = (message: string, fieldPath: string) => ({
   kind: "Validation",

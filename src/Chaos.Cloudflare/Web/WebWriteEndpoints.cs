@@ -21,6 +21,7 @@ internal static class WebWriteEndpoints
     public static CfRouter Map(CfRouter router) => router
         .Post("/v1/web/tasks", Forward)
         .Post("/v1/web/tasks/:id/edit", Forward)
+        .Post("/v1/web/tasks/:id/pin", Forward)
         .Post("/v1/web/today/move", Forward)
         .Post("/v1/web/today/carry", Forward)
         .Post("/v1/web/tasks/:id/reply", Forward)
@@ -90,6 +91,8 @@ internal static class WebWriteEndpoints
                 ["v1", "web", "tasks"] => await Body(request, ServerJsonContext.Default.WebCaptureRequest, body => writes.CaptureAsync(who, body, default)),
                 ["v1", "web", "tasks", var id, "edit"] when Guid.TryParse(id, out var task) =>
                     await Body(request, ServerJsonContext.Default.WebEditTaskRequest, body => writes.EditAsync(who, task, body, default)),
+                ["v1", "web", "tasks", var id, "pin"] when Guid.TryParse(id, out var pinned) =>
+                    await Body(request, ServerJsonContext.Default.WebPinRequest, body => writes.SetPinnedAsync(who, pinned, body, default)),
                 ["v1", "web", "today", "move"] => await Body(request, ServerJsonContext.Default.WebMoveDayTaskRequest, body => writes.MoveAsync(who, body, default)),
                 ["v1", "web", "today", "carry"] => await Body(request, ServerJsonContext.Default.WebCarryDayRequest, body => writes.CarryAsync(who, body, default)),
                 ["v1", "web", "tasks", var id, "reply"] when Guid.TryParse(id, out var task) =>

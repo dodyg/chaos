@@ -42,6 +42,7 @@ const task: TaskResponse = {
   claimExpiresAtUtc: null,
   agentReady: false,
   agentAssigneeId: null,
+  pinnedAtUtc: null,
 };
 
 test("previews a weekly rule before saving it", async () => {

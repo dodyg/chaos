@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Chaos.Application.Abstractions;
 using Chaos.Application.Planning;
 using Chaos.Domain.Tasks;
 using Chaos.Server.Data;
@@ -54,6 +55,61 @@ public sealed class WebWriteTests(PostgresServer postgres)
         await Assert.That(gone.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await world.SettleAsync();
         await Assert.That(await desktop.TextAsync($"SELECT ShareToken FROM Pages WHERE Id = '{pageId}';")).IsNull();
+    }
+
+    [Test]
+    public async Task PinnedTask_SyncsBothWays_BetweenTheWebAndTheDesktop_AndAListHoldsSix()
+    {
+        await using var world = await SyncWorld.StartAsync(postgres);
+        var desktop = await world.AddDeviceAsync();
+        await desktop.ExecuteAsync("UPDATE SyncState SET BackfillPending = 1 WHERE Id = 1;");
+        await world.SettleAsync();
+        using var browser = world.Server.NewBrowser();
+        using var signedIn = await WebFlow.SignInAsync(world.Server, browser, SyncWorld.Email);
+        var session = await WebFlow.SessionAsync(browser);
+        var ids = Enumerable.Range(0, 7).Select(_ => Guid.NewGuid()).ToArray();
+        foreach (var id in ids)
+        {
+            using var added = await WebFlow.PostAsync(browser, session, "/v1/web/tasks", new WebCaptureRequest("Pin me " + id.ToString("N")[..6], null, null, id));
+            await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+
+        // Web to desktop: the pin travels with the task.
+        using var pinned = await WebFlow.PostAsync(browser, session, $"/v1/web/tasks/{ids[0]}/pin", new WebPinRequest(true));
+        await Assert.That(pinned.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await pinned.Content.ReadFromJsonAsync<WebTask>())!.PinnedAt).IsNotNull();
+        await world.SettleAsync();
+        await Assert.That((await desktop.Tasks.GetAsync(ids[0].ToString("D")))!.PinnedAtUtc).IsNotNull();
+
+        // Desktop to web: a pin made on the desktop shows in the list the web reads, and counts toward the six.
+        var second = (await desktop.Tasks.GetAsync(ids[1].ToString("D")))!;
+        var made = await desktop.Tasks.SetPinnedAsync(new($"pin-{Guid.NewGuid():N}", second.Id, second.Version, true));
+        await Assert.That(made.Task.PinnedAtUtc).IsNotNull();
+        await world.SettleAsync();
+        var list = (await browser.GetFromJsonAsync<JsonElement>($"/v1/web/lists/{SharedSeedIds.InboxId}/tasks")).GetProperty("tasks").Deserialize<List<WebTask>>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        await Assert.That(list.Where(task => task.PinnedAt is not null).Select(task => task.Id).Order().ToArray()).IsEquivalentTo(ids.Take(2).Order().ToArray());
+
+        foreach (var id in ids.Skip(2).Take(4))
+        {
+            using var more = await WebFlow.PostAsync(browser, session, $"/v1/web/tasks/{id}/pin", new WebPinRequest(true));
+            await Assert.That(more.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+
+        using var seventh = await WebFlow.PostAsync(browser, session, $"/v1/web/tasks/{ids[6]}/pin", new WebPinRequest(true));
+        await Assert.That(seventh.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await world.SettleAsync();
+        var last = (await desktop.Tasks.GetAsync(ids[6].ToString("D")))!;
+        await Assert.That(last.PinnedAtUtc).IsNull();
+
+        // The desktop refuses the seventh too, and unpinning there reaches the web.
+        var refused = await Assert.ThrowsAsync<AppException>(() => desktop.Tasks.SetPinnedAsync(new($"pin-{Guid.NewGuid():N}", last.Id, last.Version, true)));
+        await Assert.That(refused!.Message).Contains("at most 6");
+        var first = (await desktop.Tasks.GetAsync(ids[0].ToString("D")))!;
+        await desktop.Tasks.SetPinnedAsync(new($"unpin-{Guid.NewGuid():N}", first.Id, first.Version, false));
+        await world.SettleAsync();
+        var after = (await browser.GetFromJsonAsync<WebTask>($"/v1/web/tasks/{ids[0]}"))!;
+        await Assert.That(after.PinnedAt).IsNull();
+        await world.AssertConvergedAsync();
     }
 
     [Test]

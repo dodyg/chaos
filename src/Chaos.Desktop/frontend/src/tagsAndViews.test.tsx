@@ -62,6 +62,7 @@ function task(id: string, title: string): TaskResponse {
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
   };
 }
 function tag(id: string, path: string, parentId: string | null = null): TagResponse {

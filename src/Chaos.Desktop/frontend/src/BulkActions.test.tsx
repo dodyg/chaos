@@ -47,6 +47,7 @@ function task(id: string, title: string, patch: Partial<TaskResponse> = {}): Tas
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
     ...patch,
   };
 }

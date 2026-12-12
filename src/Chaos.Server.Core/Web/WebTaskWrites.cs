@@ -131,6 +131,29 @@ internal sealed partial class WebTaskWrites(IWebWriteStore db, WebReadModel read
         }, ct);
     }
 
+    /// <summary>
+    /// Pins a task to the top of its list's page, or unpins it. A list holds at most <see cref="TaskPins.MaxPerList"/> pinned tasks;
+    /// pinning one more answers 409. Pinning an already pinned task, or unpinning one that is not, changes nothing.
+    /// </summary>
+    public Task<WriteOutcome> SetPinnedAsync(WebCaller caller, Guid id, WebPinRequest request, CancellationToken ct) =>
+        PushAsync(caller, id, async (scope, token) =>
+        {
+            if (await read.TaskStateAsync(scope, id, token) is not { } state) return Refuse("not-found");
+            var (task, _, streamId) = state;
+            if (!task.CanChange) return Refuse(SyncRejection.Forbidden);
+            if ((task.PinnedAt is not null) == request.Enabled) return new PreparedPush([]);
+            if (request.Enabled)
+            {
+                var pinned = (await read.TasksInListAsync(scope, task.ListId, token)).Count(row => row.PinnedAt is not null);
+                if (pinned >= TaskPins.MaxPerList) return Refuse("pin-limit");
+            }
+
+            var hlc = await changes.NextHlcAsync(streamId, "task", id.ToString("D"), token);
+            if (hlc.WallMillis > Hlc.MaxWallMillis) return Refuse("clock-limit");
+            return Change(Guid.NewGuid().ToString("D"), id,
+                new() { ["pin"] = Group(hlc, ("PinnedAtUtc", request.Enabled ? Instant(time.GetUtcNow()) : null)) });
+        }, ct);
+
     public Task<WriteOutcome> ActAsync(WebCaller caller, Guid id, WebTaskAction action, CancellationToken ct)
     {
         var changeId = Guid.NewGuid().ToString("D");
@@ -460,6 +483,7 @@ internal sealed partial class WebTaskWrites(IWebWriteStore db, WebReadModel read
                 "daily-page-full" => Conflict("This entry would exceed the daily page’s text limit."),
                 "page-locked" => Conflict("That page is locked. Unlock it on the page first."),
                 "task-closed" => Conflict("Reopen this task before updating it."),
+                "pin-limit" => Conflict(TaskPins.LimitMessage),
                 "task-id-in-use" => Conflict("This task ID is already in use."),
                 SyncRejection.Forbidden => WriteOutcome.Problem(ViewerMessage, 403),
                 SyncRejection.SchemaTooOld => Conflict("The server requires a newer task format."),

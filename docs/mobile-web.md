@@ -357,6 +357,9 @@ Endpoints under `/v1/web`, filtered by `AccountId` from the cookie, never from t
 - `POST /tasks` (title, optional list and planned date). Goes to the Inbox by default.
 - `POST /tasks/{id}/complete` and `/reopen`.
 - `POST /tasks/{id}/add-to-my-day` and `/remove-from-my-day`.
+- `POST /tasks/{id}/pin` with `{ "enabled": true|false }` pins a task to the top of its list's page or unpins it. A list
+  holds at most six pinned tasks (`TaskPins.MaxPerList`); a seventh answers 409. The pin is the task's `pin` field group
+  (`PinnedAtUtc`, sync schema 19) and shows as `pinnedAt` on `WebTask`, so the desktop and the web app share it.
 - Each builds a change, gives it the server's HLC and `OriginDevice` = the web device, and calls
   the push path. Return the new task state.
 - **Recurring tasks:** completing one creates the next occurrence on the desktop (client logic in

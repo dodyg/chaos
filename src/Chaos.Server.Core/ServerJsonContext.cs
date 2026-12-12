@@ -93,6 +93,7 @@ namespace Chaos.Server;
 [JsonSerializable(typeof(WebTextCapture))]
 [JsonSerializable(typeof(WebEditPageRequest))]
 [JsonSerializable(typeof(WebShareRequest))]
+[JsonSerializable(typeof(WebPinRequest))]
 [JsonSerializable(typeof(WebPublicItem))]
 [JsonSerializable(typeof(WebPublicShare))]
 [JsonSerializable(typeof(WebCreatePageRequest))]

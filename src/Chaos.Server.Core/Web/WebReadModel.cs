@@ -623,6 +623,7 @@ internal sealed partial class WebReadModel(IWebReadStore store, SpaceMembershipC
                 SpaceId = scope.SpaceOf(streamId, entity),
                 CanChange = scope.CanChange(scope.SpaceOf(streamId, entity)),
                 EachMustComplete = entity.Number("assignment", "AssignMode") == AssignModeEach,
+                PinnedAt = entity.Instant("pin", "PinnedAtUtc"),
             }
             : null;
 

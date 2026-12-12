@@ -67,6 +67,7 @@ function task(id: string, title: string, containerId: string, spaceId: string): 
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
   };
 }
 

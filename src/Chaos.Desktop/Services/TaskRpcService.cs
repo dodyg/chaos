@@ -27,6 +27,7 @@ public sealed record AssignmentSummaryDto(string TaskId, string SpaceId, IReadOn
 public sealed record AssignmentSummariesResponse(bool Ok, IReadOnlyList<AssignmentSummaryDto> Tasks, TaskErrorResponse? Error);
 public sealed record ReorderTaskRequest(string OperationId, string TaskId, string ExpectedVersion, int InsertionIndex);
 public sealed record DeleteTaskRequest(string OperationId, string TaskId, string ExpectedVersion);
+public sealed record SetTaskPinnedRequest(string OperationId, string TaskId, string ExpectedVersion, bool Pinned);
 
 /// <summary>Renderer-facing task view; IDs and Version as strings, dates yyyy-MM-dd, instants ISO 8601 UTC (PLAN §4/§5).</summary>
 public sealed record TaskResponse(
@@ -53,7 +54,8 @@ public sealed record TaskResponse(
     string? ClaimedAtUtc = null,
     string? ClaimExpiresAtUtc = null,
     bool AgentReady = false,
-    string? AgentAssigneeId = null);
+    string? AgentAssigneeId = null,
+    string? PinnedAtUtc = null);
 
 public sealed record TaskErrorFieldResponse(string FieldPath, string Message);
 
@@ -82,6 +84,13 @@ public sealed class TaskRpcService(TaskCommands commands, GitHubSyncEngine? sync
         using var scope = ActivityScope.Rpc("tasks.setCustomState");
         return await MutateAsync(request.OperationId, () => commands.SetCustomStateAsync(new(request.OperationId, request.TaskId,
             Version(request.ExpectedVersion), request.CustomStateId), ct));
+    }
+    [NeoRpcMethod("setPinned")]
+    public async ValueTask<TaskOperationResponse> SetPinnedAsync(SetTaskPinnedRequest request, CancellationToken ct)
+    {
+        using var scope = ActivityScope.Rpc("tasks.setPinned");
+        return await MutateAsync(request.OperationId, () => commands.SetPinnedAsync(new(request.OperationId, request.TaskId,
+            Version(request.ExpectedVersion), request.Pinned), ct));
     }
     [NeoRpcMethod("assignmentSummaries")]
     public ValueTask<AssignmentSummariesResponse> AssignmentSummariesAsync(AssignmentSummariesRequest request, CancellationToken ct) =>
@@ -212,7 +221,8 @@ public sealed class TaskRpcService(TaskCommands commands, GitHubSyncEngine? sync
         task.Priority.ToString(), task.EstimateMinutes, task.CapacityCategory.ToString(),
         task.PlannedTime?.ToString("HH:mm:ss"), task.PlannedZoneId, task.DueTime?.ToString("HH:mm:ss"), task.DueZoneId, task.SectionId,
         task.ClaimedById, task.ClaimedAtUtc is { } claimedAt ? StorageFormats.Instant(claimedAt) : null,
-        task.ClaimExpiresAtUtc is { } expires ? StorageFormats.Instant(expires) : null, task.AgentReady, task.AgentAssigneeId);
+        task.ClaimExpiresAtUtc is { } expires ? StorageFormats.Instant(expires) : null, task.AgentReady, task.AgentAssigneeId,
+        task.PinnedAtUtc is { } pinnedAt ? StorageFormats.Instant(pinnedAt) : null);
 
     internal static TaskErrorResponse ToErrorResponse(AppException error) => new(
         KindToken(error.Kind),

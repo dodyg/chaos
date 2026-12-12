@@ -16,6 +16,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { forgetOfflineSession, readFeedArticles, useMobileData, writeTask } from "./mobileData.js";
+import { PinnedTasks } from "./PinnedTasks.jsx";
 import { canChangeIn, ListPicker, namesOf, roleSentence, spaceOf, TaskDetail, TaskList, VIEWER } from "./TaskViews.jsx";
 import { usePwa } from "./usePwa.js";
 import { TaskEditDialog } from "./TaskEditDialog.jsx";
@@ -193,8 +194,13 @@ function App() {
       reopen: "Task reopened.",
       "add-to-my-day": "Task added to My Day.",
       "remove-from-my-day": "Task removed from My Day.",
+      pin: "Task pinned to the top of its list.",
+      unpin: "Task unpinned.",
     }[action];
-    return save(`/tasks/${task.id}/${action}`, null, message);
+    // Pinning is one endpoint that says which way it goes; the other actions are one endpoint each.
+    return action === "pin" || action === "unpin"
+      ? save(`/tasks/${task.id}/pin`, { enabled: action === "pin" }, message)
+      : save(`/tasks/${task.id}/${action}`, null, message);
   }
 
   // Kept on this device only; the account's My Day background set on the desktop is not changed.
@@ -628,6 +634,7 @@ function Screen({ route, view, canWrite, act, save, edit, backgroundPicker }) {
           </p>
         </div>
       )}
+      {!today && <PinnedTasks tasks={tasks} route={route} canWrite={canWrite} act={act} />}
       {today && display.dailyPage && data.dailyPage && <DailyPagePanel page={data.dailyPage} />}
       {today && display.diary && data.diary?.length > 0 && <DiaryPanel entries={data.diary} from={route.href} />}
       {today && mode === "ready" && <CarryDay key={data.date} date={data.date} canWrite={canWrite} save={save} />}

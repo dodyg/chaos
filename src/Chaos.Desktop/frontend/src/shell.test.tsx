@@ -211,6 +211,7 @@ test("an activation from a notification opens its task and shows what happened",
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
   };
   let taken = 0;
   const api = {

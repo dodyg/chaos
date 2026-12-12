@@ -13,6 +13,8 @@ internal static class WebWriteEndpoints
 
         web.MapPost("/tasks/{id:guid}/edit", async (Guid id, ClaimsPrincipal user, WebEditTaskRequest request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.EditAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
+        web.MapPost("/tasks/{id:guid}/pin", async (Guid id, ClaimsPrincipal user, WebPinRequest request, WebTaskWrites writes, CancellationToken ct) =>
+            (await writes.SetPinnedAsync(WebCallers.From(user), id, request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/today/move", async (ClaimsPrincipal user, WebMoveDayTaskRequest request, WebTaskWrites writes, CancellationToken ct) =>
             (await writes.MoveAsync(WebCallers.From(user), request, ct)).ToResult()).AddEndpointFilter<WebAntiforgery>();
         web.MapPost("/today/carry", async (ClaimsPrincipal user, WebCarryDayRequest request, WebTaskWrites writes, CancellationToken ct) =>

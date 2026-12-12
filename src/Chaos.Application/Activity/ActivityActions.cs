@@ -360,6 +360,7 @@ public static class ActivityActions
         "tasks.create",
         "tasks.customState",
         "tasks.setCustomState",
+        "tasks.setPinned",
         "tasks.delete",
         "tasks.edit",
         "tasks.get",

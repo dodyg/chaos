@@ -102,6 +102,7 @@ function task(id: string, title: string, patch: Partial<TaskResponse> = {}): Tas
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
     notes: "",
     status: "NotStarted",
     priority: "Normal",
@@ -2411,6 +2412,12 @@ const handlers: Record<string, Handler> = {
       };
     const { operationId: _o, taskId: _t, expectedVersion: _v, ...fields } = r;
     return update(r.taskId, fields as Partial<TaskResponse>, "Edit");
+  },
+  "tasks.setPinned": (r: { taskId: string; pinned: boolean }) => {
+    const t = find(r.taskId);
+    if (t && r.pinned && !t.pinnedAtUtc && tasks.filter((other) => other.containerId === t.containerId && other.pinnedAtUtc).length >= 6)
+      return { ...fail("A list can pin at most 6 tasks. Unpin one first."), operationId: "x", task: null, warning: null };
+    return update(r.taskId, { pinnedAtUtc: r.pinned ? now() : null }, r.pinned ? "Pin" : "Unpin");
   },
   "tasks.assignments": (r: { taskId: string }) => ok(taskAssignments.get(r.taskId) ?? { mode: "Anyone", assignees: [] }),
   "tasks.assignmentSummaries": (r: { taskIds: string[] }) =>

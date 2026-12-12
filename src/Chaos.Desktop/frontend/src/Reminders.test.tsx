@@ -50,6 +50,7 @@ function task(patch: Partial<TaskResponse> = {}): TaskResponse {
     claimExpiresAtUtc: null,
     agentReady: false,
     agentAssigneeId: null,
+    pinnedAtUtc: null,
     ...patch,
   };
 }
