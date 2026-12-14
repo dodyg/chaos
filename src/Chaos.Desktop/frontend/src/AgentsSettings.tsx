@@ -253,11 +253,11 @@ export function AgentsSettings({ api = agentRpc, onChanged }: { api?: AgentsApi;
                   </Button>
                 </form>
               )}
-              <fieldset className="grid gap-1" disabled={busy}>
+              <fieldset className="grid grid-cols-3 gap-x-4 gap-y-1" disabled={busy}>
                 <legend className="text-xs font-medium text-muted-foreground">Personal lists this agent may work in</legend>
-                {lists.length === 0 && <p className="text-xs text-muted-foreground">Your Personal space has no lists.</p>}
+                {lists.length === 0 && <p className="col-span-3 text-xs text-muted-foreground">Your Personal space has no lists.</p>}
                 {lists.map((list) => (
-                  <label key={list.containerId} className="flex items-center gap-2 text-sm">
+                  <label key={list.containerId} className="flex min-w-0 items-center gap-2 text-sm">
                     <input
                       type="checkbox"
                       className="accent-primary"
@@ -277,7 +277,9 @@ export function AgentsSettings({ api = agentRpc, onChanged }: { api?: AgentsApi;
                         )
                       }
                     />
-                    {list.containerName}
+                    <span className="min-w-0 truncate" dir="auto" title={list.containerName}>
+                      {list.containerName}
+                    </span>
                   </label>
                 ))}
               </fieldset>
