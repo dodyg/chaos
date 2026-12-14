@@ -223,13 +223,34 @@ public sealed class GitHubRpcService(GitHubConnectionCommands commands, IApplica
     public async ValueTask<GitHubOperationResponse> AddRepositoryAsync(GitHubAddRequest r, CancellationToken ct)
     {
         using var rpcScope = ActivityScope.Rpc("github.addRepository");
-        return await Run(async () => { await commands.AddRepositoryAsync(new(r.OperationId, r.ConnectionId, Positive(r.ExpectedVersion), r.Owner, r.Name, Positive(r.RepositoryId), r.TargetContainerId, r.TargetSectionId, Filter(r.Filter), r.MilestonesAsProjects, Category(r.TaskCategory)), ct); scheduler?.Wake(); });
+        return await Run(async () =>
+        {
+            var added = await commands.AddRepositoryAsync(new(r.OperationId, r.ConnectionId, Positive(r.ExpectedVersion), r.Owner, r.Name, Positive(r.RepositoryId), r.TargetContainerId, r.TargetSectionId, Filter(r.Filter), r.MilestonesAsProjects, Category(r.TaskCategory)), ct);
+            await SyncRepositoryAsync(added, ct);
+        });
     }
     [NeoRpcMethod("updateRepository")]
     public async ValueTask<GitHubOperationResponse> UpdateRepositoryAsync(GitHubUpdateRequest r, CancellationToken ct)
     {
         using var rpcScope = ActivityScope.Rpc("github.updateRepository");
-        return await Run(async () => { await commands.UpdateRepositoryAsync(new(r.OperationId, r.Id, Positive(r.ExpectedVersion), r.TargetContainerId, r.TargetSectionId, Filter(r.Filter), r.MilestonesAsProjects, Category(r.TaskCategory)), ct); scheduler?.Wake(); });
+        return await Run(async () =>
+        {
+            var updated = await commands.UpdateRepositoryAsync(new(r.OperationId, r.Id, Positive(r.ExpectedVersion), r.TargetContainerId, r.TargetSectionId, Filter(r.Filter), r.MilestonesAsProjects, Category(r.TaskCategory)), ct);
+            await SyncRepositoryAsync(updated, ct);
+        });
+    }
+
+    /// <summary>
+    /// Syncs only the repository that was just added or changed, when this device runs its connection. Other repositories and
+    /// connections keep to the sync schedule; if sync is paused or busy with another connection, the schedule picks this one up.
+    /// </summary>
+    private async Task SyncRepositoryAsync(GitHubRepositoryRecord repository, CancellationToken ct)
+    {
+        if (sync is null) return;
+        var runs = (await commands.ScheduleAsync(ct)).Any(s => s.Status.Connection?.Id == repository.ConnectionId);
+        if (!runs) return;
+        try { sync.RequestSync(repository.Id, repository.ConnectionId); }
+        catch (AppException) { System.Diagnostics.Trace.TraceInformation("GitHub repository sync deferred to the schedule."); }
     }
     [NeoRpcMethod("pauseConnection")]
     public async ValueTask<GitHubOperationResponse> PauseConnectionAsync(GitHubChangeRequest r, CancellationToken ct)
