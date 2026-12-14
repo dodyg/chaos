@@ -355,6 +355,32 @@ test("editing a repository shows its category and saves a new selection", async 
   }
 });
 
+test("editing a repository saves comma-separated milestone numbers and blocks invalid ones", async () => {
+  const updates: Array<{ filter: { milestones: ReadonlyArray<string> } }> = [];
+  const api = {
+    ...gitHubRpc,
+    status: async () => ({ ...connected, repositories: [repository] }),
+    updateRepository: async (request: { filter: { milestones: ReadonlyArray<string> } }) => {
+      updates.push(request);
+      return { ok: true, error: null };
+    },
+  };
+  render(<GitHubSettings api={api} />);
+  const user = userEvent.setup({ document: dom.window.document });
+  try {
+    await user.click(await screen.findByRole("button", { name: "Edit repository" }));
+    const field = screen.getByLabelText("Milestone numbers (comma separated, optional)");
+    await user.type(field, "3, x");
+    assert.equal((screen.getByRole("button", { name: "Save repository" }) as HTMLButtonElement).disabled, true);
+    await user.clear(field);
+    await user.type(field, "3, 5");
+    await user.click(screen.getByRole("button", { name: "Save repository" }));
+    await waitFor(() => assert.deepEqual(updates[0]?.filter.milestones, ["3", "5"]));
+  } finally {
+    cleanup();
+  }
+});
+
 test("Sync now returns immediately, follows the pushed job state and refreshes views after completion", async () => {
   const feed = fakeActivity();
   configureActivity(feed.api);

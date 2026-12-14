@@ -158,4 +158,13 @@ public sealed class GitHubConnectionCommandsTests
     [Arguments(-1)]
     [Arguments(366)]
     public async Task Filter_RejectsInvalidDays(int days) => await Assert.That(() => new GitHubFilter([], IncludeClosedDays: days).ToJson()).Throws<AppException>();
+
+    [Test]
+    [Arguments(new long[] { 5 })]
+    [Arguments(new long[] { 5, 3, 3 })]
+    public async Task Filter_RoundTripsOneOrSeveralMilestones(long[] numbers)
+    {
+        var parsed = GitHubIssueScope.Parse(new GitHubFilter([], Milestones: numbers).ToJson());
+        await Assert.That(parsed.Milestones!.ToArray()).IsEquivalentTo(numbers.Distinct().Order().ToArray());
+    }
 }

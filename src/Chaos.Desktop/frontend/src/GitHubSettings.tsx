@@ -72,6 +72,7 @@ function RepositoryOptions({
               .split(",")
               .map((v) => v.trim())
               .filter(Boolean),
+            milestones: filter.noMilestone ? [] : milestoneList,
           },
           milestonesAsProjects: projects,
           taskCategory: category,
