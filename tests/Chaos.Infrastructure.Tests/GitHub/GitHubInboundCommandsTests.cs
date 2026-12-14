@@ -300,7 +300,7 @@ public sealed class GitHubInboundCommandsTests
         var result = await inbound.ApplyAsync(repo.Id, repo.Version, [Issue() with { PullRequest = new("https://github.com/person/repo/pull/1") }, Issue(2, state: "closed")]);
         await Assert.That(result.Created).IsEqualTo(0);
         await Assert.That(() => GitHubIssueScope.Parse("{\"v\":2}")).Throws<AppException>();
-        var filter = new GitHubFilter(["WORK/BUG"], "all", "me", 1, IncludeClosedDays: 5);
+        var filter = new GitHubFilter(["WORK/BUG"], "all", "me", [1], IncludeClosedDays: 5);
         var issue = Issue(state: "closed") with { Assignees = [new(1, "person")], Milestone = new(10, 1, "M", "open", null) };
         await Assert.That(GitHubIssueScope.Matches(GitHubIssueScope.Parse(filter.ToJson()), issue, 1, DataHost.Start.AddDays(4), false)).IsTrue();
         await Assert.That(GitHubIssueScope.Matches(filter, issue, 1, DataHost.Start.AddDays(6), false)).IsFalse();

@@ -27,7 +27,7 @@ public sealed record GitHubCandidatesRequest(string? Cursor, string? SpaceId = n
 public sealed record GitHubLookupRequest(string Owner, string Name, string? SpaceId = null);
 public sealed record GitHubChangeRequest(string OperationId, string Id, string ExpectedVersion, bool Paused);
 public sealed record GitHubSettingsRequest(string OperationId, string Id, string ExpectedVersion, bool PostDiaryByDefault, bool CreateLabelsForTags);
-public sealed record GitHubFilterDto(IReadOnlyList<string> Labels, string LabelMode, string Assignee, string? Milestone, bool NoMilestone, int IncludeClosedDays);
+public sealed record GitHubFilterDto(IReadOnlyList<string> Labels, string LabelMode, string Assignee, IReadOnlyList<string> Milestones, bool NoMilestone, int IncludeClosedDays);
 public sealed record GitHubAddRequest(string OperationId, string ConnectionId, string ExpectedVersion, string Owner, string Name, string RepositoryId, string TargetContainerId, string? TargetSectionId, GitHubFilterDto Filter, bool MilestonesAsProjects, string? TaskCategory = null);
 public sealed record GitHubUpdateRequest(string OperationId, string Id, string ExpectedVersion, string TargetContainerId, string? TargetSectionId, GitHubFilterDto Filter, bool MilestonesAsProjects, string? TaskCategory = null);
 public sealed record GitHubConnectionDto(string Id, string Version, string AccountId, string AccountLogin, string State, bool PostDiaryByDefault, bool CreateLabelsForTags, string? RunnerDeviceName = null, bool IsRunner = false);
@@ -324,16 +324,19 @@ public sealed class GitHubRpcService(GitHubConnectionCommands commands, IApplica
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         var milestone = root.TryGetProperty("milestone", out var m) ? m : default;
+        var numbers = new List<long>();
+        if (milestone.ValueKind == JsonValueKind.Number) numbers.Add(milestone.GetInt64());
+        if (root.TryGetProperty("milestones", out var many) && many.ValueKind == JsonValueKind.Array) numbers.AddRange(many.EnumerateArray().Select(n => n.GetInt64()));
         return new(root.TryGetProperty("labels", out var labels) ? labels.EnumerateArray().Select(l => l.GetString()!).ToArray() : [],
             root.TryGetProperty("labelMode", out var mode) ? mode.GetString()! : "any",
             root.TryGetProperty("assignee", out var assignee) ? assignee.GetString()! : "any",
-            milestone.ValueKind == JsonValueKind.Number ? Number(milestone.GetInt64()) : null,
+            numbers.Distinct().Order().Select(Number).ToArray(),
             milestone.ValueKind == JsonValueKind.String && milestone.GetString() == "none",
             root.TryGetProperty("includeClosedDays", out var days) ? days.GetInt32() : 0);
     }
     private static GitHubCandidateDto Candidate(GitHubRepository r, bool added) => new(Number(r.Id), r.Owner.Login, r.Name, r.FullName, r.Private, r.HasIssues, added);
     private static ChangeGitHubCommand Change(GitHubChangeRequest r) => new(r.OperationId, r.Id, Positive(r.ExpectedVersion), r.Paused);
-    private static GitHubFilter Filter(GitHubFilterDto f) => new(f.Labels, f.LabelMode, f.Assignee, f.Milestone is null ? null : Positive(f.Milestone), f.NoMilestone, f.IncludeClosedDays);
+    private static GitHubFilter Filter(GitHubFilterDto f) => new(f.Labels, f.LabelMode, f.Assignee, f.Milestones.Select(Positive).ToArray(), f.NoMilestone, f.IncludeClosedDays);
     private static CapacityCategory Category(string? value) => value switch { null or "Personal" => CapacityCategory.Personal, "Work" => CapacityCategory.Work, _ => throw AppException.Validation("taskCategory", "Choose Personal or Work.") };
     private static long Positive(string value) => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var result) && result > 0 ? result : throw AppException.Validation("id", "Use a positive numeric ID or version.");
     private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);

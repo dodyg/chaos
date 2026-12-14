@@ -294,7 +294,7 @@ const repository = {
   state: "Active",
   targetContainerId: "inbox",
   targetSectionId: null,
-  filter: { labels: [], labelMode: "any", assignee: "any", milestone: null, noMilestone: false, includeClosedDays: 0 },
+  filter: { labels: [], labelMode: "any", assignee: "any", milestones: [], noMilestone: false, includeClosedDays: 0 },
   milestonesAsProjects: false,
   taskCategory: "Work",
   isPrivate: false,

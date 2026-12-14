@@ -7,17 +7,24 @@ using Chaos.Domain.Tasks;
 
 namespace Chaos.Application.GitHub;
 
-public sealed record GitHubFilter(IReadOnlyList<string> Labels, string LabelMode = "any", string Assignee = "any", long? Milestone = null, bool NoMilestone = false, int IncludeClosedDays = 0)
+public sealed record GitHubFilter(IReadOnlyList<string> Labels, string LabelMode = "any", string Assignee = "any", IReadOnlyList<long>? Milestones = null, bool NoMilestone = false, int IncludeClosedDays = 0)
 {
     public static GitHubFilter Empty { get; } = new([]);
     public string ToJson()
     {
         if (Labels is null || Labels.Count > 100 || Labels.Any(label => string.IsNullOrWhiteSpace(label) || label.Length > 50 || label.Any(char.IsControl))
             || LabelMode is not ("any" or "all") || Assignee is not ("any" or "me" or "none")
-            || Milestone <= 0 || (NoMilestone && Milestone is not null) || IncludeClosedDays is < 0 or > 365)
+            || (Milestones?.Count ?? 0) > 50 || Milestones?.Any(number => number <= 0) == true || (NoMilestone && Milestones is { Count: > 0 }) || IncludeClosedDays is < 0 or > 365)
             throw AppException.Validation("filter", "Choose valid labels, assignment, milestone and 0–365 closed days.");
-        return JsonSerializer.Serialize(new { v = 1, labels = Labels.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray(),
-            labelMode = LabelMode, assignee = Assignee, milestone = NoMilestone ? (object)"none" : Milestone, includeClosedDays = IncludeClosedDays });
+        var numbers = Milestones?.Distinct().Order().ToArray() ?? [];
+        // One number keeps the original single-value shape so a device on an older version still reads it.
+        return JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["v"] = 1, ["labels"] = Labels.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray(),
+            ["labelMode"] = LabelMode, ["assignee"] = Assignee,
+            ["milestone"] = NoMilestone ? "none" : numbers.Length == 1 ? numbers[0] : null,
+            ["milestones"] = numbers.Length > 1 ? numbers : null, ["includeClosedDays"] = IncludeClosedDays,
+        });
     }
 }
 /// <summary>The connection of one space as this device sees it. <see cref="IsRunner"/> says the engine runs here; <see cref="IsOwner"/> says this person manages it.</summary>

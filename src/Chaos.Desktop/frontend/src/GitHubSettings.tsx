@@ -22,7 +22,7 @@ const emptyFilter: GitHubFilterDto = {
   labels: [],
   labelMode: "any",
   assignee: "any",
-  milestone: null,
+  milestones: [],
   noMilestone: false,
   includeClosedDays: 0,
 };
@@ -50,6 +50,12 @@ function RepositoryOptions({
   const [section, setSection] = React.useState(repository?.targetSectionId ?? "");
   const [filter, setFilter] = React.useState(() => repository?.filter ?? emptyFilter);
   const [labels, setLabels] = React.useState(filter.labels.join(", "));
+  const [milestones, setMilestones] = React.useState(filter.milestones.join(", "));
+  const milestoneList = milestones
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  const milestonesValid = milestoneList.every((v) => /^[1-9][0-9]*$/.test(v));
   const [projects, setProjects] = React.useState(repository?.milestonesAsProjects ?? false);
   const [category, setCategory] = React.useState(repository?.taskCategory ?? "Personal");
   return (
@@ -94,14 +100,13 @@ function RepositoryOptions({
               <NativeSelectOption value="none">Unassigned</NativeSelectOption>
             </NativeSelect>
           </Field>
-          <Field label="Milestone number (optional)">
+          <Field label="Milestone numbers (comma separated, optional)">
             <Input
-              type="number"
-              min="1"
-              step="1"
               disabled={filter.noMilestone}
-              value={filter.milestone ?? ""}
-              onChange={(e) => setFilter({ ...filter, milestone: e.target.value || null })}
+              value={milestones}
+              aria-invalid={!milestonesValid}
+              placeholder="e.g. 3, 5"
+              onChange={(e) => setMilestones(e.target.value)}
             />
           </Field>
           <Field label="Include issues closed in the last days">
@@ -120,7 +125,7 @@ function RepositoryOptions({
             type="checkbox"
             className="mt-0.5"
             checked={filter.noMilestone}
-            onChange={(e) => setFilter({ ...filter, noMilestone: e.target.checked, milestone: null })}
+            onChange={(e) => setFilter({ ...filter, noMilestone: e.target.checked })}
           />
           Only issues without a milestone
         </label>
@@ -176,7 +181,7 @@ function RepositoryOptions({
         </p>
       </fieldset>
       <div className="flex gap-2">
-        <Button disabled={busy || !container}>Save repository</Button>
+        <Button disabled={busy || !container || !milestonesValid}>Save repository</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>

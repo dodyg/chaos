@@ -284,7 +284,7 @@ function topics(onNavigate: (view: HelpLink) => void): Topic[] {
           </p>
           <p>
             <strong>Add repositories.</strong> Under <em>Add a repository</em>, pick one and choose the list or project new tasks land in,
-            whether they count as Personal or Work, and a filter: labels, milestone, assigned to you, and how many days of closed issues to
+            whether they count as Personal or Work, and a filter: labels, milestones (one or several numbers, any of them matches), assigned to you, and how many days of closed issues to
             include. Turn on <em>Use milestones as projects</em> to give each milestone its own project. Changes to the destination only
             affect issues imported later. In a shared space, adding a <em>private</em> repository asks you to confirm first: everyone in the
             space will see its issues, including people without access to it on GitHub.

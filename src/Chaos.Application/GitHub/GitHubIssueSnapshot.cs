@@ -39,9 +39,13 @@ public static class GitHubIssueScope
             var r = doc.RootElement;
             if (!r.TryGetProperty("v", out var version) || version.GetInt32() != 1) throw AppException.Validation("filter", "Unsupported GitHub filter version.");
             var milestone = r.GetProperty("milestone");
+            var numbers = new List<long>();
+            if (milestone.ValueKind == JsonValueKind.Number) numbers.Add(milestone.GetInt64());
+            if (r.TryGetProperty("milestones", out var list) && list.ValueKind == JsonValueKind.Array) numbers.AddRange(list.EnumerateArray().Select(n => n.GetInt64()));
+            var none = milestone.ValueKind == JsonValueKind.String && milestone.GetString() == "none";
             var result = new GitHubFilter(r.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToArray(), r.GetProperty("labelMode").GetString()!, r.GetProperty("assignee").GetString()!,
-                milestone.ValueKind == JsonValueKind.Number ? milestone.GetInt64() : null, milestone.ValueKind == JsonValueKind.String && milestone.GetString() == "none", r.GetProperty("includeClosedDays").GetInt32());
-            if (milestone.ValueKind is not (JsonValueKind.Number or JsonValueKind.Null) && !(milestone.ValueKind == JsonValueKind.String && result.NoMilestone)) throw AppException.Validation("filter", "Invalid milestone filter.");
+                numbers.Distinct().ToArray(), none, r.GetProperty("includeClosedDays").GetInt32());
+            if (milestone.ValueKind is not (JsonValueKind.Number or JsonValueKind.Null) && !(milestone.ValueKind == JsonValueKind.String && none)) throw AppException.Validation("filter", "Invalid milestone filter.");
             result.ToJson();
             return result;
         }
@@ -60,6 +64,6 @@ public static class GitHubIssueScope
         }
         if (filter.Assignee == "me" && !issue.Assignees.Any(a => a.Id == accountId)) return false;
         if (filter.Assignee == "none" && issue.Assignees.Count != 0) return false;
-        return (!filter.NoMilestone || issue.Milestone is null) && (filter.Milestone is null || issue.Milestone?.Number == filter.Milestone);
+        return (!filter.NoMilestone || issue.Milestone is null) && (filter.Milestones is not { Count: > 0 } || (issue.Milestone is { } found && filter.Milestones.Contains(found.Number)));
     }
 }
