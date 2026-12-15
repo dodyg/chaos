@@ -167,8 +167,8 @@
       },
       "NeoAstra.Core": {
         "type": "Transitive",
-        "resolved": "1.14.0",
-        "contentHash": "KibM5x5y3//EEd9HT7ACw4DhjXWuETIyJarfBKOvLDNcsjH4tuqD8UYJ7dbAHNL+NOSEwwSL4avu71324DqLiQ=="
+        "resolved": "1.15.1",
+        "contentHash": "oDnWdg1snkNvBShUHyOQQ9x+Ojj6t9BpqVO+3UUDnTREhiJKcdP4myhImFN3x4XSAGBjWUPKbQxvCOvBrYnjGg=="
       },
       "NodaTime": {
         "type": "Transitive",
@@ -283,7 +283,7 @@
           "Chaos.Domain": "[0.2.1, )",
           "Chaos.Infrastructure": "[0.2.1, )",
           "ModelContextProtocol": "[2.4.0, )",
-          "NeoAstra": "[1.14.0, )"
+          "NeoAstra": "[1.15.1, )"
         }
       },
       "chaos.desktop.windows": {
@@ -367,11 +367,11 @@
       },
       "NeoAstra": {
         "type": "CentralTransitive",
-        "requested": "[1.14.0, )",
-        "resolved": "1.14.0",
-        "contentHash": "og79/kxT4HaSqPdZQOh/GNbyl2pG15fqF6JPrWSDqb2Vile2mGaD4nLiR8iWBndH6PPpdbu+/1nCjrIDmgtgdg==",
+        "requested": "[1.15.1, )",
+        "resolved": "1.15.1",
+        "contentHash": "obfT0Q3Uhnw71IfIxtyq+mbWP4beQM32U8QEn6MHgcO/+Bz6P5TD2CIKQcQsfpwyZmGIdlG3YBlsIuCRMXgeoQ==",
         "dependencies": {
-          "NeoAstra.Core": "1.14.0"
+          "NeoAstra.Core": "1.15.1"
         }
       },
       "Rocket.OPML": {
@@ -427,8 +427,8 @@
       },
       "NeoAstra.Core": {
         "type": "Transitive",
-        "resolved": "1.14.0",
-        "contentHash": "KibM5x5y3//EEd9HT7ACw4DhjXWuETIyJarfBKOvLDNcsjH4tuqD8UYJ7dbAHNL+NOSEwwSL4avu71324DqLiQ=="
+        "resolved": "1.15.1",
+        "contentHash": "oDnWdg1snkNvBShUHyOQQ9x+Ojj6t9BpqVO+3UUDnTREhiJKcdP4myhImFN3x4XSAGBjWUPKbQxvCOvBrYnjGg=="
       },
       "SkiaSharp.NativeAssets.Win32": {
         "type": "Transitive",

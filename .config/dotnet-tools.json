@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "neoastra.tool": {
-      "version": "1.14.0",
+      "version": "1.15.1",
       "commands": [
         "neoastra"
       ],
